@@ -1,0 +1,47 @@
+x-database: &db
+  PGHOST: db
+  PGUSER: arclet
+  PGDATABASE: arclet
+  PGPASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+  PGSSLMODE: disable
+
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: arclet
+      POSTGRES_DB: arclet
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+    volumes:
+      - data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U arclet -d arclet"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+  migrate:
+    build: .
+    image: arclet-network:local
+    command: ["migrate"]
+    environment: *db
+    depends_on:
+      db:
+        condition: service_healthy
+  api:
+    image: arclet-network:local
+    pull_policy: never
+    restart: unless-stopped
+    environment: *db
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    ports:
+      - "127.0.0.1:${API_PORT:-8787}:8080"
+    healthcheck:
+      test: ["CMD", "/arclet", "check"]
+      interval: 10s
+      timeout: 4s
+      retries: 6
+volumes:
+  data:

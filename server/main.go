@@ -1,0 +1,115 @@
+package main
+
+import (
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"os"
+	"path/filepath"
+	"time"
+
+	_ "github.com/lib/pq"
+)
+
+func migrate(ctx context.Context, db *sql.DB) error {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err = tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock(714002)"); err != nil {
+		return err
+	}
+	if _, err = tx.ExecContext(ctx, "CREATE TABLE IF NOT EXISTS schema_migrations(name text PRIMARY KEY, digest text NOT NULL, applied_at timestamptz NOT NULL DEFAULT now())"); err != nil {
+		return err
+	}
+	files, err := filepath.Glob("/migrations/*.sql")
+	if err != nil || len(files) == 0 {
+		return fmt.Errorf("missing migrations")
+	}
+	for _, file := range files {
+		body, err := os.ReadFile(file)
+		if err != nil {
+			return err
+		}
+		name := filepath.Base(file)
+		digest := fmt.Sprintf("%x", sha256.Sum256(body))
+		var old string
+		err = tx.QueryRowContext(ctx, "SELECT digest FROM schema_migrations WHERE name=$1", name).Scan(&old)
+		if err == nil {
+			if old != digest {
+				return fmt.Errorf("migration changed: %s", name)
+			}
+			continue
+		}
+		if err != sql.ErrNoRows {
+			return err
+		}
+		if _, err = tx.ExecContext(ctx, string(body)); err != nil {
+			return err
+		}
+		if _, err = tx.ExecContext(ctx, "INSERT INTO schema_migrations(name,digest) VALUES($1,$2)", name, digest); err != nil {
+			return err
+		}
+		log.Print("applied ", name)
+	}
+	return tx.Commit()
+}
+
+func routes(ready func(context.Context) bool) http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(204) })
+	mux.HandleFunc("GET /api/v1/status", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Cache-Control", "no-store")
+		ctx, cancel := context.WithTimeout(r.Context(), time.Second)
+		defer cancel()
+		if !ready(ctx) {
+			w.WriteHeader(503)
+			io.WriteString(w, `{"protocol":1,"ready":false}`)
+			return
+		}
+		io.WriteString(w, `{"protocol":1,"ready":true}`)
+	})
+	return mux
+}
+
+func main() {
+	if len(os.Args) == 2 && os.Args[1] == "check" {
+		c := http.Client{Timeout: 2 * time.Second}
+		r, err := c.Get("http://127.0.0.1:8080/api/v1/status")
+		if err != nil || r.StatusCode != 200 {
+			os.Exit(1)
+		}
+		r.Body.Close()
+		return
+	}
+	db, err := sql.Open("postgres", "connect_timeout=2")
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(12)
+	db.SetMaxIdleConns(3)
+	if len(os.Args) > 1 {
+		if os.Args[1] != "migrate" {
+			log.Fatal("unknown command")
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		if err = migrate(ctx, db); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
+	handler := routes(func(ctx context.Context) bool {
+		var enabled bool
+		return db.QueryRowContext(ctx, "SELECT enabled FROM network_protocol WHERE version=1").Scan(&enabled) == nil && enabled
+	})
+	srv := http.Server{Addr: ":8080", Handler: handler, ReadHeaderTimeout: 3 * time.Second, WriteTimeout: 5 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16384}
+	log.Fatal(srv.ListenAndServe())
+}
