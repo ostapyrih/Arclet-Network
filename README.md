@@ -1,0 +1,40 @@
+# Arclet Network
+
+Phase 7.2 implements the HTTPS readiness contract for Arclet OS and Studio.
+The Go service listens behind a reverse proxy. PostgreSQL stays on the Compose
+network. There are no accounts, sessions or game credentials in this version.
+
+## VPS
+
+Use Docker Engine with Compose v2 and OpenSSL. Run from a stable directory
+named Arclet-Network so that Compose reuses the same PostgreSQL volume.
+
+    ./deploy.sh
+    curl -fsS http://127.0.0.1:8787/api/v1/status
+
+The script generates .env once, builds and tests the Go server, applies numbered
+SQL files under an advisory lock in one transaction, then checks API readiness.
+Keep .env private and backed up. Reuse it for upgrades. Add a new SQL file for
+every schema change. Modifying an applied file fails its SHA-256 check.
+Before upgrading, back up PostgreSQL outside the repository.
+
+    docker compose exec -T db pg_dump -U arclet -Fc arclet > ../arclet-db.dump
+
+Point the DNS A record for arclet.ostapyrih.com at the VPS. Set AAAA only
+if IPv6 works. Configure the existing host HTTPS proxy to forward requests
+to 127.0.0.1:8787 without caching or rewriting JSON. For Caddy, merge the
+site block in docs/Caddyfile into the host configuration and validate before
+reloading. Keep the database and API ports private. Check the public endpoint.
+
+    curl -fsS https://arclet.ostapyrih.com/api/v1/status
+
+## Protocol v1
+
+GET /healthz returns 204 while the process runs. GET /api/v1/status returns
+HTTP 200 and exactly `{"protocol":1,"ready":true}` without a trailing newline
+only if PostgreSQL has the enabled protocol row. Otherwise it returns 503.
+The fixed body lets an ESP32 compare fragmented responses without a heap
+allocation. Keep v1 byte-compatible when adding other endpoints.
+
+Run ./deploy.sh again to upgrade. Use docker compose logs api migrate for
+diagnostics and docker compose stop to stop services without deleting data.
