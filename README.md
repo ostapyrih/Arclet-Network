@@ -2,7 +2,7 @@
 
 Phase 7.2 implements the HTTPS readiness contract for Arclet OS and Studio.
 The Go service listens behind a reverse proxy. PostgreSQL stays on the Compose
-network. There are no accounts, sessions or game credentials in this version.
+network. Phase 7.3 adds Arclet ID. See [account flows](docs/identity.md).
 
 ## VPS
 
@@ -19,6 +19,8 @@ every schema change. Modifying an applied file fails its SHA-256 check.
 Before upgrading, back up PostgreSQL outside the repository.
 
     docker compose exec -T db pg_dump -U arclet -Fc arclet > ../arclet-db.dump
+
+After upgrading, verify that /id/ serves the web page and /api/v1/id/ accepts POST requests through the proxy.
 
 Point the DNS A record for arclet.ostapyrih.com at the VPS. Set AAAA only
 if IPv6 works. Configure the existing host HTTPS proxy to forward requests

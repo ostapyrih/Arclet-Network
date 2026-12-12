@@ -1,0 +1,321 @@
+package main
+
+import (
+	"context"
+	"crypto/pbkdf2"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
+	"database/sql"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io"
+	"log"
+	"net/http"
+	"net/mail"
+	"regexp"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/lib/pq"
+)
+
+const cookieName = "__Host-arclet"
+const rounds = 600000
+
+var nickRE = regexp.MustCompile("^[a-zA-Z0-9_]{3,20}$")
+var keyRE = regexp.MustCompile("^[a-f0-9]{64}$")
+var errDenied = errors.New("invalid credentials")
+var errConflict = errors.New("profile conflict")
+
+type request struct {
+	Nick     string
+	Password string
+	Email    string
+	Recovery string
+	Device   string
+	Slot     int
+	Ticket   string
+	Code     string
+	Token    string
+}
+type result struct {
+	Nick     string `json:"nick,omitempty"`
+	Recovery string `json:"recovery,omitempty"`
+	Token    string `json:"token,omitempty"`
+	Code     string `json:"code,omitempty"`
+	Ticket   string `json:"ticket,omitempty"`
+	Owner    bool   `json:"owner"`
+	Error    string `json:"error,omitempty"`
+}
+
+func digest(value string) []byte {
+	hash := sha256.Sum256([]byte(value))
+	return hash[:]
+}
+func secret(n int) string {
+	b := make([]byte, n)
+	rand.Read(b)
+	return hex.EncodeToString(b)
+}
+func derive(password string, salt []byte) []byte {
+	b, err := pbkdf2.Key(sha256.New, password, salt, rounds, 32)
+	if err != nil {
+		panic(err)
+	}
+	return b
+}
+func equal(a, b []byte) bool { return subtle.ConstantTimeCompare(a, b) == 1 }
+
+func authenticate(ctx context.Context, tx *sql.Tx, op string, in request, out *result) (int64, error) {
+	var uid int64
+	if !nickRE.MatchString(in.Nick) || len(in.Password) < 10 || len(in.Password) > 128 {
+		return 0, errDenied
+	}
+	if op == "register" {
+		if in.Email != "" {
+			addr, err := mail.ParseAddress(in.Email)
+			if err != nil || addr.Address != in.Email || len(in.Email) > 254 {
+				return 0, errDenied
+			}
+		}
+		salt := []byte(secret(16))
+		out.Recovery = secret(16)
+		err := tx.QueryRowContext(ctx, `INSERT INTO accounts(nick,email,salt,password_hash,recovery_hash)
+   VALUES($1,nullif($2,''),$3,$4,$5) RETURNING id,nick`, in.Nick, in.Email, salt, derive(in.Password, salt), digest(out.Recovery)).Scan(&uid, &out.Nick)
+		return uid, err
+	}
+	var salt, hash, recovery []byte
+	err := tx.QueryRowContext(ctx, `SELECT id,nick,salt,password_hash,recovery_hash FROM accounts
+  WHERE lower(nick)=lower($1) FOR UPDATE`, in.Nick).Scan(&uid, &out.Nick, &salt, &hash, &recovery)
+	if err == sql.ErrNoRows {
+		derive(in.Password, make([]byte, 32))
+		return 0, errDenied
+	}
+	if err != nil {
+		return 0, err
+	}
+	if op == "login" {
+		if !equal(hash, derive(in.Password, salt)) {
+			return 0, errDenied
+		}
+		return uid, nil
+	}
+	if !equal(recovery, digest(strings.ToLower(in.Recovery))) {
+		return 0, errDenied
+	}
+	out.Recovery = secret(16)
+	salt = []byte(secret(16))
+	if _, err = tx.ExecContext(ctx, "UPDATE accounts SET salt=$2,password_hash=$3,recovery_hash=$4 WHERE id=$1", uid, salt, derive(in.Password, salt), digest(out.Recovery)); err != nil {
+		return 0, err
+	}
+	if _, err = tx.ExecContext(ctx, "DELETE FROM sessions WHERE account_id=$1", uid); err != nil {
+		return 0, err
+	}
+	_, err = tx.ExecContext(ctx, "DELETE FROM pair_requests WHERE approved_by=$1", uid)
+	return uid, err
+}
+
+func issue(ctx context.Context, tx *sql.Tx, in request, uid int64, out *result) error {
+	out.Token = secret(32)
+	if in.Device == "" {
+		_, err := tx.ExecContext(ctx, "INSERT INTO sessions(digest,account_id,expires) VALUES($1,$2,now()+interval '30 days')", digest(out.Token), uid)
+		return err
+	}
+	device := digest(in.Device)
+	// Serialize first-owner selection and refuse a silent account swap on a save slot.
+	if err := tx.QueryRowContext(ctx, `INSERT INTO consoles(device,owner_id) VALUES($1,$2)
+ ON CONFLICT(device) DO UPDATE SET device=excluded.device RETURNING owner_id=$2`, device, uid).Scan(&out.Owner); err != nil {
+		return err
+	}
+	var linked int64
+	err := tx.QueryRowContext(ctx, `INSERT INTO profile_links(device,slot,account_id) VALUES($1,$2,$3)
+ ON CONFLICT(device,slot) DO UPDATE SET slot=excluded.slot RETURNING account_id`, device, in.Slot, uid).Scan(&linked)
+	if err != nil {
+		return err
+	}
+	if linked != uid {
+		return errConflict
+	}
+	if _, err = tx.ExecContext(ctx, "DELETE FROM pair_requests WHERE device=$1 AND slot=$2", device, in.Slot); err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO sessions(digest,account_id,device,slot,expires)
+ VALUES($1,$2,$3,$4,now()+interval '90 days')
+ ON CONFLICT(device,slot) DO UPDATE SET digest=excluded.digest,expires=excluded.expires`, digest(out.Token), uid, device, in.Slot)
+	return err
+}
+
+func action(ctx context.Context, tx *sql.Tx, op string, in request, out *result) error {
+	if in.Slot < 0 || in.Slot >= 4 || in.Device != "" && !keyRE.MatchString(in.Device) {
+		return errDenied
+	}
+	var uid int64
+	var err error
+	switch op {
+	case "register", "login", "recover":
+		uid, err = authenticate(ctx, tx, op, in, out)
+		if err != nil {
+			return err
+		}
+		return issue(ctx, tx, in, uid, out)
+	case "start":
+		if in.Device == "" {
+			return errDenied
+		}
+		out.Ticket = secret(32)
+		out.Code = secret(4)
+		_, err = tx.ExecContext(ctx, `INSERT INTO pair_requests(ticket,code_hash,device,slot) VALUES($1,$2,$3,$4)
+   ON CONFLICT(device,slot) DO UPDATE SET ticket=excluded.ticket,code_hash=excluded.code_hash,
+   approved_by=NULL,expires=excluded.expires`, digest(out.Ticket), digest(out.Code), digest(in.Device), in.Slot)
+		return err
+	case "poll", "finish":
+		if in.Device == "" || !keyRE.MatchString(in.Ticket) {
+			return errDenied
+		}
+		// Lock the account before consuming the ticket so recovery revokes pending approvals.
+		err = tx.QueryRowContext(ctx, `SELECT a.id,a.nick FROM accounts a JOIN pair_requests p ON p.approved_by=a.id
+   WHERE ticket=$1 AND device=$2 AND slot=$3 AND expires>now() FOR UPDATE OF a,p`,
+			digest(in.Ticket), digest(in.Device), in.Slot).Scan(&uid, &out.Nick)
+		if err == sql.ErrNoRows {
+			var pending bool
+			err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM pair_requests WHERE ticket=$1 AND device=$2 AND slot=$3 AND expires>now())", digest(in.Ticket), digest(in.Device), in.Slot).Scan(&pending)
+			if err == nil && pending && op == "poll" {
+				return nil
+			}
+			return errDenied
+		}
+		if err != nil || op == "poll" {
+			return err
+		}
+		if out.Nick != in.Nick {
+			return errDenied
+		}
+		return issue(ctx, tx, in, uid, out)
+	case "me", "approve", "logout":
+		if !keyRE.MatchString(in.Token) {
+			return errDenied
+		}
+		var device []byte
+		var slot sql.NullInt64
+		err = tx.QueryRowContext(ctx, `SELECT a.id,a.nick,s.device,s.slot,coalesce(c.owner_id=a.id,false)
+   FROM sessions s JOIN accounts a ON s.account_id=a.id LEFT JOIN consoles c ON c.device=s.device
+   WHERE s.digest=$1 AND s.expires>now() FOR UPDATE OF a,s`, digest(in.Token)).Scan(&uid, &out.Nick, &device, &slot, &out.Owner)
+		if err != nil {
+			return err
+		}
+		if slot.Valid {
+			if int64(in.Slot) != slot.Int64 || !equal(device, digest(in.Device)) {
+				return errDenied
+			}
+		} else if in.Device != "" {
+			return errDenied
+		}
+		if op == "logout" {
+			_, err = tx.ExecContext(ctx, "DELETE FROM sessions WHERE digest=$1", digest(in.Token))
+		} else if op == "approve" {
+			if slot.Valid {
+				return errDenied
+			}
+			err = tx.QueryRowContext(ctx, `UPDATE pair_requests SET approved_by=$1 WHERE code_hash=$2 AND expires>now()
+   AND approved_by IS NULL RETURNING approved_by`, uid, digest(strings.ToLower(in.Code))).Scan(&uid)
+		}
+		return err
+	}
+	return errDenied
+}
+
+// Single-instance budget for password work and short-code attempts. Never trust
+// arbitrary forwarded IPs from clients behind a reverse proxy.
+type limiter struct {
+	sync.Mutex
+	start time.Time
+	used  int
+}
+
+func (l *limiter) allow() bool {
+	l.Lock()
+	defer l.Unlock()
+	if time.Since(l.start) >= time.Minute {
+		l.start = time.Now()
+		l.used = 0
+	}
+	l.used++
+	return l.used <= 120
+}
+func identity(db *sql.DB) http.Handler {
+	var budget limiter
+	workers := make(chan struct{}, 4)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Content-Type", "application/json")
+		send := func(status int, v result) { w.WriteHeader(status); json.NewEncoder(w).Encode(v) }
+		fail := func(status int, msg string) { send(status, result{Error: msg}) }
+		if r.Header.Get("Content-Type") != "application/json" || r.Header.Get("Sec-Fetch-Site") == "cross-site" {
+			fail(403, "forbidden")
+			return
+		}
+		var in request
+		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 2048))
+		dec.DisallowUnknownFields()
+		if dec.Decode(&in) != nil || dec.Decode(&struct{}{}) != io.EOF {
+			fail(400, "invalid")
+			return
+		}
+		op := r.PathValue("op")
+		if op != "me" && op != "poll" && op != "logout" && !budget.allow() {
+			fail(429, "busy")
+			return
+		}
+		if op == "register" || op == "login" || op == "recover" {
+			select {
+			case workers <- struct{}{}:
+				defer func() { <-workers }()
+			default:
+				fail(429, "busy")
+				return
+			}
+		}
+		if in.Device == "" {
+			in.Token = ""
+			if c, err := r.Cookie(cookieName); err == nil {
+				in.Token = c.Value
+			}
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+		defer cancel()
+		tx, err := db.BeginTx(ctx, nil)
+		var out result
+		if err == nil {
+			defer tx.Rollback()
+			err = action(ctx, tx, op, in, &out)
+			if err == nil {
+				err = tx.Commit()
+			}
+		}
+		if err != nil {
+			var pg *pq.Error
+			switch {
+			case errors.Is(err, errDenied) || errors.Is(err, sql.ErrNoRows):
+				fail(401, "denied")
+			case errors.Is(err, errConflict) || errors.As(err, &pg) && pg.Code == "23505":
+				fail(409, "conflict")
+			default:
+				log.Print("identity transaction failed")
+				fail(503, "unavailable")
+			}
+			return
+		}
+		if in.Device == "" && (out.Token != "" || op == "logout") {
+			age := 30 * 86400
+			if op == "logout" {
+				age = -1
+			}
+			http.SetCookie(w, &http.Cookie{Name: cookieName, Value: out.Token, Secure: true, HttpOnly: true, Path: "/", SameSite: http.SameSiteStrictMode, MaxAge: age})
+			out.Token = ""
+		}
+		send(200, out)
+	})
+}

@@ -1,2 +1,4 @@
 .env
 *.key
+web/node_modules/
+web/dist/
