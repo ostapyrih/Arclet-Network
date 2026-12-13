@@ -48,6 +48,7 @@ main:has(.shop) header{min-height:84px;border-bottom:1px solid #303540}
 .picker label{display:flex;gap:12px;align-items:center}
 .picker a,.filters input{margin-left:auto}
 .cover{display:block;width:100%;margin:0}
+img.cover{aspect-ratio:2/1;object-fit:cover}
 .banner{position:relative;isolation:isolate;border-radius:22px;overflow:hidden;background:#171530}
 .banner .cover{position:absolute;right:0;width:78%;height:100%;z-index:-2}
 .banner:after{content:'';position:absolute;inset:0;background:linear-gradient(90deg,#171530 22%,transparent 73%);z-index:-1}

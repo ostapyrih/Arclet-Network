@@ -3,8 +3,20 @@ import {useEffect,useState,useRef} from 'react'
 
 type Job={id:number,operation:string,state:string,game:string,nick:string,detail:string}
 type Device={number:number,owner:boolean,online:boolean,firmware:string,free:number,games:Record<string,number>,queue:Job[]}
-type Game={id:string,name:{uk:string,en:string},description:{uk:string,en:string},genre:string,author:string,version:string,size:number,kind?:string,screenshots?:string[]}
+type Game={id:string,name:{uk:string,en:string},description:{uk:string,en:string},genre:string,author:string,version:string,size:number,kind?:string,cover?:string,screenshots?:string[]}
 const base='https://ostapyrih.github.io/Arclet-Store/'
+function gameCover(g:Game){
+ let src:string|undefined
+ if(typeof g.cover==='string'&&g.cover){
+  try{
+   const url=new URL(g.cover,base)
+   if(url.href.startsWith(base))src=url.href
+  }catch{
+   // A malformed catalog path falls back to the default artwork.
+  }
+ }
+ return <Cover key={src} src={src}/>
+}
 const labels:Record<string,string>={pending:'Чекає на власника',queued:'У черзі',running:'Виконується',done:'Готово',failed:'Помилка',cancelled:'Скасовано',rejected:'Відхилено',install:'Встановити',remove:'Видалити',update:'Оновити'}
 const size=(n:number)=>Math.ceil(n/1024)+' КіБ'
 async function api(op:string,body:object={}){
@@ -92,7 +104,7 @@ export function Companion({nick,shop=false}:{nick?:string,shop?:boolean}){
  }
  function banner(g:Game,full=false){
   return <div className="banner">
-   <Cover id={g.id}/>
+    {gameCover(g)}
    <div className="intro">
     <strong>{full?category(g):'Вибір редакції'}</strong>
     <h1>{g.name.uk||g.name.en}</h1>
@@ -121,7 +133,7 @@ export function Companion({nick,shop=false}:{nick?:string,shop?:boolean}){
     <div className="shelf">{visible.map(g=>
      <article key={g.id}>
       <a className="tile" href={'#'+encodeURIComponent(g.id)}>
-       <Cover id={g.id}/>
+        {gameCover(g)}
        <h3>{g.name.uk||g.name.en}</h3>
       </a>
       <p>{category(g)} · {size(g.size)}</p>
