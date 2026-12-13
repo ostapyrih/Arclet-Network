@@ -109,6 +109,9 @@ func main() {
 	go expirePackages(db)
 	handler := http.NewServeMux()
 	handler.Handle("POST /api/v1/id/{op}", identity(db))
+	handler.HandleFunc("GET /social/{$}", func(w http.ResponseWriter, r *http.Request) {
+		http.ServeFile(w, r, "/web/index.html")
+	})
 	handler.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
 		http.ServeFile(w, r, "/web/index.html")
 	})

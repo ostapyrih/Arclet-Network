@@ -77,3 +77,20 @@ img.cover{aspect-ratio:2/1;object-fit:cover}
  .picker label{width:100%}
  .picker a{margin:0}
 }
+header{flex-wrap:wrap}
+main:has(.social){width:min(1024px,94vw)}
+.social{display:grid;grid-template-columns: minmax(270px,1fr) minmax(0,2fr);gap:20px;align-items:start}
+.social section{min-width:0;overflow-wrap:anywhere}
+.social button{margin:4px 0}
+.social small{display:block;color:#b9c7d7;font-weight:400}
+.social .peer{background:#101319;color:white;text-align:left}
+.social [aria-pressed=true]{color:#bcfa75}
+.person,.portraits{display:flex;align-items:center;gap:12px;margin-bottom:16px}
+.person canvas{width:64px;height:64px}
+.social canvas{image-rendering:pixelated}
+.portraits{gap:4px}
+.portraits button{padding:3px;background:#101319}
+.portraits canvas{width:100%;display:block}
+.bubble{padding:10px 14px;background:#303948;margin:8px 0;border-radius:14px;width:fit-content;max-width:90%}
+.mine{margin-left:auto;background:#254431}
+@media(max-width:740px){.social{grid-template-columns:minmax(0,1fr)}}

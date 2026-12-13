@@ -32,6 +32,8 @@ var errDenied = errors.New("invalid credentials")
 var errConflict = errors.New("profile conflict")
 
 type request struct {
+	Action, Text                               string
+	Cursor                                     int64
 	java                                       bool
 	payload                                    []byte
 	Console, Job, Free                         int64
@@ -48,6 +50,9 @@ type request struct {
 	Token                                      string
 }
 type result struct {
+	Items    []socialItem `json:"items,omitempty"`
+	Next     int64        `json:"next,omitempty"`
+	Unread   int          `json:"unread,omitempty"`
 	payload  []byte
 	Devices  json.RawMessage `json:"devices,omitempty"`
 	Command  json.RawMessage `json:"command,omitempty"`
@@ -203,7 +208,7 @@ func action(ctx context.Context, tx *sql.Tx, op string, in request, out *result)
 			return errDenied
 		}
 		return issue(ctx, tx, in, uid, out)
-	case "me", "approve", "logout", "devices", "enqueue", "accept", "reject", "cancel", "sync", "pending", "import", "package":
+	case "me", "approve", "logout", "devices", "enqueue", "accept", "reject", "cancel", "sync", "pending", "import", "package", "social":
 		if !keyRE.MatchString(in.Token) {
 			return errDenied
 		}
@@ -211,7 +216,7 @@ func action(ctx context.Context, tx *sql.Tx, op string, in request, out *result)
 		var slot sql.NullInt64
 		err = tx.QueryRowContext(ctx, `SELECT a.id,a.nick,s.device,s.slot,coalesce(c.owner_id=a.id,false)
    FROM sessions s JOIN accounts a ON s.account_id=a.id LEFT JOIN consoles c ON c.device=s.device
-   WHERE s.digest=$1 AND s.expires>now() FOR UPDATE OF a,s`, digest(in.Token)).Scan(&uid, &out.Nick, &device, &slot, &out.Owner)
+   WHERE s.digest=$1 AND s.expires>now() FOR NO KEY UPDATE OF a,s`, digest(in.Token)).Scan(&uid, &out.Nick, &device, &slot, &out.Owner)
 		if err != nil {
 			return err
 		}
@@ -223,6 +228,14 @@ func action(ctx context.Context, tx *sql.Tx, op string, in request, out *result)
 			return errDenied
 		}
 		if op != "me" && op != "logout" && op != "approve" {
+			if op == "social" {
+				return social(ctx, tx, uid, in, out)
+			}
+			if op == "sync" && slot.Valid && in.Action == "home" {
+				if err := heartbeat(ctx, tx, uid, true, out); err != nil {
+					return err
+				}
+			}
 			return companion(ctx, tx, uid, device, op, in, out)
 		}
 		if op == "logout" {
@@ -263,7 +276,12 @@ func identity(db *sql.DB) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Content-Type", "application/json")
-		send := func(status int, v result) { w.WriteHeader(status); json.NewEncoder(w).Encode(v) }
+		send := func(status int, v result) {
+			w.WriteHeader(status)
+			encoder := json.NewEncoder(w)
+			encoder.SetEscapeHTML(false)
+			encoder.Encode(v)
+		}
 		fail := func(status int, msg string) { send(status, result{Error: msg}) }
 		op := r.PathValue("op")
 		content := "application/json"
@@ -307,7 +325,7 @@ func identity(db *sql.DB) http.Handler {
 			}
 		}
 		in.java = r.URL.Query().Get("java") == "1"
-		if op != "me" && op != "poll" && op != "devices" && op != "sync" && op != "logout" && !budget.allow() {
+		if op != "me" && op != "poll" && op != "social" && op != "devices" && op != "sync" && op != "logout" && !budget.allow() {
 			fail(429, "busy")
 			return
 		}

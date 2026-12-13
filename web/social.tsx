@@ -1,0 +1,167 @@
+import {useEffect,useRef,useState} from 'react'
+
+type Item={id:number,nick:string,avatar:string,status:string,state:string,at:string,text:string,game:string,unread:number}
+type Page={items:Item[],next:number,unread:number}
+const labels:Record<string,string>={online:'Онлайн',offline:'Офлайн',dnd:'Не турбувати',away:'Відійшов',invisible:'Невидимий',playing:'У грі',blocked:'Заблоковано',incoming:'Вхідний запит',outgoing:'Запит надіслано',friend:'Друзі',none:'',self:'Мій профіль',request:'Додати до друзів',accept:'Прийняти',reject:'Відхилити',cancel:'Скасувати запит',remove:'Видалити з друзів',block:'Заблокувати',unblock:'Розблокувати'}
+const palette=['#000000','#1d2b53','#7e2553','#008751','#ab5236','#5f574f','#c2c3c7','#fff1e8','#ff004d','#ffa300','#ffec27','#00e436','#29adff','#83769c','#ff77a8','#ffccaa']
+const emoji=['👋','👍','❤️','😂','🎮','🔥']
+const stamp=(at:string)=>new Date(at).toLocaleString('uk-UA',{dateStyle:'short',timeStyle:'short'})
+async function api(action:string,nick='',text='',cursor=0):Promise<Page>{
+ const r=await fetch('/api/v1/id/social',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,nick,text,cursor})})
+ if(!r.ok)throw Error(r.status===409?'Запит вже існує.':'Профіль або дія недоступні. Перевір нік і сеанс.')
+ return {items:[],next:0,unread:0,...await r.json()}
+}
+function Avatar({code}:{code:string}){
+ const ref=useRef<HTMLCanvasElement>(null)
+ useEffect(()=>{
+  const ctx=ref.current!.getContext('2d')!
+  for(let i=0;i<144;i++){
+   const x=i%12,y=Math.floor(i/12),seed=Number(code)
+   const bit=((Math.min(x,11-x)+1)*13+(y+1)*7+seed*3)%11
+   const color=code.length===144?parseInt(code[i],16):x>0&&x<11&&y>0&&y<11&&bit<6?8+seed:1
+   ctx.fillStyle=palette[color];ctx.fillRect(x,y,1,1)
+  }
+ },[code])
+ return <canvas aria-label="Аватар" width="12" height="12" ref={ref}/>
+}
+async function thumbnail(file:File){
+ if(!['image/png','image/jpeg','image/webp'].includes(file.type)||file.size>5242880)throw Error('Обери PNG, JPEG або WebP до 5 МіБ.')
+ const img=await createImageBitmap(file)
+ const canvas=document.createElement('canvas')
+ canvas.width=canvas.height=12
+ const ctx=canvas.getContext('2d')!,side=Math.min(img.width,img.height)
+ ctx.drawImage(img,(img.width-side)/2,(img.height-side)/2,side,side,0,0,12,12)
+ img.close()
+ const data=ctx.getImageData(0,0,12,12).data
+ let code=''
+ for(let i=0;i<data.length;i+=4){
+  const distances=palette.map(hex=>[0,1,2].reduce((dist,k)=>dist+(data[i+k]-parseInt(hex.slice(1+2*k,3+2*k),16))**2,0))
+  code+=distances.indexOf(Math.min(...distances)).toString(16)
+ }
+ return code
+}
+export function Social({me}:{me:string}){
+ const [peer,choose]=useState(me)
+ const [contacts,setContacts]=useState<Page>()
+ const [page,setPage]=useState(0)
+ const [error,warn]=useState('')
+ const [revision,update]=useState(0)
+ const refresh=()=>update(x=>x+1)
+ useEffect(()=>{
+  let live=true
+  async function load(){
+   try{
+    const data=await api('contacts','', '',page)
+    if(live)setContacts(data)
+   }catch{if(live){setContacts(undefined);warn('Немає зв’язку. Перевір сеанс Arclet ID.')}}
+  }
+  load()
+  const t=setInterval(load,10000)
+  return ()=>{live=false;clearInterval(t)}
+ },[page,revision])
+ async function open(nick:string){
+  warn('')
+  try{const p=await api('profile',nick);choose(p.items[0].nick)}
+  catch(e){warn(String(e))}
+ }
+ return <div className="social">
+  <section>
+   <button className="link" onClick={()=>choose(me)}>Мій профіль · @{me}</button>
+   <h1>Друзі {contacts?.unread? '· '+contacts.unread+' нових':''}</h1>
+   <form onSubmit={e=>{e.preventDefault();open(String(new FormData(e.currentTarget).get('nick')).trim())}}>
+    <input required name="nick" aria-label="Пошук за ніком" maxLength={20} placeholder="Точний нік"/>
+    <button>Знайти</button>
+   </form>
+   {error&&<p role="alert">{error}</p>}
+   {contacts?.items.map(i=><button className="peer" key={i.nick} aria-pressed={peer===i.nick} onClick={()=>choose(i.nick)}>
+    @{i.nick} {i.unread? ' · '+i.unread:''}<small>{labels[i.status||i.state]}</small></button>)}
+   {contacts&&!contacts.items.length&&<p>Немає контактів на цій сторінці.</p>}
+   {page>0&&<button className="link" onClick={()=>setPage(0)}>На початок</button>}
+   {!!contacts?.next&&<button onClick={()=>setPage(contacts.next)}>Далі</button>}
+  </section>
+  <Profile key={peer} me={me} peer={peer} refresh={refresh} open={open}/>
+ </div>
+}
+function Profile({me,peer,refresh,open}:{me:string,peer:string,refresh:()=>void,open:(nick:string)=>void}){
+ const [p,set]=useState<Item>()
+ const [tab,view]=useState('history')
+ const [data,show]=useState<Page>()
+ const [cursor,page]=useState(0)
+ const [draft,type]=useState('')
+ const [error,warn]=useState('')
+ const [busy,lock]=useState(false)
+ const [revision,update]=useState(0)
+ const own=peer===me
+ useEffect(()=>{
+  let live=true
+  async function load(){
+   if(document.hidden)return
+   try{
+    const profile=(await api('profile',peer)).items[0]
+    if(!live)return
+    set(profile)
+    if(profile.state!=='friend'&&(!own||tab==='history')){show(undefined);return}
+    const result=await api(tab,peer,'',cursor)
+    if(!live||document.hidden)return
+    show(result)
+    if(tab==='history'&&result.items.length&&result.unread){
+     await api('read',peer,'',result.items[0].id);refresh()
+    }
+   }catch(e){if(live){set(undefined);show(undefined);warn(String(e))}}
+  }
+  load()
+  const timer=setInterval(load,6000)
+  return ()=>{live=false;clearInterval(timer)}
+ },[revision,cursor,tab,peer])
+ async function act(action:string,text=''){
+  if(busy)return
+  if(['remove','block'].includes(action)&&!confirm(labels[action]+' @'+peer+'?'))return
+  lock(true);warn('')
+  try{
+   await api(action,peer,text)
+   if(action==='send'){type('');page(0)}
+   if(action==='report')warn('Скаргу надіслано.')
+   if(action==='invite')page(0)
+   update(x=>x+1);refresh()
+  }catch(e){warn(String(e))}
+  finally{lock(false)}
+ }
+ const actions:Record<string,string[]>={incoming:['accept','reject'],outgoing:['cancel'],none:['request'],blocked:['unblock'],friend:['remove']}
+ return <section>
+  {error&&<p role="alert">{error}</p>}
+  {p&&<>
+   <div className="person"><Avatar code={p.avatar}/><div><h2>@{p.nick}</h2>{labels[p.status||p.state]} {p.game}</div></div>
+   {own?<><label>Статус<select value={p.status} onChange={e=>act('status',e.target.value)}>
+    {['online','away','dnd','invisible','offline'].map(k=><option key={k} value={k}>{labels[k]}</option>)}
+   </select></label>
+   <div className="portraits">{[0,1,2,3,4,5].map(i=><button key={i} aria-label={'Аватар '+(i+1)} onClick={()=>act('avatar',String(i))}><Avatar code={String(i)}/></button>)}</div>
+   <label>Власний аватар<input type="file" accept="image/png,image/jpeg,image/webp" onChange={async e=>{
+    const f=e.target.files?.[0];if(f)try{await act('avatar',await thumbnail(f))}catch(e){warn(String(e))}
+   }}/></label></>:<>
+    {actions[p.state]?.map(a=><button key={a} className={a==='remove'?'link':''} disabled={busy} onClick={()=>act(a)}>{labels[a]}</button>)}
+   </>}
+   {(own||p.state==='friend')&&<>
+    <nav>{(own?['activity']:['history','contacts','activity']).map(t=>
+     <button className="link" key={t} aria-pressed={tab===t} onClick={()=>{view(t);page(0);show(undefined);update(x=>x+1)}}>{{history:'Чат',contacts:'Друзі',activity:'Історія ігор'}[t]}</button>)}</nav>
+    {tab==='history'&&!own?<><div className="conversation">
+     {data?.items.slice().reverse().map(m=><div key={m.id} className={m.nick===me?'bubble mine':'bubble'}>
+      {m.game?'🎮 Запрошення до гри · '+m.game:m.text}<small>{stamp(m.at)}</small></div>)}
+    </div>
+    <form onSubmit={e=>{e.preventDefault();act('send',draft)}}>
+     <input aria-label="Повідомлення" placeholder="Написати повідомлення" required value={draft} onChange={e=>type(e.target.value)}/>
+     <nav>{emoji.map(icon=><button className="link" type="button" key={icon} onClick={()=>type(draft+icon)}>{icon}</button>)}</nav>
+     <small>{new TextEncoder().encode(draft).length}/144 байт</small>
+     <button disabled={busy||!draft.trim()||new TextEncoder().encode(draft).length>144}>Надіслати</button>
+    </form>
+    <button className="link" onClick={()=>{const game=prompt('ID гри');if(game)act('invite',game)}}>Запросити до гри</button></>:
+    data?.items.map(i=>tab==='contacts'?<button className="link" key={i.id} onClick={()=>open(i.nick)}>@{i.nick}</button>:<p key={i.id}>{i.game} · {stamp(i.at)}</p>)}
+    {cursor>0&&<button onClick={()=>page(0)}>На початок</button>}
+    {!!data?.next&&<button onClick={()=>page(data.next)}>Далі</button>}
+   </>}
+   {!own&&<nav>
+    {p.state!=='blocked'&&<button className="link" onClick={()=>act('block')}>Заблокувати</button>}
+    <button className="link" onClick={()=>{const reason=prompt('Причина скарги');if(reason)act('report',reason)}}>Поскаржитися</button>
+   </nav>}
+  </>}
+ </section>
+}

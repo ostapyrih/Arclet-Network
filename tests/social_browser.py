@@ -1,0 +1,57 @@
+"""One real browser and a second user on the console API, local Compose only."""
+import os
+import secrets
+from playwright.sync_api import sync_playwright
+from identity import PORT, send
+
+name='Web'+secrets.token_hex(4)
+peer='Pad'+secrets.token_hex(4)
+password=secrets.token_hex(12)
+send('register',dict(nick=name,password=password))
+pad=dict(device=secrets.token_hex(32),slot=2)
+pad['token']=send('register',pad|dict(nick=peer,password=password))['token']
+
+def console(action,text=''):
+    return send('social',pad|dict(nick=name,action=action,text=text))
+
+with sync_playwright() as pw:
+    browser=pw.chromium.launch(executable_path=os.getenv('CHROMIUM','/usr/bin/chromium'))
+    p=browser.new_page(viewport=dict(width=360,height=740))
+    p.set_default_timeout(20000)
+    p.goto(f'http://127.0.0.1:{PORT}/social/')
+    def click(label):
+        p.get_by_role('button',name=label,exact=True).click()
+    p.locator('[name=nick]').fill(name)
+    p.locator('[name=password]').fill(password)
+    click('Увійти')
+    click('Аватар 4')
+    p.wait_for_timeout(500)
+    assert console('profile')['items'][0]['avatar']=='3'
+    png=p.locator('.person canvas').screenshot()
+    with p.expect_response(lambda r:r.request.method=='POST' and '"action":"avatar"' in (r.request.post_data or '')):
+        p.locator('input[type=file]').set_input_files(dict(name='icon.png',mimeType='image/png',buffer=png))
+    assert len(console('profile')['items'][0]['avatar'])==144
+    p.get_by_label('Пошук за ніком').fill(peer)
+    click('Знайти')
+    click('Додати до друзів')
+    p.get_by_role('button',name='Скасувати запит').wait_for()
+    console('accept')
+    console('send','Вітаю! 👋')
+    p.get_by_text('Вітаю! 👋').wait_for()
+    assert p.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+    p.get_by_label('Повідомлення').fill('Привіт')
+    click('👍')
+    click('Надіслати')
+    p.get_by_text('Привіт👍').wait_for()
+    assert console('history')['items'][0]['text']=='Привіт👍'
+    p.set_viewport_size(dict(width=1200,height=800))
+    p.once('dialog',lambda dialog:dialog.accept('snake'))
+    click('Запросити до гри')
+    p.get_by_text('Запрошення до гри',exact=False).wait_for()
+    assert console('history')['items'][0]['game']=='snake'
+    p.once('dialog',lambda dialog:dialog.accept())
+    click('Заблокувати')
+    p.get_by_role('button',name='Розблокувати').wait_for()
+    assert not p.locator('.conversation').count()
+    browser.close()
+    print('ok   mobile and desktop social UI, custom avatar, console invite, mutual chat, block')

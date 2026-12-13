@@ -4,6 +4,8 @@ Phase 7.2 implements the HTTPS readiness contract for Arclet OS and Studio.
 The Go service listens behind a reverse proxy. PostgreSQL stays on the Compose
 network. Phase 7.3 adds [Arclet ID](docs/identity.md). Phases 7.4 and 7.5 add [Store, Companion and Java ME import](docs/companion.md).
 
+Phase 7.6 adds [friends, presence and private chat](docs/social.md) at /social/.
+
 ## VPS
 
 Use Docker Engine with Compose v2 and OpenSSL. Run from a stable directory
@@ -20,7 +22,7 @@ Before upgrading, back up PostgreSQL outside the repository.
 
     docker compose exec -T db pg_dump -U arclet -Fc arclet > ../arclet-db.dump
 
-After upgrading, verify that / serves the Store, /id/ serves console management and /api/v1/id/ accepts POST requests through the proxy.
+After upgrading, verify that / serves the Store, /social/ opens friends, /id/ serves console management and /api/v1/id/ accepts POST requests through the proxy.
 
 Point the DNS A record for arclet.ostapyrih.com at the VPS. Set AAAA only
 if IPv6 works. Configure the existing host HTTPS proxy to forward requests
