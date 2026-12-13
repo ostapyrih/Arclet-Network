@@ -1,0 +1,271 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"database/sql"
+	"encoding/json"
+	"regexp"
+	"strings"
+)
+
+var projectID = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,26}$`)
+var buildHash = regexp.MustCompile(`^[a-f0-9]{128}$`)
+
+func developerProject(ctx context.Context, tx *sql.Tx, uid int64, in request, out *result) error {
+	switch in.Action {
+	case "cliApprove", "cliTokens", "cliRevoke":
+		return cliBrowser(ctx, tx, uid, in, out)
+	}
+	if in.Game != "" && !projectID.MatchString(in.Game) {
+		return errConflict
+	}
+	if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM developer_reviewers WHERE account_id=$1)", uid).Scan(&out.Reviewer); err != nil {
+		return err
+	}
+	title, description := strings.TrimSpace(in.Text), strings.TrimSpace(in.Detail)
+	titleEN, descriptionEN := strings.TrimSpace(in.TitleEN), strings.TrimSpace(in.DescriptionEN)
+	if in.Action == "create" || in.Action == "edit" {
+		if in.Game == "" || len(title) == 0 || len(title) > 96 || len(description) > 4000 ||
+			len(titleEN) > 96 || len(descriptionEN) > 4000 ||
+			strings.ContainsRune(title+description+titleEN+descriptionEN, 0) {
+			return errConflict
+		}
+	}
+	var data []byte
+	var err error
+	switch in.Action {
+	case "list":
+		err = tx.QueryRowContext(ctx, `SELECT COALESCE(json_agg(p ORDER BY p.game),'[]')
+		 FROM (SELECT game,title,description,owner_id=$1 AS owned FROM developer_projects p
+		  WHERE owner_id=$1 OR EXISTS(SELECT FROM developer_testers WHERE project=p.game AND account_id=$1)) p`, uid).Scan(&data)
+	case "get":
+		err = tx.QueryRowContext(ctx, `SELECT json_build_object('game',game,'title',title,'description',description,
+		 'title_en',title_en,'description_en',description_en,'assets',assets,'owned',owner_id=$2,
+		 'testers',CASE WHEN owner_id=$2 THEN COALESCE((SELECT json_agg(a.nick ORDER BY a.nick)
+		   FROM developer_testers t JOIN accounts a ON a.id=t.account_id WHERE t.project=p.game),'[]') ELSE '[]' END,
+		 'builds',COALESCE((SELECT json_agg(b ORDER BY b.created_at DESC) FROM
+		   (SELECT sha512,version,bytes,architectures,created_at FROM developer_builds WHERE project=$1) b),'[]'),
+		 'submissions',CASE WHEN owner_id=$2 THEN COALESCE((SELECT json_agg(s ORDER BY s.id DESC) FROM
+		   (SELECT s.id,s.sha512,s.status,s.comment,s.workflow_run,s.workflow_failed,CASE WHEN strpos(b.architectures,'WASM')>0 THEN
+		    EXISTS(SELECT FROM match_modules WHERE game=s.project AND version=b.version) END AS wasm_registered
+		    FROM developer_submissions s JOIN developer_builds b ON b.project=s.project AND b.sha512=s.sha512
+		    WHERE s.project=$1) s),'[]') ELSE '[]' END)
+		 FROM developer_projects p WHERE game=$1 AND (owner_id=$2 OR
+		   EXISTS(SELECT FROM developer_testers WHERE project=p.game AND account_id=$2))`, in.Game, uid).Scan(&data)
+	case "create":
+		if legacyGame(in.Game) || in.Game == "pixel-yard" {
+			return errConflict
+		}
+		var game string
+		err = tx.QueryRowContext(ctx, `INSERT INTO developer_projects(game,owner_id,title,description,title_en,description_en)
+		 SELECT $1,$2,$3,$4,$5,$6 WHERE NOT EXISTS(SELECT FROM game_developers WHERE game=$1)
+		  AND NOT EXISTS(SELECT FROM service_usage WHERE game=$1)
+		  AND NOT EXISTS(SELECT FROM match_modules WHERE game=$1)
+		  AND NOT EXISTS(SELECT FROM worlds WHERE game=$1)
+		 RETURNING game`, in.Game, uid, title, description, titleEN, descriptionEN).Scan(&game)
+		if err == sql.ErrNoRows {
+			return errConflict
+		}
+	case "import":
+		// Legacy statistics grants do not authorize claiming a Store listing.
+		if !out.Reviewer || (in.Game != "ardubreakout" && in.Game != "arduventure") {
+			return errDenied
+		}
+		title = "ArduBreakout"
+		if in.Game == "arduventure" {
+			title = "Arduventure"
+		}
+		_, err = tx.ExecContext(ctx, "INSERT INTO developer_projects(game,owner_id,title) VALUES($1,$2,$3)", in.Game, uid, title)
+	case "edit":
+		var game string
+		err = tx.QueryRowContext(ctx, `UPDATE developer_projects SET title=$3,description=$4,title_en=$5,description_en=$6,updated_at=now()
+		 WHERE game=$1 AND owner_id=$2 RETURNING game`, in.Game, uid, title, description, titleEN, descriptionEN).Scan(&game)
+	case "invite", "uninvite":
+		if !nickRE.MatchString(in.Text) {
+			return errConflict
+		}
+		var tester int64
+		err = tx.QueryRowContext(ctx, `SELECT a.id FROM accounts a, developer_projects p
+		 WHERE p.game=$1 AND p.owner_id=$2 AND lower(a.nick)=lower($3) AND a.id<>$2`, in.Game, uid, in.Text).Scan(&tester)
+		if err != nil {
+			return err
+		}
+		if in.Action == "invite" {
+			_, err = tx.ExecContext(ctx, `INSERT INTO developer_testers(project,account_id) VALUES($1,$2)
+			 ON CONFLICT DO NOTHING`, in.Game, tester)
+		} else {
+			_, err = tx.ExecContext(ctx, `DELETE FROM developer_testers WHERE project=$1 AND account_id=$2`, in.Game, tester)
+		}
+	case "removeAsset":
+		if !assetSlot.MatchString(in.Code) {
+			return errConflict
+		}
+		var game string
+		err = tx.QueryRowContext(ctx, `UPDATE developer_projects SET assets=assets-$3::text
+		 WHERE game=$1 AND owner_id=$2 RETURNING game`, in.Game, uid, in.Code).Scan(&game)
+	case "submit":
+		if !buildHash.MatchString(in.Code) {
+			return errConflict
+		}
+		var id int64
+		err = tx.QueryRowContext(ctx, `INSERT INTO developer_submissions(project,sha512,title,description,title_en,description_en,assets)
+		 SELECT p.game,b.sha512,p.title,p.description,p.title_en,p.description_en,p.assets
+		  FROM developer_projects p JOIN developer_builds b ON b.project=p.game
+		 WHERE p.game=$1 AND p.owner_id=$2 AND b.sha512=$3 AND b.version>$4 AND NOT EXISTS(
+		  SELECT FROM developer_submissions s JOIN developer_builds old ON old.project=s.project AND old.sha512=s.sha512
+		  WHERE s.project=p.game AND s.status='published' AND old.version>=b.version) RETURNING id`,
+			in.Game, uid, in.Code, legacyVersion(in.Game)).Scan(&id)
+		if err == sql.ErrNoRows {
+			return errConflict
+		}
+	case "queue":
+		if !out.Reviewer {
+			return errDenied
+		}
+		err = tx.QueryRowContext(ctx, `SELECT COALESCE(json_agg(s ORDER BY s.id),'[]') FROM
+		 (SELECT s.id,s.project,s.sha512,s.title,s.description,s.title_en,s.description_en,s.assets,s.status,s.dispatch_at,s.workflow_run,s.workflow_failed,
+		  b.version,b.bytes,b.architectures,a.nick
+		  FROM developer_submissions s JOIN developer_projects p ON p.game=s.project
+		  JOIN developer_builds b ON b.project=s.project AND b.sha512=s.sha512
+		  JOIN accounts a ON a.id=p.owner_id WHERE s.status IN ('review','approved')) s`).Scan(&data)
+	case "publish":
+		if !out.Reviewer {
+			return errDenied
+		}
+		if !storePublishingConfigured() {
+			return errPublishUnavailable
+		}
+		err = tx.QueryRowContext(ctx, `UPDATE developer_submissions SET status='approved',reviewer_id=$2,
+		 decided_at=coalesce(decided_at,now()),dispatch_at=now(),workflow_failed=false,workflow_run=NULL
+		 WHERE id=$1 AND (status='review' OR status='approved' AND
+		  (workflow_failed OR workflow_run IS NULL AND dispatch_at<now()-interval '5 minutes'))
+		 RETURNING json_build_object('id',id,'game',project,'sha512',sha512,'title',title,'description',description,
+		  'title_en',title_en,'description_en',description_en,'assets',assets)`,
+			in.Job, uid).Scan(&data)
+		if err == sql.ErrNoRows {
+			return errConflict
+		}
+	case "changes":
+		if !out.Reviewer {
+			return errDenied
+		}
+		if in.Job < 1 || len(description) == 0 || len(description) > 2000 || strings.ContainsRune(description, 0) {
+			return errConflict
+		}
+		var id int64
+		err = tx.QueryRowContext(ctx, `UPDATE developer_submissions SET status='changes',reviewer_id=$2,
+		 comment=$3,decided_at=now() WHERE id=$1 AND status='review' RETURNING id`, in.Job, uid, description).Scan(&id)
+	default:
+		return errDenied
+	}
+	out.Developer = json.RawMessage(data)
+	return err
+}
+
+func legacyGame(game string) bool {
+	switch game {
+	case "store", "j2me", "ardubreakout", "arduventure":
+		return true
+	default:
+		return false
+	}
+}
+
+func legacyVersion(game string) int {
+	switch game {
+	case "ardubreakout":
+		return 0x000100
+	case "arduventure":
+		return 0x010001
+	default:
+		return 0
+	}
+}
+
+type developerPackage struct {
+	version int
+	arches  string
+}
+
+// Check the immutable header and native segment ranges before accepting a
+// package. This does not establish trust to run it on a release console.
+func inspectDeveloperPackage(game string, blob []byte) (developerPackage, error) {
+	var p developerPackage
+	const header, manifest, segment = 28, 256, 32
+	if len(blob) < header || len(blob) > developerBuildLimit || string(blob[:4]) != "ACL0" ||
+		le.Uint16(blob[4:]) != 0 || int(le.Uint16(blob[6:])) != header || le.Uint32(blob[24:]) != 0 {
+		return p, errConflict
+	}
+	offset, size := int(le.Uint32(blob[8:])), int(le.Uint32(blob[12:]))
+	table, count := int(le.Uint32(blob[16:])), int(le.Uint32(blob[20:]))
+	if offset != header || size != manifest || table != offset+size || count < 1 || count > 4 ||
+		table+count*segment > len(blob) {
+		return p, errConflict
+	}
+	meta := blob[offset:table]
+	if string(meta[:4]) != "ARCM" || le.Uint16(meta[4:]) != 0 || le.Uint16(meta[6:]) != manifest ||
+		string(bytes.TrimRight(meta[48:76], "\x00")) != game || le.Uint32(meta[manifest-4:]) != 0 ||
+		le.Uint32(meta[8:]) > 0xffffff {
+		return p, errConflict
+	}
+	author := string(bytes.TrimRight(meta[156:188], "\x00"))
+	if game == "ardubreakout" && author != "Arduboy" || game == "arduventure" && author != "TEAM a.r.g." {
+		return p, errConflict
+	}
+	p.version = int(le.Uint32(meta[8:]))
+	end := table + count*segment
+	var arches []string
+	seen := make(map[uint16]bool)
+	var abi uint32
+	for i := 0; i < count; i++ {
+		s := blob[table+i*segment:]
+		arch := le.Uint16(s)
+		start := int(le.Uint32(s[8:]))
+		text := int(le.Uint32(s[12:]))
+		data := int(le.Uint32(s[16:]))
+		entry := int(le.Uint32(s[24:]))
+		relocations := int(le.Uint32(s[28:]))
+		if seen[arch] || start != end || text == 0 || text+data+4*relocations > len(blob)-start {
+			return p, errConflict
+		}
+		seen[arch] = true
+		if arch != 128 {
+			current := le.Uint32(s[4:])
+			if entry >= text || len(arches) > 0 && abi != current {
+				return p, errConflict
+			}
+			abi = current
+		}
+		switch arch {
+		case 1:
+			arches = append(arches, "ESP32")
+		case 2:
+			arches = append(arches, "ESP32-S3")
+		case 3:
+			arches = append(arches, "RISC-V")
+		case 128:
+			if text > 65536 || data != 0 || le.Uint32(s[20:]) != 0 || entry != 0 || relocations != 0 || text < 8 ||
+				string(blob[start:start+8]) != "\x00asm\x01\x00\x00\x00" {
+				return p, errConflict
+			}
+		default:
+			return p, errConflict
+		}
+		end = (start + text + data + 4*relocations + 3) &^ 3
+		if end > len(blob) {
+			return p, errConflict
+		}
+	}
+	trailer := blob[end:]
+	if len(arches) == 0 || !(len(trailer) == 0 ||
+		len(trailer) == 72 && string(trailer[:4]) == "ARSG" ||
+		len(trailer) == 200 && string(trailer[:4]) == "ARCC" && string(trailer[128:132]) == "ARSG") {
+		return p, errConflict
+	}
+	p.arches = strings.Join(arches, ", ")
+	if seen[128] {
+		p.arches += " + WASM"
+	}
+	return p, nil
+}

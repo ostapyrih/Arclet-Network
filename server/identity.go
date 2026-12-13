@@ -13,8 +13,8 @@ import (
 	"io"
 	"log"
 	"net/http"
-	"os"
 	"net/mail"
+	"os"
 	"regexp"
 	"strconv"
 	"strings"
@@ -37,6 +37,7 @@ type request struct {
 	Award                                      *award
 	Pull                                       bool
 	Action, Text                               string
+	TitleEN, DescriptionEN                     string
 	Cursor                                     int64
 	java                                       bool
 	payload                                    []byte
@@ -55,9 +56,11 @@ type request struct {
 	Token                                      string
 }
 type result struct {
-	Usage         []gameUsage `json:"usage,omitempty"`
-	Capacity      int         `json:"capacity,omitempty"`
-	CanCreate     bool        `json:"canCreate,omitempty"`
+	Developer     json.RawMessage `json:"developer,omitempty"`
+	Reviewer      bool            `json:"reviewer,omitempty"`
+	Usage         []gameUsage     `json:"usage,omitempty"`
+	Capacity      int             `json:"capacity,omitempty"`
+	CanCreate     bool            `json:"canCreate,omitempty"`
 	world, player int64
 	session       []byte
 	Lobby         *lobbyView   `json:"lobby,omitempty"`
@@ -221,7 +224,7 @@ func action(ctx context.Context, tx *sql.Tx, op string, in request, out *result)
 			return errDenied
 		}
 		return issue(ctx, tx, in, uid, out)
-	case "usage", "me", "approve", "logout", "devices", "enqueue", "accept", "reject", "cancel", "sync", "pending", "import", "package", "social", "links", "detach", "lobby":
+	case "developer", "usage", "me", "approve", "logout", "devices", "enqueue", "accept", "reject", "cancel", "sync", "pending", "import", "package", "social", "links", "detach", "lobby":
 		if op == "links" && in.Device != "" {
 			var linked bool
 			if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT FROM profile_links WHERE device=$1 AND slot=$2)", digest(in.Device), in.Slot).Scan(&linked); err != nil || !linked {
@@ -248,6 +251,12 @@ func action(ctx context.Context, tx *sql.Tx, op string, in request, out *result)
 		}
 		if op == "usage" {
 			return usageReport(ctx, tx, uid, in, out)
+		}
+		if op == "developer" {
+			if slot.Valid {
+				return errDenied
+			}
+			return developerProject(ctx, tx, uid, in, out)
 		}
 		if op != "me" && op != "logout" && op != "approve" {
 			if op == "lobby" {
@@ -358,6 +367,9 @@ func identity(db *sql.DB, matches *hub) http.Handler {
 			}
 		} else {
 			limit := int64(16 << 10)
+			if op == "developer" {
+				limit = 52 << 10 // Enough for two 4000-byte descriptions after JSON escaping.
+			}
 			if op == "sync" {
 				limit = 52 << 10 // Console inventory and optional display titles.
 			}
@@ -406,6 +418,8 @@ func identity(db *sql.DB, matches *hub) http.Handler {
 		if err != nil {
 			var pg *pq.Error
 			switch {
+			case errors.Is(err, errPublishUnavailable):
+				fail(503, "GitHub Store publishing is not configured")
 			case errors.Is(err, errDenied) || errors.Is(err, sql.ErrNoRows):
 				fail(401, "denied")
 			case errors.Is(err, errConflict) || errors.As(err, &pg) && pg.Code == "23505":
@@ -415,6 +429,22 @@ func identity(db *sql.DB, matches *hub) http.Handler {
 				fail(503, "unavailable")
 			}
 			return
+		}
+		if op == "developer" && in.Action == "publish" {
+			run, err := dispatchStore(r.Context(), out.Developer)
+			if err != nil {
+				log.Print(err)
+				fail(502, "GitHub did not confirm the release request. Check the workflow, then retry.")
+				return
+			}
+			ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 5*time.Second)
+			defer cancel()
+			if _, err := db.ExecContext(ctx, `UPDATE developer_submissions SET workflow_run=$2
+			 WHERE id=$1 AND status='approved'`, in.Job, run); err != nil {
+				fail(503, "GitHub started the workflow but the run could not be recorded")
+				return
+			}
+			out.Developer = nil
 		}
 		if op == "lobby" && in.Action == "worldList" {
 			matches.occupancy(&out)

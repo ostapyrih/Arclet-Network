@@ -35,6 +35,9 @@ services:
     environment:
       <<: *db
       MATCH_HOST: ${MATCH_HOST:-}
+      DEVELOPER_BUILD_REPO: ${DEVELOPER_BUILD_REPO:-}
+      DEVELOPER_BUILD_TOKEN: ${DEVELOPER_BUILD_TOKEN:-}
+      DEVELOPER_STORE_TOKEN: ${DEVELOPER_STORE_TOKEN:-}
     depends_on:
       migrate:
         condition: service_completed_successfully

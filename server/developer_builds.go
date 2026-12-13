@@ -1,0 +1,230 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha512"
+	"database/sql"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"regexp"
+	"time"
+)
+
+const developerBuildLimit = 2 << 20
+
+var githubRepo = regexp.MustCompile(`^[a-zA-Z0-9-]+/[a-zA-Z0-9_.-]+$`)
+
+type githubBuilds struct {
+	api, token string
+	client     *http.Client
+}
+
+func (g githubBuilds) request(ctx context.Context, method, path, accept string, body io.Reader) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, method, g.api+path, body)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+g.token)
+	req.Header.Set("Accept", accept)
+	req.Header.Set("X-GitHub-Api-Version", "2026-03-10")
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	return g.client.Do(req)
+}
+
+func (g githubBuilds) fetch(ctx context.Context, path string) ([]byte, error) {
+	resp, err := g.request(ctx, http.MethodGet, path, "application/vnd.github.raw+json", nil)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("GitHub build download: %d", resp.StatusCode)
+	}
+	return io.ReadAll(io.LimitReader(resp.Body, developerBuildLimit+1))
+}
+
+func (g githubBuilds) put(ctx context.Context, path string, blob []byte) error {
+	repo, err := g.request(ctx, http.MethodGet, "", "application/vnd.github+json", nil)
+	if err != nil {
+		return err
+	}
+	var metadata struct{ Private bool }
+	err = json.NewDecoder(io.LimitReader(repo.Body, 65536)).Decode(&metadata)
+	repo.Body.Close()
+	if repo.StatusCode != http.StatusOK || err != nil || !metadata.Private {
+		return fmt.Errorf("GitHub build repository must be private")
+	}
+	body, err := json.Marshal(map[string]string{
+		"message": "Store private Arclet build",
+		"content": base64.StdEncoding.EncodeToString(blob),
+	})
+	if err != nil {
+		return err
+	}
+	resp, err := g.request(ctx, http.MethodPut, path, "application/vnd.github+json", bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	resp.Body.Close()
+	if resp.StatusCode == http.StatusCreated {
+		return nil
+	}
+	if resp.StatusCode == http.StatusConflict || resp.StatusCode == http.StatusUnprocessableEntity {
+		existing, err := g.fetch(ctx, path)
+		if err == nil && bytes.Equal(existing, blob) {
+			return nil
+		}
+	}
+	return fmt.Errorf("GitHub build upload: %d", resp.StatusCode)
+}
+
+func privateBuildStore() githubBuilds {
+	repo, token := os.Getenv("DEVELOPER_BUILD_REPO"), os.Getenv("DEVELOPER_BUILD_TOKEN")
+	if !githubRepo.MatchString(repo) || token == "" {
+		return githubBuilds{}
+	}
+	return githubBuilds{api: "https://api.github.com/repos/" + repo, token: token,
+		client: &http.Client{Timeout: 40 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		}}}
+}
+
+func developerAccount(w http.ResponseWriter, r *http.Request, db *sql.DB) (int64, bool) {
+	w.Header().Set("Cache-Control", "no-store")
+	if r.Header.Get("Sec-Fetch-Site") == "cross-site" {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return 0, false
+	}
+	c, err := r.Cookie(cookieName)
+	if err != nil || !keyRE.MatchString(c.Value) {
+		http.Error(w, "sign in to Arclet ID", http.StatusUnauthorized)
+		return 0, false
+	}
+	var uid int64
+	err = db.QueryRowContext(r.Context(), `SELECT account_id FROM sessions WHERE digest=$1 AND device IS NULL AND expires>now()`,
+		digest(c.Value)).Scan(&uid)
+	if err == sql.ErrNoRows {
+		http.Error(w, "sign in to Arclet ID", http.StatusUnauthorized)
+		return 0, false
+	}
+	if err != nil {
+		http.Error(w, "unavailable", http.StatusServiceUnavailable)
+		return 0, false
+	}
+	return uid, true
+}
+
+func developerBuilds(db *sql.DB, slots chan struct{}) http.Handler {
+	store := privateBuildStore()
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var uid int64
+		if r.Method == http.MethodPost && r.Header.Get("Authorization") != "" {
+			w.Header().Set("Cache-Control", "no-store")
+			token := cliBearer(r)
+			if token == "" || r.Header.Get("Sec-Fetch-Site") == "cross-site" {
+				http.Error(w, "invalid CLI authorization", http.StatusUnauthorized)
+				return
+			}
+			err := db.QueryRowContext(r.Context(), `SELECT account_id FROM developer_cli_tokens
+			 WHERE digest=$1 AND expires>now()`, digest(token)).Scan(&uid)
+			if err == sql.ErrNoRows {
+				http.Error(w, "CLI session expired or revoked; run arclet login", http.StatusUnauthorized)
+				return
+			}
+			if err != nil {
+				http.Error(w, "unavailable", http.StatusServiceUnavailable)
+				return
+			}
+		} else {
+			var ok bool
+			uid, ok = developerAccount(w, r, db)
+			if !ok {
+				return
+			}
+		}
+		game, hash := r.PathValue("game"), r.PathValue("hash")
+		if !projectID.MatchString(game) || hash != "" && !buildHash.MatchString(hash) {
+			http.NotFound(w, r)
+			return
+		}
+		upload := r.Method == http.MethodPost
+		if upload && r.Header.Get("Content-Type") != "application/octet-stream" {
+			http.Error(w, "expected an .arc package", http.StatusUnsupportedMediaType)
+			return
+		}
+		ctx := r.Context()
+		var allowed bool
+		var err error
+		if upload {
+			err = db.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM developer_projects WHERE game=$1 AND owner_id=$2)`,
+				game, uid).Scan(&allowed)
+		} else {
+			err = db.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM developer_builds b JOIN developer_projects p ON p.game=b.project
+			 WHERE p.game=$1 AND b.sha512=$3 AND (p.owner_id=$2 OR
+			  EXISTS(SELECT FROM developer_testers WHERE project=p.game AND account_id=$2) OR
+			  (EXISTS(SELECT FROM developer_reviewers WHERE account_id=$2) AND
+			   EXISTS(SELECT FROM developer_submissions s WHERE s.project=b.project AND s.sha512=b.sha512 AND s.status IN ('review','approved')))))`,
+				game, uid, hash).Scan(&allowed)
+		}
+		if err != nil {
+			http.Error(w, "unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		if !allowed {
+			http.NotFound(w, r)
+			return
+		}
+		if store.client == nil {
+			http.Error(w, "private GitHub build storage is not configured", http.StatusServiceUnavailable)
+			return
+		}
+		select {
+		case slots <- struct{}{}:
+			defer func() { <-slots }()
+		default:
+			http.Error(w, "build storage busy; retry shortly", http.StatusTooManyRequests)
+			return
+		}
+		if !upload {
+			blob, err := store.fetch(ctx, "/contents/builds/"+game+"/"+hash+".arc")
+			if err != nil || fmt.Sprintf("%x", sha512.Sum512(blob)) != hash {
+				http.Error(w, "build unavailable", http.StatusBadGateway)
+				return
+			}
+			w.Header().Set("Content-Type", "application/octet-stream")
+			w.Header().Set("Content-Disposition", `attachment; filename="`+game+`.arc"`)
+			w.Write(blob)
+			return
+		}
+		blob, err := io.ReadAll(http.MaxBytesReader(w, r.Body, developerBuildLimit))
+		if err != nil {
+			http.Error(w, "package exceeds 2 MiB or transfer failed", http.StatusRequestEntityTooLarge)
+			return
+		}
+		pkg, err := inspectDeveloperPackage(game, blob)
+		if err != nil {
+			http.Error(w, "invalid game package or Game ID does not match", http.StatusUnprocessableEntity)
+			return
+		}
+		hash = fmt.Sprintf("%x", sha512.Sum512(blob))
+		if err := store.put(ctx, "/contents/builds/"+game+"/"+hash+".arc", blob); err != nil {
+			http.Error(w, "GitHub could not store the build; retry shortly", http.StatusBadGateway)
+			return
+		}
+		_, err = db.ExecContext(ctx, `INSERT INTO developer_builds(project,sha512,version,bytes,architectures)
+		 VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING`, game, hash, pkg.version, len(blob), pkg.arches)
+		if err != nil {
+			http.Error(w, "could not record build; retry shortly", http.StatusServiceUnavailable)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]any{"sha512": hash, "version": pkg.version, "architectures": pkg.arches})
+	})
+}

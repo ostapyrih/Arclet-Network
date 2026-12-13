@@ -1,7 +1,8 @@
 # Developer Console
 
-Run the normal backup and upgrade steps for migrations 010 and 011. Forward
-/developer/ and its subpaths to the API. Use one API instance per database.
+Run the normal backup and upgrade steps for migrations 010–013. Forward
+`/developer/`, its subpaths and `/api/v1/developer/` to the API. Use one API
+instance per database.
 The Store, console management and developer pages share Arclet ID sign-in.
 
 The operator verifies the publisher's identity and game ID against the Store
@@ -13,9 +14,54 @@ directory are
 
 A game title, client device or author string cannot establish ownership.
 Access is scoped to an account and exact game ID, across all versions.
-Opening /developer/ lists those games. /developer/games/pixel-yard/ shows
-one report. Grants include historical aggregates. Revocation takes effect on
-the next request. Use separate deployments for development and production.
+Grants include historical aggregates. Revocation takes effect on the next
+request. A project owner also sees usage for their own project.
+
+## Projects and reviews
+
+Any Arclet ID can create a private project. Upload a `.arc` from its page or
+run `./arclet login`, confirm the terminal code in the browser, and then run
+`./arclet upload games/my-game` from the SDK. The 30-day CLI token is stored
+in macOS Keychain or Linux Secret Service and only permits build uploads to
+owned projects. Revoke it with `./arclet logout` or at `/developer/cli/`.
+The one-use password flow remains available with `upload --nick DeveloperNick`.
+Owners can set the Ukrainian and English listing, upload a cover and up to four
+screenshots, and invite other Arclet IDs to download private builds. To test
+the downloaded build with clean, offline Studio flash, run
+`./arclet run my-game.arc --test-build`.
+
+`Publish` submits the selected package and a snapshot of the listing. A reviewer
+can download the same package and request changes or publish it. A release must
+use a higher version than the current Store listing; legacy imports preserve
+their existing Game IDs, credits and licenses. Verify the Arclet ID before
+granting operator-managed reviewer access:
+
+    ./developer-access.sh reviewer-grant DeveloperNick
+    ./developer-access.sh reviewer-revoke DeveloperNick
+
+Reviewers can import ArduBreakout or Arduventure into their own account
+from the project list. A Usage grant does not allow importing or publishing.
+
+### GitHub configuration
+
+- Set `DEVELOPER_BUILD_REPO` in the Network Compose environment to the private
+  build repository `OWNER/REPO` with an initialized default branch. Set
+  `DEVELOPER_BUILD_TOKEN` to a credential with Contents read/write for that
+  repository.
+- In Arclet Store Actions, set `ARCLET_BUILD_REPO` to that same private
+  repository and set `ARCLET_BUILD_READ_KEY` to a dedicated private SSH key
+  whose public key is a read-only deploy key in the build repository. The
+  existing Store signing secrets stay in Actions.
+- Set `DEVELOPER_STORE_TOKEN` in the Network Compose environment to a credential
+  with Actions read/write for `ostapyrih/Arclet-Store`. The publishing workflow
+  uses its own `GITHUB_TOKEN` to persist approved release records on `main`.
+
+GitHub stores the package bytes; Arclet Network streams them only after
+authorization and stores the project, hash and review state in PostgreSQL.
+The cabinet marks the release published when it sees the review ID and original
+build hash in the signed Store catalog. WASM registration follows the existing
+Store synchronization path. Studio private testing is offline; a separate
+Development deployment is needed for private network testing.
 
 ## Monthly usage
 

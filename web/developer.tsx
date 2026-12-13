@@ -1,4 +1,5 @@
 import {useEffect, useState} from 'react'
+import {DeveloperProjects} from './developer-projects'
 
 type Usage = {
   Game:string; Minutes:number; AvgCCU:number; Peak:number
@@ -23,12 +24,20 @@ function Metrics({usage:g}:{usage:Usage}){
 }
 
 export function Developer(){
+  const game=location.pathname.match(/^\/developer\/games\/([\w.-]+)\/?$/)?.[1]||''
+  const review=location.pathname==='/developer/review/'
+  return <div className="developer">
+    <DeveloperProjects game={game}/>
+    {!review&&<DeveloperUsage game={game}/>}
+  </div>
+}
+
+function DeveloperUsage({game}:{game:string}){
   const current=new Date().toISOString().slice(0,7)
   const [month,setMonth]=useState(current)
   const [data,setData]=useState<Usage[]>()
   const [error,setError]=useState(false)
   const [revision,refresh]=useState(0)
-  const game=location.pathname.match(/^\/developer\/games\/([\w.-]+)\/?$/)?.[1]||''
   useEffect(()=>{
     const ac=new AbortController()
     setData(undefined)
@@ -42,7 +51,7 @@ export function Developer(){
   },[month,revision])
   return <div className="developer">
     {game&&<a href="/developer/">← Мої ігри</a>}
-    <div className="usage-tools"><h2>{game||'Мої ігри'}</h2>
+    <div className="usage-tools"><h2>Використання</h2>
       <input aria-label="Місяць UTC" type="month" min="2000-01" max={current} value={month}
         onChange={e=>{const m=e.target.value;if(m&&m<=current&&m>='2000-01')setMonth(m)}}/>
       <button className="link" onClick={()=>refresh(revision+1)}>Оновити</button></div>

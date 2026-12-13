@@ -169,8 +169,10 @@ func usageReport(ctx context.Context, tx *sql.Tx, uid int64, in request, out *re
  coalesce(sum(u.ingress),0),coalesce(sum(u.egress),0),coalesce(sum(u.calls),0),coalesce(sum(u.compute_ns),0),
  coalesce(sum(u.reads),0),coalesce(sum(u.writes),0),
  (SELECT coalesce(sum(octet_length(w.state)),0) FROM worlds w WHERE w.game=d.game)
- FROM game_developers d LEFT JOIN service_usage u ON u.game=d.game AND u.month=$2
- WHERE d.account_id=$1 AND ($3='' OR d.game=$3) GROUP BY d.game ORDER BY d.game`, uid, start.Format("2006-01-02"), in.Game)
+ FROM (SELECT game FROM game_developers WHERE account_id=$1
+       UNION SELECT game FROM developer_projects WHERE owner_id=$1) d
+ LEFT JOIN service_usage u ON u.game=d.game AND u.month=$2
+ WHERE ($3='' OR d.game=$3) GROUP BY d.game ORDER BY d.game`, uid, start.Format("2006-01-02"), in.Game)
 	if err != nil {
 		return err
 	}

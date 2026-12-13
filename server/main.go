@@ -113,9 +113,18 @@ func main() {
 		log.Fatal(err)
 	}
 	go watchStore(db)
+	go reconcileDeveloperReleases(db)
 	go expirePackages(db)
 	handler := http.NewServeMux()
 	handler.Handle("POST /api/v1/id/{op}", identity(db, matches))
+	slots := make(chan struct{}, 6)
+	builds := developerBuilds(db, slots)
+	assets := developerAssets(db, slots)
+	handler.Handle("POST /api/v1/developer/builds/{game}", builds)
+	handler.Handle("GET /api/v1/developer/builds/{game}/{hash}", builds)
+	handler.Handle("POST /api/v1/developer/assets/{game}/{key}", assets)
+	handler.Handle("GET /api/v1/developer/assets/{game}/{key}", assets)
+	handler.Handle("POST /api/v1/developer/cli/{action}", developerCLI(db))
 	handler.HandleFunc("GET /developer/", func(w http.ResponseWriter, r *http.Request) { http.ServeFile(w, r, "/web/index.html") })
 	handler.HandleFunc("GET /social/{$}", func(w http.ResponseWriter, r *http.Request) {
 		http.ServeFile(w, r, "/web/index.html")

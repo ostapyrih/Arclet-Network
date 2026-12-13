@@ -1,4 +1,5 @@
 import {Developer} from './developer'
+import {DeveloperCLI} from './developer-cli'
 import {Social} from './social'
 import {Companion} from "./companion"
 import {useEffect, useState, FormEvent} from 'react'
@@ -20,6 +21,7 @@ async function request(op:Mode|'me', body:Record<string,string>={}):Promise<Acco
 }
 
 const developer=location.pathname.startsWith('/developer/')
+const cli=location.pathname==='/developer/cli/'
 const social=location.pathname==='/social/'
 const shop=location.pathname==='/'
 const game=new URLSearchParams(location.search).get('game')
@@ -64,7 +66,7 @@ function App(){
     {(developer||social)&&user&&!user.recovery?<div className="profile-page">
       <div className="profile-heading"><h1>{developer?'Кабінет розробника':'Профіль'}</h1><button className="link" disabled={busy} onClick={()=>submit('logout')}>Вийти</button></div>
       {message&&<p role="alert">{message}</p>}
-      {developer?<Developer key={user.nick}/>:<Social key={user.nick} me={user.nick}/>}
+      {cli?<DeveloperCLI key={user.nick} nick={user.nick}/>:developer?<Developer key={user.nick}/>:<Social key={user.nick} me={user.nick}/>}
     </div>:shop?<Companion key={user?.nick} nick={user?.nick} shop/>:<div className="identity">
     <section>
       {user && <div className="account">@{user.nick}<button className="link" disabled={busy} onClick={()=>submit('logout')}>Вийти</button></div>}
@@ -79,7 +81,7 @@ function App(){
         <button onClick={()=>change('approve')}>Додати іншу консоль</button>
       </> : <>
          <h1>{user?'Прив’язати консоль':mode==='login'?'Вхід в Arclet ID':labels[mode]}</h1>
-         {!user&&mode==='login'&&<p>{developer?'Увійди, щоб переглянути використання сервісів своїми іграми.':social?'Увійди, щоб відкрити профіль, друзів і досягнення.':'Увійди, щоб прив’язати консоль і керувати іграми.'}</p>}
+          {!user&&mode==='login'&&<p>{cli?'Увійди в Arclet ID, щоб підтвердити вхід у CLI.':developer?'Увійди, щоб відкрити кабінет розробника.':social?'Увійди, щоб відкрити профіль, друзів і досягнення.':'Увійди, щоб прив’язати консоль і керувати іграми.'}</p>}
         <form key={mode} onSubmit={e=>submit(mode,e)}>
           {user ? <>
             <p>Введи код зі своєї консолі у меню «Гравці → Arclet ID». Код діє 5 хвилин. Не вводь коди, отримані від інших людей.</p>
