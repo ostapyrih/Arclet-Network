@@ -7,7 +7,9 @@ from identity import PORT, send
 name='Web'+secrets.token_hex(4)
 peer='Pad'+secrets.token_hex(4)
 password=secrets.token_hex(12)
-send('register',dict(nick=name,password=password))
+device=dict(device=secrets.token_hex(32),slot=0)
+device["token"]=send("register",device|dict(nick=name,password=password))["token"]
+send("sync",device|dict(games={"snake":256},firmware="0.1.19"))
 pad=dict(device=secrets.token_hex(32),slot=2)
 pad['token']=send('register',pad|dict(nick=peer,password=password))['token']
 
@@ -55,10 +57,27 @@ with sync_playwright() as pw:
     p.get_by_text('Привіт👍').wait_for()
     assert console('history')['items'][0]['text']=='Привіт👍'
     p.set_viewport_size(dict(width=1200,height=800))
-    p.once('dialog',lambda dialog:dialog.accept('snake'))
     click('Запросити до гри')
-    p.get_by_text('Запрошення до гри',exact=False).wait_for()
-    assert console('history')['items'][0]['game']=='snake'
+    click('Створити й запросити @'+peer)
+    code=p.locator('.lobby code').inner_text()
+    p.get_by_text('Запрошення надіслано @'+peer).wait_for()
+    assert console('history')['items'][0]['text']==code
+    args=pad|dict(code=code,game='snake',version=256)
+    send('lobby',args|dict(action='join'))
+    send('lobby',args|dict(action='ready'))
+    click('Я готовий')
+    click('Почати матч')
+    p.get_by_text('Лобі закрито',exact=False).wait_for()
+    click('Закрити кімнату')
+    p.get_by_role('button',name='Створити приватну кімнату').wait_for()
+    room=send('lobby',pad|dict(action='create',game='snake',version=256))['lobby']
+    send('social',pad|dict(nick=name,action='invite',text='snake',code=room['code']))
+    click('Лобі '+room['code'])
+    click('Увійти за кодом')
+    p.get_by_role('button',name='Вийти з кімнати').wait_for()
+    assert len(send('lobby',pad|dict(action='current'))['items'])==2
+    click('Вийти з кімнати')
+    p.get_by_role('button',name='Створити приватну кімнату').wait_for()
     p.once('dialog',lambda dialog:dialog.accept())
     click('Заблокувати')
     p.get_by_role('button',name='Розблокувати').wait_for()

@@ -187,6 +187,12 @@ func social(ctx context.Context, tx *sql.Tx, uid int64, in request, out *result)
 			if action == "invite" {
 				game = value
 				value = ""
+				if in.Code != "" {
+					if err := tx.QueryRowContext(ctx, `SELECT l.code FROM lobbies l JOIN lobby_members m ON l.code=m.room
+ WHERE m.player=$1 AND m.expires>now() AND l.code=$2 AND l.game=$3 AND l.started IS NULL`, uid, in.Code, game).Scan(&value); err != nil {
+						return err
+					}
+				}
 			}
 			_, err = tx.ExecContext(ctx, "INSERT INTO messages(sender,recipient,body,game) VALUES($1,$2,$3,$4)", uid, target, value, game)
 			return err

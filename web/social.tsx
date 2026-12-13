@@ -1,3 +1,4 @@
+import {Lobby,type Invitation} from './lobby'
 import {useEffect,useRef,useState} from 'react'
 
 type Item={id:number,nick:string,avatar:string,status:string,state:string,at:string,text:string,game:string,unread:number}
@@ -41,6 +42,7 @@ async function thumbnail(file:File){
  return code
 }
 export function Social({me}:{me:string}){
+ const [invite,join]=useState<Invitation>()
  const [peer,choose]=useState(me)
  const [contacts,setContacts]=useState<Page>()
  const [page,setPage]=useState(0)
@@ -65,8 +67,9 @@ export function Social({me}:{me:string}){
   catch(e){warn(String(e))}
   }
   return <div className="social">
-   <Profile key={peer} me={me} peer={peer} refresh={refresh} open={open} back={()=>choose(me)}/>
+   <Profile join={join} key={peer} me={me} peer={peer} refresh={refresh} open={open} back={()=>choose(me)}/>
    <section>
+    <Lobby me={me} peer={peer} invite={invite} onInvite={refresh}/>
     <h2>Друзі {contacts?.unread? '· '+contacts.unread+' нових':''}</h2>
    <form onSubmit={e=>{e.preventDefault();open(String(new FormData(e.currentTarget).get('nick')).trim())}}>
     <input required name="nick" aria-label="Пошук за ніком" maxLength={20} placeholder="Точний нік"/>
@@ -81,7 +84,7 @@ export function Social({me}:{me:string}){
   </section>
  </div>
 }
-function Profile({me,peer,refresh,open,back}:{me:string,peer:string,refresh:()=>void,open:(nick:string)=>void,back:()=>void}){
+function Profile({me,peer,refresh,open,back,join}:{join:(i:Invitation)=>void,me:string,peer:string,refresh:()=>void,open:(nick:string)=>void,back:()=>void}){
  const [p,set]=useState<Item>()
  const own=peer===me
  const [tab,view]=useState(own?'activity':'history')
@@ -120,7 +123,6 @@ function Profile({me,peer,refresh,open,back}:{me:string,peer:string,refresh:()=>
    await api(action,peer,text)
    if(action==='send'){type('');page(0)}
    if(action==='report')warn('Скаргу надіслано.')
-   if(action==='invite')page(0)
    update(x=>x+1);refresh()
   }catch(e){warn(String(e))}
   finally{lock(false)}
@@ -145,7 +147,8 @@ function Profile({me,peer,refresh,open,back}:{me:string,peer:string,refresh:()=>
      <button className="link" key={t} aria-pressed={tab===t} onClick={()=>{view(t);page(0);show(undefined);update(x=>x+1)}}>{{history:'Чат',contacts:'Друзі',activity:'Історія ігор',awards:'Досягнення'}[t]}</button>)}</nav>
     {tab==='history'&&!own?<><div className="conversation">
      {data?.items.slice().reverse().map(m=><div key={m.id} className={m.nick===me?'bubble mine':'bubble'}>
-      {m.game?'🎮 Запрошення до гри · '+m.game:m.text}<small>{stamp(m.at)}</small></div>)}
+      {m.game?'🎮 Запрошення до гри · '+m.game:m.text}
+      {m.game&&m.text&&<button className="link" onClick={()=>join({game:m.game,code:m.text})}>Лобі {m.text}</button>}<small>{stamp(m.at)}</small></div>)}
     </div>
     <form onSubmit={e=>{e.preventDefault();act('send',draft)}}>
      <input aria-label="Повідомлення" placeholder="Написати повідомлення" required value={draft} onChange={e=>type(e.target.value)}/>
@@ -153,7 +156,7 @@ function Profile({me,peer,refresh,open,back}:{me:string,peer:string,refresh:()=>
      <small>{new TextEncoder().encode(draft).length}/144 байт</small>
      <button disabled={busy||!draft.trim()||new TextEncoder().encode(draft).length>144}>Надіслати</button>
     </form>
-    <button className="link" onClick={()=>{const game=prompt('ID гри');if(game)act('invite',game)}}>Запросити до гри</button></>:
+    <button className="link" onClick={()=>join({game:'',code:''})}>Запросити до гри</button></>:
     data?.items.map(i=>tab==='contacts'?<button className="link" key={i.id} onClick={()=>open(i.nick)}>@{i.nick}</button>:<p key={i.id}>{i.game} · {tab==='awards'?i.text:stamp(i.at)}</p>)}
      {tab==='awards'&&data?.items.length===0&&<p>Ще немає досягнень</p>}
      {tab==='activity'&&data?.items.length===0&&<p>Ще немає історії ігор</p>}

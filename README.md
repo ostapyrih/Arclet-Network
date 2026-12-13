@@ -5,6 +5,7 @@ The Go service listens behind a reverse proxy. PostgreSQL stays on the Compose
 network. Phase 7.3 adds [Arclet ID](docs/identity.md). Phases 7.4 and 7.5 add [Store, Companion and Java ME import](docs/companion.md).
 
 Phase 7.6 adds [friends, presence and private chat](docs/social.md) at /social/.
+Phase 8.3 adds [online lobbies](docs/lobby.md) on the same HTTPS service.
 
 ## VPS
 

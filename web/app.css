@@ -96,3 +96,7 @@ img.cover{aspect-ratio:2/1;object-fit:cover}
 .bubble{padding:10px 14px;background:#303948;margin:8px 0;border-radius:14px;width:fit-content;max-width:90%}
 .mine{margin-left:auto;background:#254431}
 @media(max-width:740px){.social{grid-template-columns:minmax(0,1fr)}}
+.lobby{margin-bottom:20px;padding:14px;border:1px solid #455061;border-radius:12px}
+.lobby summary{cursor:pointer;color:#bcfa75;font-weight:700}
+.lobby[open] summary{margin-bottom:12px}
+.lobby code{letter-spacing:.14em;margin-bottom:12px}

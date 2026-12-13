@@ -32,6 +32,7 @@ var errDenied = errors.New("invalid credentials")
 var errConflict = errors.New("profile conflict")
 
 type request struct {
+	Version                                    *int
 	Award                                      *award
 	Pull                                       bool
 	Action, Text                               string
@@ -52,6 +53,7 @@ type request struct {
 	Token                                      string
 }
 type result struct {
+	Lobby    *lobbyView   `json:"lobby,omitempty"`
 	Award    *award       `json:"award,omitempty"`
 	Items    []socialItem `json:"items,omitempty"`
 	Next     int64        `json:"next,omitempty"`
@@ -211,7 +213,7 @@ func action(ctx context.Context, tx *sql.Tx, op string, in request, out *result)
 			return errDenied
 		}
 		return issue(ctx, tx, in, uid, out)
-	case "me", "approve", "logout", "devices", "enqueue", "accept", "reject", "cancel", "sync", "pending", "import", "package", "social", "links", "detach":
+	case "me", "approve", "logout", "devices", "enqueue", "accept", "reject", "cancel", "sync", "pending", "import", "package", "social", "links", "detach", "lobby":
 		if op == "links" && in.Device != "" {
 			var linked bool
 			if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT FROM profile_links WHERE device=$1 AND slot=$2)", digest(in.Device), in.Slot).Scan(&linked); err != nil || !linked {
@@ -237,6 +239,9 @@ func action(ctx context.Context, tx *sql.Tx, op string, in request, out *result)
 			return errDenied
 		}
 		if op != "me" && op != "logout" && op != "approve" {
+			if op == "lobby" {
+				return lobby(ctx, tx, uid, in, out)
+			}
 			if op == "links" || op == "detach" {
 				return unlink(ctx, tx, uid, device, op, in, out)
 			}
@@ -291,7 +296,7 @@ func (l *limiter) allow() bool {
 	return l.used <= 120
 }
 func identity(db *sql.DB) http.Handler {
-	var budget limiter
+	var budget, joins limiter
 	workers := make(chan struct{}, 4)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
@@ -345,7 +350,11 @@ func identity(db *sql.DB) http.Handler {
 			}
 		}
 		in.java = r.URL.Query().Get("java") == "1"
-		if op != "me" && op != "poll" && op != "social" && op != "devices" && op != "sync" && op != "logout" && !budget.allow() {
+		if op == "lobby" && in.Action == "join" && !joins.allow() {
+			fail(429, "busy")
+			return
+		}
+		if op != "me" && op != "poll" && op != "social" && op != "lobby" && op != "devices" && op != "sync" && op != "logout" && !budget.allow() {
 			fail(429, "busy")
 			return
 		}
