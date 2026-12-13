@@ -56,29 +56,30 @@ type request struct {
 	Token                                      string
 }
 type result struct {
-	Developer     json.RawMessage `json:"developer,omitempty"`
-	Reviewer      bool            `json:"reviewer,omitempty"`
-	Usage         []gameUsage     `json:"usage,omitempty"`
-	Capacity      int             `json:"capacity,omitempty"`
-	CanCreate     bool            `json:"canCreate,omitempty"`
-	world, player int64
-	session       []byte
-	Lobby         *lobbyView   `json:"lobby,omitempty"`
-	Award         *award       `json:"award,omitempty"`
-	Items         []socialItem `json:"items,omitempty"`
-	Next          int64        `json:"next,omitempty"`
-	Unread        int          `json:"unread,omitempty"`
-	payload       []byte
-	Devices       json.RawMessage `json:"devices,omitempty"`
-	Command       json.RawMessage `json:"command,omitempty"`
-	Nick          string          `json:"nick,omitempty"`
-	Recovery      string          `json:"recovery,omitempty"`
-	Token         string          `json:"token,omitempty"`
-	Code          string          `json:"code,omitempty"`
-	Ticket        string          `json:"ticket,omitempty"`
-	MatchHost     string          `json:"matchHost,omitempty"`
-	Owner         bool            `json:"owner"`
-	Error         string          `json:"error,omitempty"`
+	Developer      json.RawMessage `json:"developer,omitempty"`
+	Reviewer       bool            `json:"reviewer,omitempty"`
+	Usage          []gameUsage     `json:"usage,omitempty"`
+	StoreAnalytics []storeMetrics  `json:"storeAnalytics,omitempty"`
+	Capacity       int             `json:"capacity,omitempty"`
+	CanCreate      bool            `json:"canCreate,omitempty"`
+	world, player  int64
+	session        []byte
+	Lobby          *lobbyView   `json:"lobby,omitempty"`
+	Award          *award       `json:"award,omitempty"`
+	Items          []socialItem `json:"items,omitempty"`
+	Next           int64        `json:"next,omitempty"`
+	Unread         int          `json:"unread,omitempty"`
+	payload        []byte
+	Devices        json.RawMessage `json:"devices,omitempty"`
+	Command        json.RawMessage `json:"command,omitempty"`
+	Nick           string          `json:"nick,omitempty"`
+	Recovery       string          `json:"recovery,omitempty"`
+	Token          string          `json:"token,omitempty"`
+	Code           string          `json:"code,omitempty"`
+	Ticket         string          `json:"ticket,omitempty"`
+	MatchHost      string          `json:"matchHost,omitempty"`
+	Owner          bool            `json:"owner"`
+	Error          string          `json:"error,omitempty"`
 }
 
 func digest(value string) []byte {
@@ -224,7 +225,7 @@ func action(ctx context.Context, tx *sql.Tx, op string, in request, out *result)
 			return errDenied
 		}
 		return issue(ctx, tx, in, uid, out)
-	case "developer", "usage", "me", "approve", "logout", "devices", "enqueue", "accept", "reject", "cancel", "sync", "pending", "import", "package", "social", "links", "detach", "lobby":
+	case "developer", "usage", "store-analytics", "me", "approve", "logout", "devices", "enqueue", "accept", "reject", "cancel", "sync", "pending", "import", "package", "social", "links", "detach", "lobby":
 		if op == "links" && in.Device != "" {
 			var linked bool
 			if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT FROM profile_links WHERE device=$1 AND slot=$2)", digest(in.Device), in.Slot).Scan(&linked); err != nil || !linked {
@@ -251,6 +252,12 @@ func action(ctx context.Context, tx *sql.Tx, op string, in request, out *result)
 		}
 		if op == "usage" {
 			return usageReport(ctx, tx, uid, in, out)
+		}
+		if op == "store-analytics" {
+			if slot.Valid {
+				return errDenied
+			}
+			return storeAnalytics(ctx, tx, uid, in, out)
 		}
 		if op == "developer" {
 			if slot.Valid {

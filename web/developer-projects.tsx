@@ -35,7 +35,7 @@ async function project<T>(action:string, fields:Fields={}, signal?:AbortSignal):
   return response.json()
 }
 
-export function DeveloperProjects({game,usage}:{game:string;usage:ReactNode}) {
+export function DeveloperProjects({game,analytics}:{game:string;analytics:ReactNode}) {
   const [detail,setDetail]=useState<ProjectDetail>()
   const [projects,setProjects]=useState<Project[]>([])
   const [queue,setQueue]=useState<Review[]>([])
@@ -47,9 +47,10 @@ export function DeveloperProjects({game,usage}:{game:string;usage:ReactNode}) {
   const [loaded,setLoaded]=useState(false)
   const path=location.pathname
   const review=path==='/developer/review/'
-  const analytics=path==='/developer/usage/'
+  const analyticsPage=path==='/developer/analytics/'||path==='/developer/usage/'
   const creating=path==='/developer/new/'
-  const view=new URLSearchParams(location.search).get('view')
+  const requestedView=new URLSearchParams(location.search).get('view')
+  const view=requestedView==='usage'?'analytics':requestedView
   const screenshotCount=new Set(Object.entries(detail?.assets||{})
     .filter(([slot])=>/^screen[1-6]$/.test(slot)).map(([,image])=>image)).size
 
@@ -68,7 +69,7 @@ export function DeveloperProjects({game,usage}:{game:string;usage:ReactNode}) {
         if(ctrl.signal.aborted)return
         setReviewer(Boolean(data.reviewer))
         setProjects(data.developer||[])
-        if(game&&view!=='usage'&&data.developer?.some(p=>p.game===game)){
+        if(game&&view!=='analytics'&&data.developer?.some(p=>p.game===game)){
           const selected=await project<ProjectDetail>('get',{game},ctrl.signal)
           if(!ctrl.signal.aborted)setDetail(selected.developer)
         }
@@ -149,12 +150,12 @@ export function DeveloperProjects({game,usage}:{game:string;usage:ReactNode}) {
   const status=<>{error&&<p className="dev-notice" role="alert">{error}</p>}{info&&<p className="dev-notice" role="status">{info}</p>}</>
   const home=<a className="dev-back" href="/developer/">← {t('Projects','Проєкти')}</a>
   const toolbar=<nav className="dev-nav" aria-label={t('Developer Console','Кабінет розробника')}>
-    <a href="/developer/" aria-current={!analytics?'page':undefined}>{t('Projects','Проєкти')}</a>
-    <a href="/developer/usage/" aria-current={analytics?'page':undefined}>{t('Analytics','Аналітика')}</a>
+    <a href="/developer/" aria-current={!analyticsPage?'page':undefined}>{t('Projects','Проєкти')}</a>
+    <a href="/developer/analytics/" aria-current={analyticsPage?'page':undefined}>{t('Analytics','Аналітика')}</a>
     {reviewer&&<a href="/developer/review/">{t('Review queue','Черга перевірки')}</a>}
     <a href="/developer/cli/">{t('CLI access','Доступ CLI')}</a>
   </nav>
-  if(analytics)return <>{toolbar}{usage}</>
+  if(analyticsPage)return <>{toolbar}{analytics}</>
   if(review)return <div className="dev-panel">
     {home}
     <header className="dev-heading">
@@ -197,11 +198,11 @@ export function DeveloperProjects({game,usage}:{game:string;usage:ReactNode}) {
   if(game){
     if(!loaded)return <div className="dev-panel">{home}{status}{!error&&<p>{t('Loading project…','Завантаження проєкту…')}</p>}</div>
     const entry=projects.find(p=>p.game===game)
-    const tab=!entry||view==='usage'?'usage':entry.owned&&(view==='listing'||view==='access')?view:'builds'
+    const tab=!entry||view==='analytics'?'analytics':entry.owned&&(view==='listing'||view==='access')?view:'builds'
     const tabs=[
       ['builds',t('Builds','Збірки')],
       ...(entry?.owned?[['listing',t('Store listing','Сторінка в магазині')],['access',t('Testers','Тестувальники')]]:[]),
-      ['usage',t('Analytics','Аналітика')]
+      ['analytics',t('Analytics','Аналітика')]
     ]
     return <>
       <header className="dev-panel dev-project-heading">
@@ -214,7 +215,7 @@ export function DeveloperProjects({game,usage}:{game:string;usage:ReactNode}) {
         </nav>}
       </header>
       {status}
-      {tab==='usage'?usage:detail&&<div className="dev-panel">
+      {tab==='analytics'?analytics:detail&&<div className="dev-panel">
       {tab==='listing'&&<>
        <h3>{t('Store listing','Сторінка в магазині')}</h3>
        <p>{t('These changes go live when the next build is reviewed and published.','Зміни з’являться після перевірки й публікації наступної збірки.')}</p>

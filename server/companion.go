@@ -104,11 +104,20 @@ func companion(ctx context.Context, tx *sql.Tx, uid int64, device []byte, op str
 			if in.Outcome != "done" && in.Outcome != "failed" && in.Outcome != "running" {
 				return errDenied
 			}
-			if _, err = tx.ExecContext(ctx, `WITH updated AS (
-    UPDATE commands SET state=$3,detail=$4 WHERE device=$1 AND id=$2 AND state='running' RETURNING game,title,operation,state
+			if _, err = tx.ExecContext(ctx, `WITH current_job AS (
+    SELECT id, detail FROM commands WHERE device=$1 AND id=$2 AND state='running'
+  ), updated AS (
+    UPDATE commands q SET state=$3,detail=$4 FROM current_job j WHERE q.id=j.id
+    RETURNING game,title,operation,state,j.detail AS prior_detail
+  ), counted AS (
+    INSERT INTO store_downloads_daily(game,day,installs,updates)
+    SELECT game,(now() AT TIME ZONE 'UTC')::date,(operation='install')::int,(operation='update')::int
+    FROM updated WHERE state='done' AND prior_detail='download' AND operation IN ('install','update') AND $5::jsonb ? game
+    ON CONFLICT (game,day) DO UPDATE SET installs=store_downloads_daily.installs+excluded.installs,
+     updates=store_downloads_daily.updates+excluded.updates
   ) UPDATE consoles SET game_titles=game_titles||jsonb_build_object(updated.game,updated.title) FROM updated
-    WHERE device=$1 AND updated.state='done' AND operation='import' AND title<>'' AND games ? updated.game
-      AND NOT game_titles ? updated.game`, device, in.Job, in.Outcome, in.Detail); err != nil {
+     WHERE device=$1 AND updated.state='done' AND operation='import' AND title<>'' AND games ? updated.game
+       AND NOT game_titles ? updated.game`, device, in.Job, in.Outcome, in.Detail, string(games)); err != nil {
 				return err
 			}
 		}

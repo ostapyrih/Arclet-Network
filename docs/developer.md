@@ -15,7 +15,14 @@ directory are
 A game title, client device or author string cannot establish ownership.
 Access is scoped to an account and exact game ID, across all versions.
 Grants include historical aggregates. Revocation takes effect on the next
-request. A project owner also sees usage for their own project.
+request. Project owners also see analytics for their own projects.
+
+**Analytics** shows confirmed web Store installs and updates in the last 30 UTC
+calendar days, counted from the rollout of Store analytics. Active players are
+unique Arclet IDs with a reported launch in the last 7 or 30 UTC calendar days,
+including today. Direct console installs and offline or hidden launches are
+outside this report. The service usage API and collection remain available
+for future service-specific dashboards.
 
 ## Projects and reviews
 
