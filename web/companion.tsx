@@ -20,6 +20,14 @@ function gameCover(g:Game){
 }
 const labels:Record<string,string>={import:'Імпорт Java ME',pending:'Чекає на власника',queued:'У черзі',running:'Виконується',done:'Готово',failed:'Помилка',cancelled:'Скасовано',rejected:'Відхилено',install:'Встановити',remove:'Видалити',update:'Оновити'}
 const size=(n:number)=>Math.ceil(n/1024)+' КіБ'
+const consoleName=(d:Device)=>`№${d.number} · ${d.owner?'Власник':'Гравець'}`
+const consoleStatus=(d:Device)=>`${d.online?'Онлайн':'Офлайн'} · ${d.firmware?'OS '+d.firmware+' · '+size(d.free)+' вільно':'Очікуємо дані з консолі'}`
+const hasJob=(d:Device,game:string)=>d.queue.some(j=>j.game===game&&['pending','queued','running'].includes(j.state))
+function installOperation(d:Device,g:Game){
+ if(!(g.id in d.games))return 'install'
+ const version=g.version.split('.').reduce((n,v)=>n*256+Number(v),0)
+ if(d.games[g.id]<version)return 'update'
+}
 async function api(op:string,body:object={}){
  const r=await fetch('/api/v1/id/'+op,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
  if(!r.ok)throw Error(r.status===409?'Для гри вже є активне завдання.':'Перевір сеанс і стан черги.')
@@ -27,9 +35,9 @@ async function api(op:string,body:object={}){
 }
 export function Companion({nick,shop=false}:{nick?:string,shop?:boolean}){
  const [games,setGames]=useState<Game[]>([])
- const [devices,setDevices]=useState<Device[]>([])
+ const [devices,setDevices]=useState<Device[]>()
  const storageKey='arclet-console-'+nick
- const [selected,select]=useState(()=>Number(sessionStorage.getItem(storageKey)))
+ const [selected,select]=useState(()=>shop?0:Number(sessionStorage.getItem(storageKey)))
  const [hash,setHash]=useState(location.hash)
  const [loading,setLoading]=useState(shop)
  const [query,search]=useState('')
@@ -37,13 +45,20 @@ export function Companion({nick,shop=false}:{nick?:string,shop?:boolean}){
  const [error,setError]=useState('')
  const [offline,setOffline]=useState(false)
  const [busy,setBusy]=useState(false)
+ const [target,setTarget]=useState<Game>()
+ const [feedback,setFeedback]=useState<{game:string,text:string,error?:boolean}>()
+ const dialog=useRef<HTMLDialogElement>(null)
  const serial=useRef(0)
- const d=devices.find(x=>x.number===selected)??devices[0]
+ const d=devices?.find(x=>x.number===selected)??devices?.[0]
  async function refresh(){
   const n=++serial.current
-  const data=await api('devices')
+  const data:{devices:Device[]}=await api('devices')
   if(serial.current===n)setDevices(data.devices)
+  return data.devices
  }
+ useEffect(()=>{
+  if(target&&!dialog.current?.open)dialog.current?.showModal()
+ },[target])
  useEffect(()=>{
   if(!shop)return
   const onHash=()=>{setHash(location.hash);window.scrollTo(0,0)}
@@ -53,11 +68,11 @@ export function Companion({nick,shop=false}:{nick?:string,shop?:boolean}){
  },[shop])
  useEffect(()=>{
   if(!nick)return
-  const load=()=>refresh().catch(()=>setError('Не вдалося оновити список консолей.'))
+  const load=()=>refresh().catch(()=>{if(!shop)setError('Не вдалося оновити список консолей.')})
   load()
   const timer=setInterval(load,10000)
   return ()=>clearInterval(timer)
- },[nick])
+ },[nick,shop])
  async function send(op:string,body:object){
   if(!d||busy)return
   setBusy(true);setError('')
@@ -65,16 +80,16 @@ export function Companion({nick,shop=false}:{nick?:string,shop?:boolean}){
   catch(e){setError(e instanceof Error?e.message:'Немає зв’язку')}
   finally{setBusy(false)}
  }
- function action(game:string,operation:string){
-  const active=d.queue.some(j=>j.game===game&&['pending','queued','running'].includes(j.state))
+ function removeGame(destination:Device,game:string){
+  const active=hasJob(destination,game)
   return <button disabled={busy||active} onClick={()=>{
-   if(operation!=='remove'||confirm('Видалити '+game+' з консолі №'+d.number+'? Збереження залишаться.'))send('enqueue',{game,operation})
-  }}>{active?'У черзі':(d.owner?'':'Запит · ')+labels[operation]}</button>
+   if(confirm('Видалити '+game+' з консолі №'+destination.number+'? Збереження залишаться.'))send('enqueue',{game,operation:'remove'})
+  }}>{active?'У черзі':(destination.owner?'':'Запит · ')+labels.remove}</button>
  }
  const picker=<>
  {error&&<p role="alert">{error}</p>}
- {d&&<><label>Консоль<select value={d.number} onChange={e=>{select(Number(e.target.value));sessionStorage.setItem(storageKey,e.target.value)}}>{devices.map(x=><option key={x.number} value={x.number}>№{x.number} · {x.owner?'Власник':'Гравець'}</option>)}</select></label>
- <p>{d.online?'Онлайн':'Офлайн'} · {d.firmware?'OS '+d.firmware+' · '+size(d.free)+' вільно':'Очікуємо дані з консолі'}</p>
+ {d&&<><label>Консоль<select value={d.number} onChange={e=>{select(Number(e.target.value));sessionStorage.setItem(storageKey,e.target.value)}}>{devices?.map(x=><option key={x.number} value={x.number}>{consoleName(x)}</option>)}</select></label>
+ <p>{consoleStatus(d)}</p>
  </>}
  </>
  if(!shop)return <section className="store">
@@ -86,9 +101,9 @@ export function Companion({nick,shop=false}:{nick?:string,shop?:boolean}){
  {d.owner&&j.state==='pending'&&<><button disabled={busy} onClick={()=>send('accept',{job:j.id})}>Схвалити</button><button className="link" disabled={busy} onClick={()=>send('reject',{job:j.id})}>Відхилити</button></>}
  {['pending','queued'].includes(j.state)&&(j.nick===nick||(d.owner&&j.state==='queued'))&&<button className="link" disabled={busy} onClick={()=>send('cancel',{job:j.id})}>Скасувати</button>}
  </article>)}</details>
- <JavaImport key={d.number} number={d.number} owner={d.owner} refresh={refresh}/>
+ <JavaImport key={d.number} number={d.number} owner={d.owner} refresh={async()=>{await refresh()}}/>
  <h2>Бібліотека</h2>
- {Object.keys(d.games).map(id=><article key={id}>{id} {action(id,'remove')}</article>)}
+ {Object.keys(d.games).map(id=><article key={id}>{id} {removeGame(d,id)}</article>)}
  {!Object.keys(d.games).length&&<p>Немає встановлених ігор</p>}</>:<p>{nick?'Прив’яжи консоль, щоб керувати іграми.':'Увійди з Arclet ID для встановлення ігор.'}</p>}
  </section>
 
@@ -97,12 +112,49 @@ export function Companion({nick,shop=false}:{nick?:string,shop?:boolean}){
  const detail=games.find(g=>hash==='#'+encodeURIComponent(g.id))
  const featured=games.find(g=>g.genre==='rpg')??games[0]
  const category=(g:Game)=>({arcade:'Аркада',rpg:'Рольова гра'} as Record<string,string>)[g.genre]||g.genre
+ async function queueInstall(g:Game,destination:Device){
+  const operation=installOperation(destination,g)
+  if(busy||!operation||hasJob(destination,g.id))return
+  dialog.current?.close()
+  setFeedback(undefined)
+  setBusy(true)
+  try{
+   await api('enqueue',{console:destination.number,game:g.id,operation})
+   setFeedback({game:g.id,text:destination.owner?`Додано до черги консолі №${destination.number}.`:`Запит надіслано власнику консолі №${destination.number}.`})
+  }catch(e){
+   setFeedback({game:g.id,error:true,text:e instanceof Error?e.message:'Немає зв’язку'})
+  }finally{
+   await refresh().catch(()=>{})
+   setBusy(false)
+  }
+ }
+ async function startInstall(g:Game){
+  setFeedback(undefined)
+  if(devices&&devices.length>1){
+   setTarget(g)
+   return
+  }
+  setBusy(true)
+  let available:Device[]
+  try{available=await refresh()}
+  catch{setFeedback({game:g.id,error:true,text:'Не вдалося оновити список консолей. Спробуй ще раз.'});return}
+  finally{setBusy(false)}
+  if(available.length>1)setTarget(g)
+  else if(available.length===1)await queueInstall(g,available[0])
+ }
  function install(g:Game){
   if(!nick)return <a className="cta" href={'/id/?game='+encodeURIComponent(g.id)}>Увійти для встановлення</a>
-  if(!d)return <a className="cta" href="/id/">Прив’язати консоль</a>
-  if(!(g.id in d.games))return action(g.id,'install')
-  const version=g.version.split('.').reduce((n,v)=>n*256+Number(v),0)
-  return d.games[g.id]<version?action(g.id,'update'):<a href="/id/">Встановлено ✓</a>
+  if(devices?.length===0)return <a className="cta" href="/id/">Прив’язати консоль</a>
+  const choices=devices?.filter(device=>installOperation(device,g))
+  const available=choices?.filter(device=>!hasJob(device,g.id))
+  const operation=!available||available.some(device=>installOperation(device,g)==='install')?'install':'update'
+  return <>
+   {choices?.length===0?<a href="/id/">Встановлено ✓</a>:
+    <button disabled={busy||available?.length===0} onClick={()=>startInstall(g)}>
+     {available?.length===0?'У черзі':(devices?.length===1&&!devices[0].owner?'Запит · ':'')+labels[operation]}
+    </button>}
+   {feedback?.game===g.id&&<p role={feedback.error?'alert':'status'}>{feedback.text}</p>}
+  </>
  }
  function banner(g:Game,full=false){
   return <div className="banner">
@@ -117,7 +169,23 @@ export function Companion({nick,shop=false}:{nick?:string,shop?:boolean}){
   </div>
  }
  return <div className="shop">
-  {nick&&<div className="picker">{picker}<a href="/id/">Бібліотека й черга →</a></div>}
+   <dialog className="install-dialog" ref={dialog} aria-labelledby="install-title" onClose={()=>setTarget(undefined)}>
+    {target&&<>
+     <h2 id="install-title">Обери консоль</h2>
+     <p>{target.name.uk||target.name.en}</p>
+     <ul>{devices?.map(device=>{
+      const operation=installOperation(device,target)
+      const active=hasJob(device,target.id)
+      return <li key={device.number}>
+       <div><strong>{consoleName(device)}</strong><small>{consoleStatus(device)}</small></div>
+       <button disabled={busy||active||!operation} aria-label={`${active?'У черзі':operation?labels[operation]:'Встановлено'} · Консоль №${device.number}`} onClick={()=>queueInstall(target,device)}>
+        {active?'У черзі':operation?(device.owner?'':'Запит · ')+labels[operation]:'Встановлено ✓'}
+       </button>
+      </li>
+     })}</ul>
+     <button className="link" onClick={()=>dialog.current?.close()}>Скасувати</button>
+    </>}
+   </dialog>
   {loading?<p>Завантажуємо каталог…</p>:offline?<p role="alert">Каталог недоступний. <a href="/">Повторити</a></p>:
    detail?<><a className="back" href="#">← Усі ігри</a>{banner(detail,true)}
     {detail.screenshots?.map(src=><img key={src} src={new URL(src,base).href} alt={detail.name.en}/>)}</>:

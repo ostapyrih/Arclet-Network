@@ -42,11 +42,9 @@ header{justify-content:space-between;margin-bottom:24px}
 .navlink{font-size:15px;font-weight:600;letter-spacing:0;text-align:right;overflow-wrap:anywhere}
 .shop{overflow-wrap:anywhere}
 main:has(.shop) header{min-height:84px;border-bottom:1px solid #303540}
-.picker,.filters{display:flex;align-items:center;gap:16px;flex-wrap:wrap}
-.picker{margin-bottom:20px}
-.picker label,.picker p,.filters h2{margin:0}
-.picker label{display:flex;gap:12px;align-items:center}
-.picker a,.filters input{margin-left:auto}
+.filters{display:flex;align-items:center;gap:16px;flex-wrap:wrap}
+.filters h2{margin:0}
+.filters input{margin-left:auto}
 .cover{display:block;width:100%;margin:0}
 img.cover{aspect-ratio:2/1;object-fit:cover}
 .banner{position:relative;isolation:isolate;border-radius:22px;overflow:hidden;background:#171530}
@@ -67,6 +65,14 @@ img.cover{aspect-ratio:2/1;object-fit:cover}
 .tile:hover .cover{filter:brightness(1.13)}
 .shelf p{margin:4px 0 16px}
 .back{display:inline-block;margin-bottom:20px}
+.shop [role=alert]{color:#ffb5a7}
+.install-dialog{width:min(540px,calc(100% - 32px));max-height:calc(100% - 32px);padding:24px;background:#1b2029;color:#f4f6fb;border:1px solid #455061;border-radius:18px}
+.install-dialog::backdrop{background:#090b10c9}
+.install-dialog h2,.install-dialog p{margin:0 0 12px}
+.install-dialog ul{list-style:none;padding:0;margin:0 0 16px}
+.install-dialog li{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;padding:12px 0;border-bottom:1px solid #394251}
+.install-dialog small{display:block;color:#c3ccda}
+.install-dialog .link{background:none;color:#dae4f6;padding:6px 0}
 @media(max-width:760px){
  .brand{font-size:21px}
  .brand svg{width:28px}
@@ -74,8 +80,6 @@ img.cover{aspect-ratio:2/1;object-fit:cover}
  .banner .cover{width:100%;height:auto}
  .banner:after{background:linear-gradient(transparent 0,#171530 50vw)}
  .filters input,.filters select{width:100%}
- .picker label{width:100%}
- .picker a{margin:0}
 }
 header{flex-wrap:wrap}
 main:has(.social){width:min(1024px,94vw)}

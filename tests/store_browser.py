@@ -34,7 +34,8 @@ with sync_playwright() as pw:
         page.get_by_role("button", name=label, exact=True).click()
     click("Увійти")
     page.wait_for_url(home+"#blocks")
-    page.get_by_role("link", name="Бібліотека й черга →").click()
+    assert page.get_by_label("Консоль", exact=True).count() == 0
+    page.get_by_role("link", name=f"@{login['nick']} · Консолі").click()
     click("Схвалити")
     assert not page.get_by_role("searchbox").count()
     page.get_by_role("button", name="Скасувати").wait_for()
@@ -47,11 +48,30 @@ with sync_playwright() as pw:
     page.get_by_role("searchbox").fill("Blocks")
     click("Оновити")
     page.get_by_role("button", name="У черзі").wait_for()
-    page.get_by_role("link", name="Бібліотека й черга →").click()
+    assert not page.get_by_role("dialog").count()
+    page.get_by_role("link", name=f"@{login['nick']} · Консолі").click()
     click("Скасувати")
     page.once("dialog", lambda dialog: dialog.accept())
     click("Видалити")
     page.get_by_role("button", name="Скасувати").wait_for()
     assert send("sync", sync)["command"]["operation"] == "remove"
+
+    second = dict(device=secrets.token_hex(32), slot=0)
+    second["token"] = send("login", second | login)["token"]
+    send("sync", second | dict(games={}, firmware="0.1.18", free=500000))
+    owner_cookie = send("login", login)["cookie"]
+    second_number = next(d["number"] for d in send("devices", {}, cookie=owner_cookie)["devices"]
+                         if d["number"] != number)
+    page.goto(home+"#blocks")
+    click("Встановити")
+    chooser = page.get_by_role("dialog", name="Обери консоль")
+    chooser.wait_for()
+    page.keyboard.press("Escape")
+    chooser.wait_for(state="hidden")
+    assert not send("sync", second | dict(games={}, firmware="0.1.18", free=500000))["command"]
+    click("Встановити")
+    chooser.get_by_role("button", name=f"Встановити · Консоль №{second_number}", exact=True).click()
+    page.get_by_role("status").filter(has_text=f"Додано до черги консолі №{second_number}.").wait_for()
+    assert send("sync", second | dict(games={}, firmware="0.1.18", free=500000))["command"]["operation"] == "install"
     browser.close()
-    print("ok   mobile approval, desktop search, update, cancellation and removal")
+    print("ok   approval, search, direct update, cancellation, removal and console chooser")
