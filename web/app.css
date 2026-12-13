@@ -34,3 +34,45 @@ img{max-width:100%}
  header{grid-column:1/-1;margin:0}
  .store{margin:0;min-width:0}
 }
+body:has(.shop){display:block;padding:0 5vw 64px}
+main:has(.shop){width:min(1140px,100%);margin:auto}
+header{justify-content:space-between;margin-bottom:24px}
+.brand,.navlink,.cta,.tile{text-decoration:none}
+.brand{display:flex;align-items:center;color:white;gap:6px}
+.navlink{font-size:15px;font-weight:600;letter-spacing:0;text-align:right;overflow-wrap:anywhere}
+.shop{overflow-wrap:anywhere}
+main:has(.shop) header{min-height:84px;border-bottom:1px solid #303540}
+.picker,.filters{display:flex;align-items:center;gap:16px;flex-wrap:wrap}
+.picker{margin-bottom:20px}
+.picker label,.picker p,.filters h2{margin:0}
+.picker label{display:flex;gap:12px;align-items:center}
+.picker a,.filters input{margin-left:auto}
+.cover{display:block;width:100%;margin:0}
+.banner{position:relative;isolation:isolate;border-radius:22px;overflow:hidden;background:#171530}
+.banner .cover{position:absolute;right:0;width:78%;height:100%;z-index:-2}
+.banner:after{content:'';position:absolute;inset:0;background:linear-gradient(90deg,#171530 22%,transparent 73%);z-index:-1}
+.intro{padding:clamp(28px,4vw,60px);max-width:56%}
+.intro strong{font-size:13px;text-transform:uppercase;letter-spacing:2px;color:#bcfa75}
+.intro h1{font-size:clamp(32px,5vw,62px);letter-spacing:-.05em;margin:12px 0}
+.intro p{color:#f3eefb;max-width:45ch}
+.cta,.shop button{display:inline-block;background:#bcfa75;color:#171c12;padding:12px 18px;font-weight:700;border-radius:10px;width:auto}
+.filters{margin:32px 0 18px}
+.filters input,.filters select{margin-block:0;width:auto;max-width:100%}
+.shelf{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(310px,100%),1fr));gap:22px}
+.shelf article{background:#1b2029;border:1px solid #333b49;border-radius:18px;margin:0;padding:0 20px 20px;overflow:hidden}
+.tile{display:block;margin:0 -20px;color:white}
+.tile:hover{color:#bcfa75}
+.tile h3{margin:15px 20px 0;font-size:23px}
+.tile:hover .cover{filter:brightness(1.13)}
+.shelf p{margin:4px 0 16px}
+.back{display:inline-block;margin-bottom:20px}
+@media(max-width:760px){
+ .brand{font-size:21px}
+ .brand svg{width:28px}
+ .intro{padding:50% 20px 24px;max-width:none}
+ .banner .cover{width:100%;height:auto}
+ .banner:after{background:linear-gradient(transparent 0,#171530 50vw)}
+ .filters input,.filters select{width:100%}
+ .picker label{width:100%}
+ .picker a{margin:0}
+}

@@ -20,7 +20,7 @@ Before upgrading, back up PostgreSQL outside the repository.
 
     docker compose exec -T db pg_dump -U arclet -Fc arclet > ../arclet-db.dump
 
-After upgrading, verify that /id/ serves the web page and /api/v1/id/ accepts POST requests through the proxy.
+After upgrading, verify that / serves the Store, /id/ serves console management and /api/v1/id/ accepts POST requests through the proxy.
 
 Point the DNS A record for arclet.ostapyrih.com at the VPS. Set AAAA only
 if IPv6 works. Configure the existing host HTTPS proxy to forward requests

@@ -17,6 +17,10 @@ async function request(op:Mode|'me', body:Record<string,string>={}):Promise<Acco
   return res.json()
 }
 
+const shop=location.pathname==='/'
+const game=new URLSearchParams(location.search).get('game')
+const back=game?'/#'+encodeURIComponent(game):'/'
+document.title=shop?'Arclet Store':'Arclet ID'
 function App(){
   const [mode,setMode]=useState<Mode>('login')
   const [user,setUser]=useState<Account>()
@@ -27,6 +31,9 @@ function App(){
   useEffect(()=>{
     request('me').then(account=>{setUser(account);change('approve')}).catch(()=>{}).finally(()=>setBusy(false))
   },[])
+  useEffect(()=>{
+    if(!shop&&game&&user&&!user.recovery)location.replace(back)
+  },[user])
   async function submit(op:Mode, event?:FormEvent<HTMLFormElement>){
     event?.preventDefault()
     if(busy)return
@@ -41,7 +48,10 @@ function App(){
     finally{setBusy(false)}
   }
   return <>
-    <header><svg width="40" height="32" viewBox="0 0 10 8" aria-hidden="true"><path fill="currentColor" fillRule="evenodd" d="M3 0h4v1h1v2h1v2h1v3H7V6H3v2H0V5h1V3h1V1h1zM4 3v2h2V3z"/></svg>Arclet <span>ID</span></header>
+    <header><a className="brand" href="/"><svg width="40" height="32" viewBox="0 0 10 8" aria-hidden="true"><path fill="currentColor" fillRule="evenodd" d="M3 0h4v1h1v2h1v2h1v3H7V6H3v2H0V5h1V3h1V1h1zM4 3v2h2V3z"/></svg>Arclet <span>Store</span></a>
+      <a className="navlink" href={shop?'/id/':back}>{shop?(user?'@'+user.nick+' · Консолі':'Arclet ID'):'← До магазину'}</a>
+    </header>
+    {shop?<Companion key={user?.nick} nick={user?.nick} shop/>:<>
     <section>
       {user && <div className="account">@{user.nick}<button className="link" disabled={busy} onClick={()=>submit('logout')}>Вийти</button></div>}
       {user?.recovery ? <>
@@ -72,7 +82,8 @@ function App(){
       </>}
       {message && <p role="alert">{message}</p>}
     </section>
-    {!user?.recovery && <Companion key={user?.nick} nick={user?.nick}/>}
+    {user && !user.recovery && <Companion key={user.nick} nick={user.nick}/>}
+    </>}
   </>
 }
 createRoot(document.getElementById('root')!).render(<App/>)

@@ -108,6 +108,9 @@ func main() {
 	}
 	handler := http.NewServeMux()
 	handler.Handle("POST /api/v1/id/{op}", identity(db))
+	handler.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
+		http.ServeFile(w, r, "/web/index.html")
+	})
 	handler.Handle("GET /id/", http.StripPrefix("/id/", http.FileServer(http.Dir("/web"))))
 	handler.Handle("/", routes(func(ctx context.Context) bool {
 		var enabled bool

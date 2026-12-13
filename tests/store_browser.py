@@ -22,22 +22,32 @@ with sync_playwright() as pw:
                route.fulfill(json={"games":[dict(id="blocks", name={"en":"Blocks"}, version="1.0.0",
                                                  genre="Puzzle", description={"en":"Stack the blocks."},
                                                  author="Arclet", size=1024)]}, headers={"Access-Control-Allow-Origin":"*"}))
-    page.goto(f"http://127.0.0.1:{PORT}/id/")
+    home = f"http://127.0.0.1:{PORT}/"
+    page.goto(home)
+    page.get_by_role("link", name="Про гру →").click()
+    page.get_by_role("link", name="Увійти для встановлення").click()
+    page.wait_for_url(home+"id/?game=blocks")
+    assert not page.get_by_role("searchbox").count()
     for name,value in login.items():
         page.locator(f'input[name="{name}"]').fill(value)
     def click(label):
         page.get_by_role("button", name=label, exact=True).click()
     click("Увійти")
+    page.wait_for_url(home+"#blocks")
+    page.get_by_role("link", name="Бібліотека й черга →").click()
     click("Схвалити")
+    assert not page.get_by_role("searchbox").count()
     page.get_by_role("button", name="Скасувати").wait_for()
     assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
     task = send("sync", sync)["command"]
     assert task["game"] == "blocks"
     send("sync", sync | dict(job=task["id"], outcome="done", games={"blocks":1}))
     page.set_viewport_size({"width":1280,"height":800})
-    page.reload()
+    page.goto(home)
     page.get_by_role("searchbox").fill("Blocks")
     click("Оновити")
+    page.get_by_role("button", name="У черзі").wait_for()
+    page.get_by_role("link", name="Бібліотека й черга →").click()
     click("Скасувати")
     page.once("dialog", lambda dialog: dialog.accept())
     click("Видалити")

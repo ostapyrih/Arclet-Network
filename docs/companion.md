@@ -1,7 +1,7 @@
 # Store and Companion
 
 Deploy migration 003 with the API before installing the new firmware. The proxy
-routes are unchanged. Open /id/ to browse the public Arclet Store or sign in to
+must forward the root path as well as /id/ and /api/v1/. Browse the public Arclet Store at /. Use /id/ to sign in, manage the library and
 select a linked console. The browser reads the public GitHub Pages catalog.
 Game details accept optional screenshots relative to that catalog. Browser
 metadata never supplies a download URL to a console.
