@@ -106,6 +106,7 @@ func main() {
 		}
 		return
 	}
+	go expirePackages(db)
 	handler := http.NewServeMux()
 	handler.Handle("POST /api/v1/id/{op}", identity(db))
 	handler.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
@@ -117,13 +118,13 @@ func main() {
 		return db.QueryRowContext(ctx, "SELECT enabled FROM network_protocol WHERE version=1").Scan(&enabled) == nil && enabled
 	}))
 	secured := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Security-Policy", "default-src 'self'; connect-src 'self' https://ostapyrih.github.io; img-src 'self' https://ostapyrih.github.io; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self' https://ostapyrih.github.io; img-src 'self' https://ostapyrih.github.io; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		w.Header().Set("Cache-Control", "no-store")
 		handler.ServeHTTP(w, r)
 	})
 
-	srv := http.Server{Addr: ":8080", Handler: secured, ReadHeaderTimeout: 3 * time.Second, WriteTimeout: 5 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16384}
+	srv := http.Server{Addr: ":8080", Handler: secured, ReadHeaderTimeout: 3 * time.Second, ReadTimeout: 90 * time.Second, WriteTimeout: 120 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16384}
 	log.Fatal(srv.ListenAndServe())
 }

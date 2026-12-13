@@ -1,3 +1,4 @@
+import {JavaImport} from './java-import'
 import {Cover} from './cover'
 import {useEffect,useState,useRef} from 'react'
 
@@ -17,7 +18,7 @@ function gameCover(g:Game){
  }
  return <Cover key={src} src={src}/>
 }
-const labels:Record<string,string>={pending:'Чекає на власника',queued:'У черзі',running:'Виконується',done:'Готово',failed:'Помилка',cancelled:'Скасовано',rejected:'Відхилено',install:'Встановити',remove:'Видалити',update:'Оновити'}
+const labels:Record<string,string>={import:'Імпорт Java ME',pending:'Чекає на власника',queued:'У черзі',running:'Виконується',done:'Готово',failed:'Помилка',cancelled:'Скасовано',rejected:'Відхилено',install:'Встановити',remove:'Видалити',update:'Оновити'}
 const size=(n:number)=>Math.ceil(n/1024)+' КіБ'
 async function api(op:string,body:object={}){
  const r=await fetch('/api/v1/id/'+op,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
@@ -81,10 +82,11 @@ export function Companion({nick,shop=false}:{nick?:string,shop?:boolean}){
  {picker}
  {d?<><details open={d.queue.some(j=>['pending','queued','running'].includes(j.state))}><summary>Черга та історія ({d.queue.length})</summary>
  {d.queue.map(j=><article key={j.id}><b>{labels[j.operation]} · {j.game}</b> @{j.nick}
- <p>{labels[j.state]} {j.detail.startsWith('need:')?'Звільни ще '+size(Number(j.detail.slice(5))):j.detail==='download'?'Завантаження':j.detail}</p>
+ <p>{labels[j.state]} {j.detail.startsWith('need:')?'Звільни ще '+size(Number(j.detail.slice(5))):j.detail==='expired'?'Минуло 24 години. Завантаж файл знову.':j.detail==='download'?'Завантаження':j.detail}</p>
  {d.owner&&j.state==='pending'&&<><button disabled={busy} onClick={()=>send('accept',{job:j.id})}>Схвалити</button><button className="link" disabled={busy} onClick={()=>send('reject',{job:j.id})}>Відхилити</button></>}
  {['pending','queued'].includes(j.state)&&(j.nick===nick||(d.owner&&j.state==='queued'))&&<button className="link" disabled={busy} onClick={()=>send('cancel',{job:j.id})}>Скасувати</button>}
  </article>)}</details>
+ <JavaImport key={d.number} number={d.number} owner={d.owner} refresh={refresh}/>
  <h2>Бібліотека</h2>
  {Object.keys(d.games).map(id=><article key={id}>{id} {action(id,'remove')}</article>)}
  {!Object.keys(d.games).length&&<p>Немає встановлених ігор</p>}</>:<p>{nick?'Прив’яжи консоль, щоб керувати іграми.':'Увійди з Arclet ID для встановлення ігор.'}</p>}

@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"net/mail"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -31,6 +32,8 @@ var errDenied = errors.New("invalid credentials")
 var errConflict = errors.New("profile conflict")
 
 type request struct {
+	java                                       bool
+	payload                                    []byte
 	Console, Job, Free                         int64
 	Game, Operation, Firmware, Outcome, Detail string
 	Games                                      map[string]int64
@@ -45,6 +48,7 @@ type request struct {
 	Token                                      string
 }
 type result struct {
+	payload  []byte
 	Devices  json.RawMessage `json:"devices,omitempty"`
 	Command  json.RawMessage `json:"command,omitempty"`
 	Nick     string          `json:"nick,omitempty"`
@@ -199,7 +203,7 @@ func action(ctx context.Context, tx *sql.Tx, op string, in request, out *result)
 			return errDenied
 		}
 		return issue(ctx, tx, in, uid, out)
-	case "me", "approve", "logout", "devices", "enqueue", "accept", "reject", "cancel", "sync", "pending":
+	case "me", "approve", "logout", "devices", "enqueue", "accept", "reject", "cancel", "sync", "pending", "import", "package":
 		if !keyRE.MatchString(in.Token) {
 			return errDenied
 		}
@@ -261,18 +265,48 @@ func identity(db *sql.DB) http.Handler {
 		w.Header().Set("Content-Type", "application/json")
 		send := func(status int, v result) { w.WriteHeader(status); json.NewEncoder(w).Encode(v) }
 		fail := func(status int, msg string) { send(status, result{Error: msg}) }
-		if r.Header.Get("Content-Type") != "application/json" || r.Header.Get("Sec-Fetch-Site") == "cross-site" {
+		op := r.PathValue("op")
+		content := "application/json"
+		if op == "import" {
+			content = "application/octet-stream"
+		}
+		if r.Header.Get("Content-Type") != content || r.Header.Get("Sec-Fetch-Site") == "cross-site" {
 			fail(403, "forbidden")
 			return
 		}
 		var in request
-		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16384))
-		dec.DisallowUnknownFields()
-		if dec.Decode(&in) != nil || dec.Decode(&struct{}{}) != io.EOF {
-			fail(400, "invalid")
-			return
+		if op == "import" {
+			c, err := r.Cookie(cookieName)
+			if err != nil || !keyRE.MatchString(c.Value) {
+				fail(401, "denied")
+				return
+			}
+			select {
+			case workers <- struct{}{}:
+				defer func() { <-workers }()
+			default:
+				fail(429, "busy")
+				return
+			}
+			in.Console, err = strconv.ParseInt(r.URL.Query().Get("console"), 10, 64)
+			if err != nil || in.Console < 1 {
+				fail(400, "console")
+				return
+			}
+			in.payload, err = io.ReadAll(http.MaxBytesReader(w, r.Body, maxPackage))
+			if err != nil {
+				fail(413, "size")
+				return
+			}
+		} else {
+			dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16384))
+			dec.DisallowUnknownFields()
+			if dec.Decode(&in) != nil || dec.Decode(&struct{}{}) != io.EOF {
+				fail(400, "invalid")
+				return
+			}
 		}
-		op := r.PathValue("op")
+		in.java = r.URL.Query().Get("java") == "1"
 		if op != "me" && op != "poll" && op != "devices" && op != "sync" && op != "logout" && !budget.allow() {
 			fail(429, "busy")
 			return
@@ -323,6 +357,12 @@ func identity(db *sql.DB) http.Handler {
 			}
 			http.SetCookie(w, &http.Cookie{Name: cookieName, Value: out.Token, Secure: true, HttpOnly: true, Path: "/", SameSite: http.SameSiteStrictMode, MaxAge: age})
 			out.Token = ""
+		}
+		if op == "package" {
+			w.Header().Set("Content-Type", "application/octet-stream")
+			w.Header().Set("Content-Length", strconv.Itoa(len(out.payload)))
+			w.Write(out.payload)
+			return
 		}
 		send(200, out)
 	})

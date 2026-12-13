@@ -29,7 +29,7 @@ func companion(ctx context.Context, tx *sql.Tx, uid int64, device []byte, op str
 			return err
 		}
 	} else {
-		if op != "sync" && op != "pending" && op != "accept" && op != "reject" {
+		if op != "package" && op != "sync" && op != "pending" && op != "accept" && op != "reject" {
 			return errDenied
 		}
 		if err := tx.QueryRowContext(ctx, "SELECT owner_id FROM consoles WHERE device=$1 FOR UPDATE", device).Scan(&owner); err != nil {
@@ -37,6 +37,22 @@ func companion(ctx context.Context, tx *sql.Tx, uid int64, device []byte, op str
 		}
 	}
 	switch op {
+	case "package":
+		if in.Device == "" {
+			return errDenied
+		}
+		return tx.QueryRowContext(ctx, `SELECT package FROM commands WHERE device=$1 AND id=$2 AND state='running'
+  AND package IS NOT NULL AND expires>now()`, device, in.Job).Scan(&out.payload)
+	case "import":
+		game := suite(in.payload)
+		if game == "" {
+			return errConflict
+		}
+		return tx.QueryRowContext(ctx, `INSERT INTO commands(device,requester,game,operation,state,package,expires)
+  SELECT $1,$2,$3,'import',CASE WHEN $4 THEN 'queued' ELSE 'pending' END,$5,now()+interval '24 hours'
+  WHERE (SELECT count(*) FROM commands WHERE device=$1 AND package IS NOT NULL)<8
+  AND (SELECT count(*) FROM commands WHERE device=$1 AND state IN ('queued','running','pending'))<40 RETURNING id`,
+			device, uid, game, owner == uid, in.payload).Scan(&in.Job)
 	case "enqueue":
 		if !gameID.MatchString(in.Game) || (in.Operation != "install" && in.Operation != "update" && in.Operation != "remove") {
 			return errDenied
@@ -79,8 +95,8 @@ func companion(ctx context.Context, tx *sql.Tx, uid int64, device []byte, op str
 			}
 		}
 		return tx.QueryRowContext(ctx, `WITH picked AS (UPDATE commands SET state='running' WHERE id=(
- SELECT id FROM commands WHERE device=$1 AND state IN ('queued','running') ORDER BY (state='running') DESC,id LIMIT 1) RETURNING *)
- SELECT coalesce((SELECT `+commandFields+` FROM picked q JOIN accounts a ON a.id=q.requester),'{}')`, device).Scan(&out.Command)
+ SELECT id FROM commands WHERE device=$1 AND ($2 OR operation<>'import') AND (expires IS NULL OR expires>now()) AND state IN ('queued','running') ORDER BY (state='running') DESC,id LIMIT 1) RETURNING *)
+ SELECT coalesce((SELECT `+commandFields+` FROM picked q JOIN accounts a ON a.id=q.requester),'{}')`, device, in.java).Scan(&out.Command)
 	}
 	return errDenied
 }

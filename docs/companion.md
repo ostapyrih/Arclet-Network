@@ -29,7 +29,40 @@ including the temporary copy and 8192 bytes of headroom on the actual volume.
 The website shows download stage and final result, including need:BYTES for
 space errors. The device shows percentage. Removal uses the normal game
 deletion path and never calls save deletion. Built-ins and system apps are
-excluded. Java ME web upload belongs to phase 7.5.
+excluded. Java ME web imports use the same queue (phase 7.5).
 
 Run tests/companion.py and tests/store_browser.py with Python on a disposable
 local Compose instance. Browser tests require Playwright and Chromium.
+
+## Private Java ME imports
+
+Upgrade the API and apply migration 004 before updating consoles. Keep the
+proxy upload limit at least 5 MiB. Preserve Content-Length on package
+responses, disable caching and avoid recording bodies. The website hosts
+the converter and class library under /id/java/ on the API origin.
+
+Under /id/, choose a console and a JAR or a prepared J2P. The browser
+converts JARs locally with automatic dimensions or a fallback such as
+128x128. J2P input is sent unchanged. The browser accepts input up to
+16 MiB. The service limits the expanded image to 4 MiB, the package to
+4 MiB plus 4096 bytes and active imports to eight per console. Available
+storage and the target board's image slot may impose lower limits.
+
+* POST /api/v1/id/import?console=N takes application/octet-stream and
+  requires the site cookie. The service checks block sizes, DEFLATE, CRC
+  and headers, derives the suite ID and queues an owner or guest request.
+* POST /api/v1/id/sync?java=1 advertises support for import commands.
+  Older firmware keeps processing ordinary Store jobs.
+* POST /api/v1/id/package accepts the console's authenticated JSON with
+  job ID. Only the target console can stream the running job, including
+  retries. The response is binary. The firmware checks the expected ID
+  and uses the USB installer's staged verification and atomic rename.
+* PostgreSQL clears the private payload with the terminal transition
+  (success, failure, cancellation or rejection). Downloads stop at 24 hours.
+  The API sweeps expired jobs at startup and once per minute. Metadata
+  remains in history. Database backups may contain pending packages,
+  so restrict backup access and retention.
+
+Run python3 tests/java_import.py /path/to/test.jar against disposable
+local Compose. It uses Chromium, a test MIDlet with automatic and custom
+screens, and moves the expiry of its own test job into the past.

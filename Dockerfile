@@ -3,7 +3,7 @@ WORKDIR /ui
 COPY web/package*.json ./
 RUN --mount=type=secret,id=ca if [ -f /run/secrets/ca ]; then export NODE_EXTRA_CA_CERTS=/run/secrets/ca; fi; npm ci --no-audit --no-fund
 COPY web/ ./
-RUN npm run build && cp index.html dist/
+RUN npm run build && cp index.html dist/ && cp -r java dist/
 FROM golang:1.25-alpine AS build
 WORKDIR /src
 COPY go.* ./
