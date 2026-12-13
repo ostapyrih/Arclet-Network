@@ -42,3 +42,17 @@ allocation. Keep v1 byte-compatible when adding other endpoints.
 
 Run ./deploy.sh again to upgrade. Use docker compose logs api migrate for
 diagnostics and docker compose stop to stop services without deleting data.
+
+## Achievements and profile removal
+
+Deploy migration 007 before updating the firmware. From the home screen the
+active console account exchanges one achievement at a time through the sync
+endpoint. Progress is monotonic per account, game and achievement. The private
+view is under /social/. No score or leaderboard service is involved.
+
+Removing a linked profile requires its console session. The links operation
+lists eligible successors for the owner. Detach validates the choice under a
+console lock, revokes the slot and drops its Store requests. Changing owners
+clears the device queue, including pending Java packages. Accounts and synced
+achievements survive unlinking. Run python3 tests/achievements.py against a
+disposable local Compose instance to exercise these flows.

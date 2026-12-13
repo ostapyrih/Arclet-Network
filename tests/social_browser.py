@@ -24,6 +24,12 @@ with sync_playwright() as pw:
     p.locator('[name=nick]').fill(name)
     p.locator('[name=password]').fill(password)
     click('Увійти')
+    user = dict(device=secrets.token_hex(32), slot=0)
+    user['token'] = send('login', user | dict(nick=name, password=password))['token']
+    award = dict(game='snake', code='fruit', title='Яблука', progress=2, goal=3)
+    send('sync', user | dict(pull=True, award=award, games={}, firmware='0.1.12'))
+    click('Досягнення')
+    p.get_by_text('snake · Яблука · 2/3').wait_for()
     click('Аватар 4')
     p.wait_for_timeout(500)
     assert console('profile')['items'][0]['avatar']=='3'

@@ -32,6 +32,8 @@ var errDenied = errors.New("invalid credentials")
 var errConflict = errors.New("profile conflict")
 
 type request struct {
+	Award                                      *award
+	Pull                                       bool
 	Action, Text                               string
 	Cursor                                     int64
 	java                                       bool
@@ -50,6 +52,7 @@ type request struct {
 	Token                                      string
 }
 type result struct {
+	Award    *award       `json:"award,omitempty"`
 	Items    []socialItem `json:"items,omitempty"`
 	Next     int64        `json:"next,omitempty"`
 	Unread   int          `json:"unread,omitempty"`
@@ -208,7 +211,13 @@ func action(ctx context.Context, tx *sql.Tx, op string, in request, out *result)
 			return errDenied
 		}
 		return issue(ctx, tx, in, uid, out)
-	case "me", "approve", "logout", "devices", "enqueue", "accept", "reject", "cancel", "sync", "pending", "import", "package", "social":
+	case "me", "approve", "logout", "devices", "enqueue", "accept", "reject", "cancel", "sync", "pending", "import", "package", "social", "links", "detach":
+		if op == "links" && in.Device != "" {
+			var linked bool
+			if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT FROM profile_links WHERE device=$1 AND slot=$2)", digest(in.Device), in.Slot).Scan(&linked); err != nil || !linked {
+				return err
+			}
+		}
 		if !keyRE.MatchString(in.Token) {
 			return errDenied
 		}
@@ -228,6 +237,17 @@ func action(ctx context.Context, tx *sql.Tx, op string, in request, out *result)
 			return errDenied
 		}
 		if op != "me" && op != "logout" && op != "approve" {
+			if op == "links" || op == "detach" {
+				return unlink(ctx, tx, uid, device, op, in, out)
+			}
+			if op == "social" && in.Action == "awards" {
+				return listAwards(ctx, tx, uid, in.Cursor, out)
+			}
+			if op == "sync" && slot.Valid && in.Pull {
+				if err := syncAwards(ctx, tx, uid, in, out); err != nil {
+					return err
+				}
+			}
 			if op == "social" {
 				return social(ctx, tx, uid, in, out)
 			}

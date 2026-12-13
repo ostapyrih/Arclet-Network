@@ -141,8 +141,8 @@ function Profile({me,peer,refresh,open}:{me:string,peer:string,refresh:()=>void,
     {actions[p.state]?.map(a=><button key={a} className={a==='remove'?'link':''} disabled={busy} onClick={()=>act(a)}>{labels[a]}</button>)}
    </>}
    {(own||p.state==='friend')&&<>
-    <nav>{(own?['activity']:['history','contacts','activity']).map(t=>
-     <button className="link" key={t} aria-pressed={tab===t} onClick={()=>{view(t);page(0);show(undefined);update(x=>x+1)}}>{{history:'Чат',contacts:'Друзі',activity:'Історія ігор'}[t]}</button>)}</nav>
+    <nav>{(own?['activity','awards']:['history','contacts','activity']).map(t=>
+     <button className="link" key={t} aria-pressed={tab===t} onClick={()=>{view(t);page(0);show(undefined);update(x=>x+1)}}>{{history:'Чат',contacts:'Друзі',activity:'Історія ігор',awards:'Досягнення'}[t]}</button>)}</nav>
     {tab==='history'&&!own?<><div className="conversation">
      {data?.items.slice().reverse().map(m=><div key={m.id} className={m.nick===me?'bubble mine':'bubble'}>
       {m.game?'🎮 Запрошення до гри · '+m.game:m.text}<small>{stamp(m.at)}</small></div>)}
@@ -154,7 +154,8 @@ function Profile({me,peer,refresh,open}:{me:string,peer:string,refresh:()=>void,
      <button disabled={busy||!draft.trim()||new TextEncoder().encode(draft).length>144}>Надіслати</button>
     </form>
     <button className="link" onClick={()=>{const game=prompt('ID гри');if(game)act('invite',game)}}>Запросити до гри</button></>:
-    data?.items.map(i=>tab==='contacts'?<button className="link" key={i.id} onClick={()=>open(i.nick)}>@{i.nick}</button>:<p key={i.id}>{i.game} · {stamp(i.at)}</p>)}
+    data?.items.map(i=>tab==='contacts'?<button className="link" key={i.id} onClick={()=>open(i.nick)}>@{i.nick}</button>:<p key={i.id}>{i.game} · {tab==='awards'?i.text:stamp(i.at)}</p>)}
+    {tab==='awards'&&data?.items.length===0&&<p>Ще немає досягнень</p>}
     {cursor>0&&<button onClick={()=>page(0)}>На початок</button>}
     {!!data?.next&&<button onClick={()=>page(data.next)}>Далі</button>}
    </>}
