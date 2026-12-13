@@ -1,0 +1,47 @@
+"""Companion against local Compose with an offline catalog fixture."""
+import os
+import secrets
+from playwright.sync_api import sync_playwright
+from identity import PORT, send
+
+device = secrets.token_hex(32)
+login = dict(nick="Shop"+secrets.token_hex(5), password=secrets.token_hex(12))
+console = dict(device=device, slot=0)
+console["token"] = send("register", console | login)["token"]
+guest = dict(nick="Guest"+secrets.token_hex(4), password=secrets.token_hex(12))
+send("register", guest | dict(device=device, slot=1))
+cookie = send("login", guest)["cookie"]
+number = send("devices", {}, cookie=cookie)["devices"][0]["number"]
+send("enqueue", dict(console=number, game="blocks", operation="install"), cookie=cookie)
+sync = console | dict(games={}, firmware="0.1.13", free=500000)
+assert not send("sync", sync)["command"]
+with sync_playwright() as pw:
+    browser = pw.chromium.launch(executable_path=os.getenv("CHROMIUM", "/usr/bin/chromium"))
+    page = browser.new_page(viewport={"width": 360, "height": 740})
+    page.route("https://ostapyrih.github.io/Arclet-Store/catalog.json", lambda route:
+               route.fulfill(json={"games":[dict(id="blocks", name={"en":"Blocks"}, version="1.0.0",
+                                                 genre="Puzzle", description={"en":"Stack the blocks."},
+                                                 author="Arclet", size=1024)]}, headers={"Access-Control-Allow-Origin":"*"}))
+    page.goto(f"http://127.0.0.1:{PORT}/id/")
+    for name,value in login.items():
+        page.locator(f'input[name="{name}"]').fill(value)
+    def click(label):
+        page.get_by_role("button", name=label, exact=True).click()
+    click("Увійти")
+    click("Схвалити")
+    page.get_by_role("button", name="Скасувати").wait_for()
+    assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+    task = send("sync", sync)["command"]
+    assert task["game"] == "blocks"
+    send("sync", sync | dict(job=task["id"], outcome="done", games={"blocks":1}))
+    page.set_viewport_size({"width":1280,"height":800})
+    page.reload()
+    page.get_by_role("searchbox").fill("Blocks")
+    click("Оновити")
+    click("Скасувати")
+    page.once("dialog", lambda dialog: dialog.accept())
+    click("Видалити")
+    page.get_by_role("button", name="Скасувати").wait_for()
+    assert send("sync", sync)["command"]["operation"] == "remove"
+    browser.close()
+    print("ok   mobile approval, desktop search, update, cancellation and removal")

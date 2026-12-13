@@ -31,24 +31,29 @@ var errDenied = errors.New("invalid credentials")
 var errConflict = errors.New("profile conflict")
 
 type request struct {
-	Nick     string
-	Password string
-	Email    string
-	Recovery string
-	Device   string
-	Slot     int
-	Ticket   string
-	Code     string
-	Token    string
+	Console, Job, Free                         int64
+	Game, Operation, Firmware, Outcome, Detail string
+	Games                                      map[string]int64
+	Nick                                       string
+	Password                                   string
+	Email                                      string
+	Recovery                                   string
+	Device                                     string
+	Slot                                       int
+	Ticket                                     string
+	Code                                       string
+	Token                                      string
 }
 type result struct {
-	Nick     string `json:"nick,omitempty"`
-	Recovery string `json:"recovery,omitempty"`
-	Token    string `json:"token,omitempty"`
-	Code     string `json:"code,omitempty"`
-	Ticket   string `json:"ticket,omitempty"`
-	Owner    bool   `json:"owner"`
-	Error    string `json:"error,omitempty"`
+	Devices  json.RawMessage `json:"devices,omitempty"`
+	Command  json.RawMessage `json:"command,omitempty"`
+	Nick     string          `json:"nick,omitempty"`
+	Recovery string          `json:"recovery,omitempty"`
+	Token    string          `json:"token,omitempty"`
+	Code     string          `json:"code,omitempty"`
+	Ticket   string          `json:"ticket,omitempty"`
+	Owner    bool            `json:"owner"`
+	Error    string          `json:"error,omitempty"`
 }
 
 func digest(value string) []byte {
@@ -194,7 +199,7 @@ func action(ctx context.Context, tx *sql.Tx, op string, in request, out *result)
 			return errDenied
 		}
 		return issue(ctx, tx, in, uid, out)
-	case "me", "approve", "logout":
+	case "me", "approve", "logout", "devices", "enqueue", "accept", "reject", "cancel", "sync", "pending":
 		if !keyRE.MatchString(in.Token) {
 			return errDenied
 		}
@@ -212,6 +217,9 @@ func action(ctx context.Context, tx *sql.Tx, op string, in request, out *result)
 			}
 		} else if in.Device != "" {
 			return errDenied
+		}
+		if op != "me" && op != "logout" && op != "approve" {
+			return companion(ctx, tx, uid, device, op, in, out)
 		}
 		if op == "logout" {
 			_, err = tx.ExecContext(ctx, "DELETE FROM sessions WHERE digest=$1", digest(in.Token))
@@ -258,14 +266,14 @@ func identity(db *sql.DB) http.Handler {
 			return
 		}
 		var in request
-		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 2048))
+		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16384))
 		dec.DisallowUnknownFields()
 		if dec.Decode(&in) != nil || dec.Decode(&struct{}{}) != io.EOF {
 			fail(400, "invalid")
 			return
 		}
 		op := r.PathValue("op")
-		if op != "me" && op != "poll" && op != "logout" && !budget.allow() {
+		if op != "me" && op != "poll" && op != "devices" && op != "sync" && op != "logout" && !budget.allow() {
 			fail(429, "busy")
 			return
 		}

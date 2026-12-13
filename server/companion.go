@@ -1,0 +1,86 @@
+package main
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"regexp"
+)
+
+var gameID = regexp.MustCompile(`^[a-zA-Z0-9_.-]{1,63}$`)
+
+const commandFields = `json_build_object('id',q.id,'game',game,'operation',operation,'state',state,'detail',detail,'nick',a.nick)`
+
+func companion(ctx context.Context, tx *sql.Tx, uid int64, device []byte, op string, in request, out *result) error {
+	if op == "devices" && device == nil {
+		return tx.QueryRowContext(ctx, `SELECT coalesce(json_agg(json_build_object(
+ 'number',number,'owner',owner_id=$1,'online',coalesce(seen>now()-interval '45 seconds',false),
+ 'firmware',firmware,'free',available,'games',games,'queue',
+ (SELECT coalesce(json_agg(item),'[]') FROM (SELECT `+commandFields+` item FROM commands q JOIN accounts a ON a.id=q.requester
+ WHERE q.device=c.device AND (owner_id=$1 OR requester=$1)
+ ORDER BY state IN ('pending','queued','running') DESC,q.id DESC LIMIT 50) recent)
+ ) ORDER BY number),'[]') FROM consoles c JOIN profile_links USING(device) WHERE account_id=$1`, uid).Scan(&out.Devices)
+	}
+	// Serialize claims, acknowledgements and decisions on the same console.
+	var owner int64
+	if device == nil {
+		if err := tx.QueryRowContext(ctx, `SELECT device,owner_id FROM consoles JOIN profile_links USING(device)
+ WHERE number=$1 AND account_id=$2 FOR UPDATE OF consoles`, in.Console, uid).Scan(&device, &owner); err != nil {
+			return err
+		}
+	} else {
+		if op != "sync" && op != "pending" && op != "accept" && op != "reject" {
+			return errDenied
+		}
+		if err := tx.QueryRowContext(ctx, "SELECT owner_id FROM consoles WHERE device=$1 FOR UPDATE", device).Scan(&owner); err != nil {
+			return err
+		}
+	}
+	switch op {
+	case "enqueue":
+		if !gameID.MatchString(in.Game) || (in.Operation != "install" && in.Operation != "update" && in.Operation != "remove") {
+			return errDenied
+		}
+		insertion := tx.QueryRowContext(ctx, `INSERT INTO commands(device,requester,game,operation,state)
+ SELECT $1,$2,$3,$4,CASE WHEN $5 THEN 'queued' ELSE 'pending' END
+ WHERE (SELECT count(*) FROM commands WHERE device=$1 AND state IN ('queued','running','pending'))<40 RETURNING id`, device, uid, in.Game, in.Operation, uid == owner)
+		return insertion.Scan(&in.Job)
+	case "accept", "reject", "cancel":
+		state := map[string]string{"accept": "queued", "reject": "rejected", "cancel": "cancelled"}[op]
+		return tx.QueryRowContext(ctx, `UPDATE commands SET state=$3 WHERE device=$1 AND id=$2
+ AND (($4 AND state='pending') OR ($3='cancelled' AND ($4 OR requester=$5) AND state IN ('pending','queued'))) RETURNING id`, device, in.Job, state, owner == uid, uid).Scan(&in.Job)
+	case "pending":
+		if uid != owner {
+			return errDenied
+		}
+		return tx.QueryRowContext(ctx, `SELECT coalesce((SELECT `+commandFields+` FROM commands q JOIN accounts a ON a.id=q.requester WHERE device=$1 AND state='pending' ORDER BY q.id LIMIT 1),'{}')`, device).Scan(&out.Command)
+	case "sync":
+		if in.Device == "" || in.Games == nil || in.Free < 0 || len(in.Firmware) > 40 || len(in.Detail) > 120 {
+			return errDenied
+		}
+		for k, v := range in.Games {
+			if !gameID.MatchString(k) || v < 0 {
+				return errDenied
+			}
+		}
+		games, err := json.Marshal(in.Games)
+		if err != nil {
+			return err
+		}
+		if _, err = tx.ExecContext(ctx, `UPDATE consoles SET seen=now(),firmware=$2,available=$3,games=$4 WHERE device=$1`, device, in.Firmware, in.Free, string(games)); err != nil {
+			return err
+		}
+		if in.Job > 0 {
+			if in.Outcome != "done" && in.Outcome != "failed" && in.Outcome != "running" {
+				return errDenied
+			}
+			if _, err = tx.ExecContext(ctx, `UPDATE commands SET state=$3,detail=$4 WHERE device=$1 AND id=$2 AND state='running'`, device, in.Job, in.Outcome, in.Detail); err != nil {
+				return err
+			}
+		}
+		return tx.QueryRowContext(ctx, `WITH picked AS (UPDATE commands SET state='running' WHERE id=(
+ SELECT id FROM commands WHERE device=$1 AND state IN ('queued','running') ORDER BY (state='running') DESC,id LIMIT 1) RETURNING *)
+ SELECT coalesce((SELECT `+commandFields+` FROM picked q JOIN accounts a ON a.id=q.requester),'{}')`, device).Scan(&out.Command)
+	}
+	return errDenied
+}

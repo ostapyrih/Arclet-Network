@@ -1,3 +1,4 @@
+import {Companion} from "./companion"
 import {useEffect, useState, FormEvent} from 'react'
 import {createRoot} from 'react-dom/client'
 import './app.css'
@@ -71,6 +72,7 @@ function App(){
       </>}
       {message && <p role="alert">{message}</p>}
     </section>
+    {!user?.recovery && <Companion key={user?.nick} nick={user?.nick}/>}
   </>
 }
 createRoot(document.getElementById('root')!).render(<App/>)

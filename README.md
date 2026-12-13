@@ -2,7 +2,7 @@
 
 Phase 7.2 implements the HTTPS readiness contract for Arclet OS and Studio.
 The Go service listens behind a reverse proxy. PostgreSQL stays on the Compose
-network. Phase 7.3 adds Arclet ID. See [account flows](docs/identity.md).
+network. Phase 7.3 adds [Arclet ID](docs/identity.md). Phase 7.4 adds [Store and Companion](docs/companion.md).
 
 ## VPS
 

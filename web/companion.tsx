@@ -1,0 +1,78 @@
+import {useEffect,useState,useRef} from 'react'
+
+type Job={id:number,operation:string,state:string,game:string,nick:string,detail:string}
+type Device={number:number,owner:boolean,online:boolean,firmware:string,free:number,games:Record<string,number>,queue:Job[]}
+type Game={id:string,name:{uk:string,en:string},description:{uk:string,en:string},genre:string,author:string,version:string,size:number,kind?:string,screenshots?:string[]}
+const base='https://ostapyrih.github.io/Arclet-Store/'
+const labels:Record<string,string>={pending:'Чекає на власника',queued:'У черзі',running:'Виконується',done:'Готово',failed:'Помилка',cancelled:'Скасовано',rejected:'Відхилено',install:'Встановити',remove:'Видалити',update:'Оновити'}
+const size=(n:number)=>Math.ceil(n/1024)+' КіБ'
+async function api(op:string,body:object={}){
+ const r=await fetch('/api/v1/id/'+op,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
+ if(!r.ok)throw Error(r.status===409?'Для гри вже є активне завдання.':'Перевір сеанс і стан черги.')
+ return r.json()
+}
+export function Companion({nick}:{nick?:string}){
+ const [games,setGames]=useState<Game[]>([])
+ const [devices,setDevices]=useState<Device[]>([])
+ const [selected,select]=useState(0)
+ const [query,search]=useState('')
+ const [genre,filter]=useState('')
+ const [error,setError]=useState('')
+ const [offline,setOffline]=useState(false)
+ const [busy,setBusy]=useState(false)
+ const serial=useRef(0)
+ const d=devices.find(x=>x.number===selected)??devices[0]
+ async function refresh(){
+  const n=++serial.current
+  const data=await api('devices')
+  if(serial.current===n)setDevices(data.devices)
+ }
+ useEffect(()=>{
+  fetch(base+'catalog.json',{credentials:'omit'}).then(r=>r.json()).then(data=>setGames(data.games.filter((g:Game)=>g.kind!=='system'))).catch(()=>setOffline(true))
+  if(!nick)return
+  const load=()=>refresh().catch(()=>setError('Не вдалося оновити список консолей.'))
+  load()
+  const timer=setInterval(load,10000)
+  return ()=>clearInterval(timer)
+ },[nick])
+ async function send(op:string,body:object){
+  if(!d||busy)return
+  setBusy(true);setError('')
+  try{await api(op,{console:d.number,...body});await refresh()}
+  catch(e){setError(e instanceof Error?e.message:'Немає зв’язку')}
+  finally{setBusy(false)}
+ }
+ function action(game:string,operation:string){
+  const active=d.queue.some(j=>j.game===game&&['pending','queued','running'].includes(j.state))
+  return <button disabled={busy||active} onClick={()=>{
+   if(operation!=='remove'||confirm('Видалити '+game+' з консолі №'+d.number+'? Збереження залишаться.'))send('enqueue',{game,operation})
+  }}>{active?'У черзі':(d.owner?'':'Запит · ')+labels[operation]}</button>
+ }
+ return <section className="store">
+ <h1>Arclet Store</h1>
+ {error&&<p role="alert">{error}</p>}
+ {d?<><label>Консоль<select value={d.number} onChange={e=>select(Number(e.target.value))}>{devices.map(x=><option key={x.number} value={x.number}>№{x.number} · {x.owner?'Власник':'Гравець'}</option>)}</select></label>
+ <p>{d.online?'Онлайн':'Офлайн'} · {d.firmware?'OS '+d.firmware+' · '+size(d.free)+' вільно':'Очікуємо дані з консолі'}</p>
+ <details open={d.queue.some(j=>['pending','queued','running'].includes(j.state))}><summary>Черга та історія ({d.queue.length})</summary>
+ {d.queue.map(j=><article key={j.id}><b>{labels[j.operation]} · {j.game}</b> @{j.nick}
+ <p>{labels[j.state]} {j.detail.startsWith('need:')?'Звільни ще '+size(Number(j.detail.slice(5))):j.detail==='download'?'Завантаження':j.detail}</p>
+ {d.owner&&j.state==='pending'&&<><button disabled={busy} onClick={()=>send('accept',{job:j.id})}>Схвалити</button><button className="link" disabled={busy} onClick={()=>send('reject',{job:j.id})}>Відхилити</button></>}
+ {['pending','queued'].includes(j.state)&&(j.nick===nick||(d.owner&&j.state==='queued'))&&<button className="link" disabled={busy} onClick={()=>send('cancel',{job:j.id})}>Скасувати</button>}
+ </article>)}</details>
+ <h2>Бібліотека</h2>
+ {Object.keys(d.games).map(id=><article key={id}>{id} {action(id,'remove')}</article>)}
+ {!Object.keys(d.games).length&&<p>Немає встановлених ігор</p>}</>:<p>{nick?'Прив’яжи консоль, щоб керувати іграми.':'Увійди з Arclet ID для встановлення ігор.'}</p>}
+ <h2>Каталог</h2>
+ <input type="search" aria-label="Пошук" placeholder="Назва або автор" value={query} onChange={e=>search(e.target.value)}/>
+ <select aria-label="Категорія" value={genre} onChange={e=>filter(e.target.value)}><option value="">Усі категорії</option>{Array.from(new Set(games.map(g=>g.genre))).map(t=><option key={t}>{t}</option>)}</select>
+ {offline&&<p>Каталог тимчасово недоступний.</p>}
+ {games.filter(g=>(!genre||g.genre===genre)&&[g.name.uk,g.name.en,g.author,g.id].join(' ').toLowerCase().includes(query.toLowerCase())).map(g=>
+ <article key={g.id} id={g.id}><details open={location.hash==='#'+g.id}><summary>{g.name.uk||g.name.en} · {g.version}</summary>
+ <p>{g.description.uk||g.description.en}</p>
+ {g.screenshots?.map(src=><img key={src} src={new URL(src,base).href} alt={g.name.en}/>)}
+ <a href={'#'+g.id}>Посилання на гру</a></details>
+ <p>{g.author} · {g.genre} · {size(g.size)}</p>
+ {d&&(g.id in d.games?(d.games[g.id]<g.version.split('.').reduce((n,v)=>n*256+Number(v),0)?action(g.id,'update'):'Встановлено'):action(g.id,'install'))}
+ </article>)}
+ </section>
+}
