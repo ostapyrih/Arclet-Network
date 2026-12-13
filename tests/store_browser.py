@@ -35,7 +35,7 @@ with sync_playwright() as pw:
     click("Увійти")
     page.wait_for_url(home+"#blocks")
     assert page.get_by_label("Консоль", exact=True).count() == 0
-    page.get_by_role("link", name=f"@{login['nick']} · Консолі").click()
+    page.get_by_role("link", name="Консолі", exact=True).click()
     click("Схвалити")
     assert not page.get_by_role("searchbox").count()
     page.get_by_role("button", name="Скасувати").wait_for()
@@ -49,7 +49,7 @@ with sync_playwright() as pw:
     click("Оновити")
     page.get_by_role("button", name="У черзі").wait_for()
     assert not page.get_by_role("dialog").count()
-    page.get_by_role("link", name=f"@{login['nick']} · Консолі").click()
+    page.get_by_role("link", name="Консолі", exact=True).click()
     click("Скасувати")
     page.once("dialog", lambda dialog: dialog.accept())
     click("Видалити")

@@ -19,11 +19,15 @@ with sync_playwright() as pw:
     p=browser.new_page(viewport=dict(width=360,height=740))
     p.set_default_timeout(20000)
     p.goto(f'http://127.0.0.1:{PORT}/social/')
+    nav=p.get_by_role('navigation',name='Основна навігація')
+    assert nav.get_by_role('link',name='Профіль').get_attribute('aria-current')=='page'
     def click(label):
         p.get_by_role('button',name=label,exact=True).click()
     p.locator('[name=nick]').fill(name)
     p.locator('[name=password]').fill(password)
     click('Увійти')
+    p.get_by_role('heading',name='Профіль',exact=True).wait_for()
+    p.get_by_role('heading',name='@'+name,exact=True).wait_for()
     user = dict(device=secrets.token_hex(32), slot=0)
     user['token'] = send('login', user | dict(nick=name, password=password))['token']
     award = dict(game='snake', code='fruit', title='Яблука', progress=2, goal=3)
@@ -59,5 +63,9 @@ with sync_playwright() as pw:
     click('Заблокувати')
     p.get_by_role('button',name='Розблокувати').wait_for()
     assert not p.locator('.conversation').count()
+    click('← До мого профілю')
+    p.get_by_role('heading',name='@'+name,exact=True).wait_for()
+    click('Вийти')
+    p.get_by_role('heading',name='Вхід в Arclet ID').wait_for()
     browser.close()
     print('ok   mobile and desktop social UI, custom avatar, console invite, mutual chat, block')

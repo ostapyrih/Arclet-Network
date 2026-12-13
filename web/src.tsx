@@ -22,7 +22,7 @@ const social=location.pathname==='/social/'
 const shop=location.pathname==='/'
 const game=new URLSearchParams(location.search).get('game')
 const back=game?'/#'+encodeURIComponent(game):'/'
-document.title=shop?'Arclet Store':social?'Arclet · Друзі':'Arclet ID'
+document.title=shop?'Arclet Store':social?'Профіль · Arclet':'Консолі · Arclet'
 function App(){
   const [mode,setMode]=useState<Mode>('login')
   const [user,setUser]=useState<Account>()
@@ -50,12 +50,19 @@ function App(){
     finally{setBusy(false)}
   }
   return <>
-    <header><a className="brand" href="/"><svg width="40" height="32" viewBox="0 0 10 8" aria-hidden="true"><path fill="currentColor" fillRule="evenodd" d="M3 0h4v1h1v2h1v2h1v3H7V6H3v2H0V5h1V3h1V1h1zM4 3v2h2V3z"/></svg>Arclet <span>Store</span></a>
-      {!social&&<a className="navlink" href="/social/">Друзі</a>}
-      {social&&<a className="navlink" href="/id/">Arclet ID</a>}
-      <a className="navlink" href={shop?'/id/':back}>{shop?(user?'@'+user.nick+' · Консолі':'Arclet ID'):'← До магазину'}</a>
+    <header className="site-header">
+      <a className="brand" href="/"><svg width="40" height="32" viewBox="0 0 10 8" aria-hidden="true"><path fill="currentColor" fillRule="evenodd" d="M3 0h4v1h1v2h1v2h1v3H7V6H3v2H0V5h1V3h1V1h1zM4 3v2h2V3z"/></svg>Arclet <span>Store</span></a>
+      <nav className="site-nav" aria-label="Основна навігація">
+        <a href={shop?'/':back} aria-current={shop?'page':undefined}>Магазин</a>
+        <a href="/social/" aria-current={social?'page':undefined}>Профіль</a>
+        <a href="/id/" aria-current={!shop&&!social?'page':undefined}>Консолі</a>
+      </nav>
     </header>
-    {social&&user&&!user.recovery?<Social key={user.nick} me={user.nick}/>:shop?<Companion key={user?.nick} nick={user?.nick} shop/>:<>
+    {social&&user&&!user.recovery?<div className="profile-page">
+      <div className="profile-heading"><h1>Профіль</h1><button className="link" disabled={busy} onClick={()=>submit('logout')}>Вийти</button></div>
+      {message&&<p role="alert">{message}</p>}
+      <Social key={user.nick} me={user.nick}/>
+    </div>:shop?<Companion key={user?.nick} nick={user?.nick} shop/>:<div className="identity">
     <section>
       {user && <div className="account">@{user.nick}<button className="link" disabled={busy} onClick={()=>submit('logout')}>Вийти</button></div>}
       {user?.recovery ? <>
@@ -68,7 +75,8 @@ function App(){
         <p>На консолі вибери «Перевірити», звір нік @{user?.nick} та підтвердь прив’язку профілю.</p>
         <button onClick={()=>change('approve')}>Додати іншу консоль</button>
       </> : <>
-        <h1>{user?'Прив’язати консоль':mode==='login'?'Вхід в Arclet ID':labels[mode]}</h1>
+         <h1>{user?'Прив’язати консоль':mode==='login'?'Вхід в Arclet ID':labels[mode]}</h1>
+         {!user&&mode==='login'&&<p>{social?'Увійди, щоб відкрити профіль, друзів і досягнення.':'Увійди, щоб прив’язати консоль і керувати іграми.'}</p>}
         <form key={mode} onSubmit={e=>submit(mode,e)}>
           {user ? <>
             <p>Введи код зі своєї консолі у меню «Гравці → Arclet ID». Код діє 5 хвилин. Не вводь коди, отримані від інших людей.</p>
@@ -87,7 +95,7 @@ function App(){
       {message && <p role="alert">{message}</p>}
     </section>
     {user && !user.recovery && <Companion key={user.nick} nick={user.nick}/>}
-    </>}
+    </div>}
   </>
 }
 createRoot(document.getElementById('root')!).render(<App/>)

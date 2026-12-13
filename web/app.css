@@ -1,10 +1,13 @@
 *{box-sizing:border-box}
-body{margin:0;background:#101319;color:#f4f6fb;font:16px/1.5 system-ui,sans-serif;min-height:100vh;display:grid;place-items:center;padding:24px 16px}
-main{width:min(440px,100%);min-width:0}
-header,.account,nav{display:flex;align-items:center}
-header{font-weight:800;font-size:26px;letter-spacing:-1px;margin-bottom:24px;gap:7px}
-svg,header span,.account{color:#bcfa75}
-svg{margin-right:6px}
+body{margin:0;background:#101319;color:#f4f6fb;font:16px/1.5 system-ui,sans-serif;min-height:100vh;padding:0 5vw 64px}
+main{width:min(1140px,100%);margin:auto;min-width:0}
+.site-header,.account,nav{display:flex;align-items:center}
+.site-header{justify-content:space-between;flex-wrap:wrap;gap:12px 24px;padding:16px 0;min-height:84px;margin-bottom:24px;border-bottom:1px solid #303540}
+.site-nav{justify-content:flex-start;gap:4px;max-width:100%;margin:0}
+.site-nav a{padding:8px 12px;border-radius:8px;color:#c3ccda;font-size:15px;font-weight:700;text-decoration:none}
+.site-nav a:hover{background:#252c37;color:#f4f6fb}
+.site-nav a[aria-current=page]{background:#263524;color:#bcfa75}
+.brand svg,.brand span,.account{color:#bcfa75}
 section{padding:clamp(20px,5vw,36px);background:#1b2029;border:1px solid #333b49;border-radius:22px}
 h1{font-size:26px;line-height:1.15;letter-spacing:-.7px;margin:0 0 24px}
 p{color:#c3ccda}
@@ -22,6 +25,7 @@ nav{margin-top:16px}
 .account{margin-bottom:20px}
 [role=alert]{color:#ffb5a7}
 :focus-visible{outline:2px solid #bcfa75;outline-offset:3px}
+.identity{width:min(440px,100%);margin:auto}
 .store{margin-top:24px;overflow-wrap:anywhere}
 select{display:block;width:100%;margin:10px 0;padding:12px;background:#101319;color:white;border:1px solid #455061;border-radius:10px;font:inherit}
 article{border-top:1px solid #394251;margin-top:16px;padding-top:16px}
@@ -30,18 +34,12 @@ summary{font-weight:700;cursor:pointer}
 a{color:#bcfa75}
 img{max-width:100%}
 @media(min-width:940px){
- main:has(.store){width:min(1120px,95vw);display:grid;grid-template-columns:380px 1fr;gap:24px;align-items:start}
- header{grid-column:1/-1;margin:0}
+ .identity:has(.store){width:100%;display:grid;grid-template-columns:380px minmax(0,1fr);gap:24px;align-items:start}
  .store{margin:0;min-width:0}
 }
-body:has(.shop){display:block;padding:0 5vw 64px}
-main:has(.shop){width:min(1140px,100%);margin:auto}
-header{justify-content:space-between;margin-bottom:24px}
-.brand,.navlink,.cta,.tile{text-decoration:none}
-.brand{display:flex;align-items:center;color:white;gap:6px}
-.navlink{font-size:15px;font-weight:600;letter-spacing:0;text-align:right;overflow-wrap:anywhere}
+.brand,.cta,.tile{text-decoration:none}
+.brand{display:flex;align-items:center;color:white;gap:6px;font-size:26px;font-weight:800;letter-spacing:-1px}
 .shop{overflow-wrap:anywhere}
-main:has(.shop) header{min-height:84px;border-bottom:1px solid #303540}
 .filters{display:flex;align-items:center;gap:16px;flex-wrap:wrap}
 .filters h2{margin:0}
 .filters input{margin-left:auto}
@@ -81,9 +79,9 @@ img.cover{aspect-ratio:2/1;object-fit:cover}
  .banner:after{background:linear-gradient(transparent 0,#171530 50vw)}
  .filters input,.filters select{width:100%}
 }
-header{flex-wrap:wrap}
-main:has(.social){width:min(1024px,94vw)}
-.social{display:grid;grid-template-columns: minmax(270px,1fr) minmax(0,2fr);gap:20px;align-items:start}
+.profile-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:16px}
+.profile-heading h1,.social h2{margin:0}
+.social{display:grid;grid-template-columns:minmax(0,2fr) minmax(270px,1fr);gap:20px;align-items:start}
 .social section{min-width:0;overflow-wrap:anywhere}
 .social button{margin:4px 0}
 .social small{display:block;color:#b9c7d7;font-weight:400}

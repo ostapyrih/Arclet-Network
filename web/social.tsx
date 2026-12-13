@@ -63,11 +63,11 @@ export function Social({me}:{me:string}){
   warn('')
   try{const p=await api('profile',nick);choose(p.items[0].nick)}
   catch(e){warn(String(e))}
- }
- return <div className="social">
-  <section>
-   <button className="link" onClick={()=>choose(me)}>Мій профіль · @{me}</button>
-   <h1>Друзі {contacts?.unread? '· '+contacts.unread+' нових':''}</h1>
+  }
+  return <div className="social">
+   <Profile key={peer} me={me} peer={peer} refresh={refresh} open={open} back={()=>choose(me)}/>
+   <section>
+    <h2>Друзі {contacts?.unread? '· '+contacts.unread+' нових':''}</h2>
    <form onSubmit={e=>{e.preventDefault();open(String(new FormData(e.currentTarget).get('nick')).trim())}}>
     <input required name="nick" aria-label="Пошук за ніком" maxLength={20} placeholder="Точний нік"/>
     <button>Знайти</button>
@@ -79,19 +79,18 @@ export function Social({me}:{me:string}){
    {page>0&&<button className="link" onClick={()=>setPage(0)}>На початок</button>}
    {!!contacts?.next&&<button onClick={()=>setPage(contacts.next)}>Далі</button>}
   </section>
-  <Profile key={peer} me={me} peer={peer} refresh={refresh} open={open}/>
  </div>
 }
-function Profile({me,peer,refresh,open}:{me:string,peer:string,refresh:()=>void,open:(nick:string)=>void}){
+function Profile({me,peer,refresh,open,back}:{me:string,peer:string,refresh:()=>void,open:(nick:string)=>void,back:()=>void}){
  const [p,set]=useState<Item>()
- const [tab,view]=useState('history')
+ const own=peer===me
+ const [tab,view]=useState(own?'activity':'history')
  const [data,show]=useState<Page>()
  const [cursor,page]=useState(0)
  const [draft,type]=useState('')
  const [error,warn]=useState('')
  const [busy,lock]=useState(false)
  const [revision,update]=useState(0)
- const own=peer===me
  useEffect(()=>{
   let live=true
   async function load(){
@@ -127,7 +126,8 @@ function Profile({me,peer,refresh,open}:{me:string,peer:string,refresh:()=>void,
   finally{lock(false)}
  }
  const actions:Record<string,string[]>={incoming:['accept','reject'],outgoing:['cancel'],none:['request'],blocked:['unblock'],friend:['remove']}
- return <section>
+  return <section>
+   {!own&&<button className="link" onClick={back}>← До мого профілю</button>}
   {error&&<p role="alert">{error}</p>}
   {p&&<>
    <div className="person"><Avatar code={p.avatar}/><div><h2>@{p.nick}</h2>{labels[p.status||p.state]} {p.game}</div></div>
@@ -155,7 +155,8 @@ function Profile({me,peer,refresh,open}:{me:string,peer:string,refresh:()=>void,
     </form>
     <button className="link" onClick={()=>{const game=prompt('ID гри');if(game)act('invite',game)}}>Запросити до гри</button></>:
     data?.items.map(i=>tab==='contacts'?<button className="link" key={i.id} onClick={()=>open(i.nick)}>@{i.nick}</button>:<p key={i.id}>{i.game} · {tab==='awards'?i.text:stamp(i.at)}</p>)}
-    {tab==='awards'&&data?.items.length===0&&<p>Ще немає досягнень</p>}
+     {tab==='awards'&&data?.items.length===0&&<p>Ще немає досягнень</p>}
+     {tab==='activity'&&data?.items.length===0&&<p>Ще немає історії ігор</p>}
     {cursor>0&&<button onClick={()=>page(0)}>На початок</button>}
     {!!data?.next&&<button onClick={()=>page(data.next)}>Далі</button>}
    </>}
