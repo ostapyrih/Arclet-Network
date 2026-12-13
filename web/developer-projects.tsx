@@ -16,13 +16,12 @@ const assetSlots = {cover:'Обкладинка',screen1:'Скриншот 1',sc
 const version = (value:number) => [value>>16,value>>8&255,value&255].join('.')
 const submissionStatus = {review:'На рев’ю', changes:'Потрібні зміни', approved:'Випуск через GitHub Actions', published:'Опубліковано'}
 const actionsURL = (run:number|null) => `https://github.com/ostapyrih/Arclet-Store/actions/${run?`runs/${run}`:'workflows/publish.yml'}`
-const existingGames = {ardubreakout:'ArduBreakout', arduventure:'Arduventure'}
 
 async function project<T>(action:string, fields:Fields={}, signal?:AbortSignal):Promise<{developer?:T; reviewer?:boolean}> {
   const response = await fetch('/api/v1/id/developer', {
     method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({action,...fields}), signal
   })
-  if(response.status===409) throw Error(action==='import'?'Для цієї гри вже існує проєкт.':'Дія конфліктує з поточним станом. Перевір ID, поля або чергу рев’ю.')
+  if(response.status===409) throw Error('Дія конфліктує з поточним станом. Перевір ID, поля або чергу рев’ю.')
   if(response.status===401) throw Error('Немає доступу до цієї дії.')
   if(action==='publish'&&response.status===503) throw Error('Випуск через GitHub Actions ще не налаштовано.')
   if(action==='publish'&&response.status===502) throw Error('GitHub не підтвердив запуск. Перевір Actions; повторити можна за 5 хвилин.')
@@ -44,7 +43,6 @@ export function DeveloperProjects({game,usage}:{game:string;usage:ReactNode}) {
   const review=path==='/developer/review/'
   const analytics=path==='/developer/usage/'
   const creating=path==='/developer/new/'
-  const connecting=path==='/developer/existing/'
   const view=new URLSearchParams(location.search).get('view')
 
   useEffect(()=>{
@@ -285,34 +283,7 @@ export function DeveloperProjects({game,usage}:{game:string;usage:ReactNode}) {
         <label>Game ID <input name="game" required maxLength={27} pattern={'[a-z0-9][a-z0-9_\\-]{0,26}'}/></label>
         <button disabled={busy}>Створити проєкт</button>
       </form>
-      {reviewer&&<div className="dev-help"><h3>Гра вже є в Store?</h3>
-        <p>Для наявної гри можна відкрити приватний проєкт із її поточним Game ID.</p>
-        <a href="/developer/existing/">Підключити наявну гру →</a>
-      </div>}
     </div>
-  if(connecting){
-    const available=Object.entries(existingGames).filter(([id])=>!projects.some(p=>p.game===id))
-    return <div className="dev-panel">
-      <a className="dev-back" href="/developer/new/">← Новий проєкт</a>
-      <h2>Підключити наявну гру</h2>
-      <p>Відкрий приватний проєкт для гри з Arclet Store. Game ID, авторство й ліцензія збережуться. Нову збірку завантажиш окремо.</p>
-      {status}
-      {!loaded&&!error&&<p>Завантаження…</p>}
-      {loaded&&!reviewer&&<p>Дія доступна лише рев’юерам.</p>}
-      {loaded&&reviewer&&(available.length?
-        <form className="dev-form" onSubmit={event=>{
-          event.preventDefault()
-          const id=String(new FormData(event.currentTarget).get('existing'))
-          void perform(async()=>{await project('import',{game:id});location.assign(projectURL(id))})
-        }}>
-          <label>Гра зі Store <select name="existing" required defaultValue="">
-            <option value="" disabled>Обери гру</option>
-            {available.map(([id,title])=><option key={id} value={id}>{title}</option>)}
-          </select></label>
-          <button disabled={busy}>Створити приватний проєкт</button>
-        </form>:<p>Усі доступні ігри вже підключено.</p>)}
-    </div>
-  }
   return <>
     {toolbar}
     <div className="dev-panel">

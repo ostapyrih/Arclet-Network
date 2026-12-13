@@ -67,16 +67,6 @@ func developerProject(ctx context.Context, tx *sql.Tx, uid int64, in request, ou
 		if err == sql.ErrNoRows {
 			return errConflict
 		}
-	case "import":
-		// Legacy statistics grants do not authorize claiming a Store listing.
-		if !out.Reviewer || (in.Game != "ardubreakout" && in.Game != "arduventure") {
-			return errDenied
-		}
-		title = "ArduBreakout"
-		if in.Game == "arduventure" {
-			title = "Arduventure"
-		}
-		_, err = tx.ExecContext(ctx, "INSERT INTO developer_projects(game,owner_id,title) VALUES($1,$2,$3)", in.Game, uid, title)
 	case "edit":
 		var game string
 		err = tx.QueryRowContext(ctx, `UPDATE developer_projects SET title=$3,description=$4,title_en=$5,description_en=$6,updated_at=now()

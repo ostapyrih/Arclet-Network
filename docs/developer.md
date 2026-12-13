@@ -39,8 +39,23 @@ granting operator-managed reviewer access:
     ./developer-access.sh reviewer-grant DeveloperNick
     ./developer-access.sh reviewer-revoke DeveloperNick
 
-Reviewers can import ArduBreakout or Arduventure into their own account
-from the project list. A Usage grant does not allow importing or publishing.
+Reviewer and Usage grants do not assign a Store game to an account. For the
+one-time onboarding of ArduBreakout and Arduventure, the operator can create
+projects under the verified Arclet ID from the Compose directory. Set `nick`
+to the intended account and retain only the rows being onboarded:
+
+```sh
+docker compose exec -T db psql -U arclet -X -v ON_ERROR_STOP=1 -v nick=Thulaak <<'SQL'
+SELECT id AS owner_id FROM accounts WHERE nick=:'nick' \gset
+INSERT INTO developer_projects(game, owner_id, title)
+VALUES ('ardubreakout', :owner_id, 'ArduBreakout'),
+       ('arduventure', :owner_id, 'Arduventure');
+SQL
+```
+
+A conflicting Game ID aborts the insert rather than replacing any owner.
+The operation creates only private project records; it does not upload a build
+or change the public Store listing.
 
 ### GitHub configuration
 
