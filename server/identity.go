@@ -13,6 +13,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"os"
 	"net/mail"
 	"regexp"
 	"strconv"
@@ -71,6 +72,7 @@ type result struct {
 	Token         string          `json:"token,omitempty"`
 	Code          string          `json:"code,omitempty"`
 	Ticket        string          `json:"ticket,omitempty"`
+	MatchHost     string          `json:"matchHost,omitempty"`
 	Owner         bool            `json:"owner"`
 	Error         string          `json:"error,omitempty"`
 }
@@ -307,6 +309,7 @@ func (l *limiter) allow() bool {
 	return l.used <= 120
 }
 func identity(db *sql.DB, matches *hub) http.Handler {
+	matchHost := os.Getenv("MATCH_HOST")
 	var budget, joins limiter
 	workers := make(chan struct{}, 4)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -419,6 +422,7 @@ func identity(db *sql.DB, matches *hub) http.Handler {
 				fail(409, "match unavailable")
 				return
 			}
+			out.MatchHost = matchHost
 		}
 		if in.Device == "" && (out.Token != "" || op == "logout") {
 			age := 30 * 86400

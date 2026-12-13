@@ -32,7 +32,9 @@ services:
     image: arclet-network:local
     pull_policy: never
     restart: unless-stopped
-    environment: *db
+    environment:
+      <<: *db
+      MATCH_HOST: ${MATCH_HOST:-}
     depends_on:
       migrate:
         condition: service_completed_successfully

@@ -2,8 +2,10 @@
 
 Back up PostgreSQL as described in README, keep the same .env and run
 `./deploy.sh` for migration 009. Allow inbound **UDP 8788** on the VPS
-and provider firewall. The firmware connects directly to the IPv4 address
-of arclet.ostapyrih.com. An HTTP-only proxy cannot carry these packets.
+and provider firewall. If the HTTPS domain is proxied, set `MATCH_HOST` in
+`.env` to a DNS-only hostname or IPv4 address that reaches the UDP listener.
+The match ticket includes this host; clients fall back to the HTTPS hostname
+when it is omitted. An HTTP-only proxy cannot carry these packets.
 Keep HTTPS for login and lobby requests. Check the API logs for catalog
 errors and test a match from a different network. API readiness alone
 does not check UDP. A restart ends active games.
