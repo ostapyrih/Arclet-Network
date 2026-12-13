@@ -1,6 +1,13 @@
 package main
 
-import "testing"
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+)
 
 func TestInspectDeveloperPackage(t *testing.T) {
 	const header = 28
@@ -40,5 +47,57 @@ func TestInspectDeveloperPackage(t *testing.T) {
 	le.PutUint32(blob[table-4:], 1)
 	if _, err := inspectDeveloperPackage("a-game", blob); err == nil {
 		t.Fatal("accepted a privileged system application")
+	}
+}
+
+func TestLargeDeveloperBuild(t *testing.T) {
+	const header = 28
+	const manifest = 256
+	const table = header + manifest
+	const body = table + 32
+	const text = 3 << 20
+	blob := make([]byte, body+text)
+	copy(blob, "ACL0")
+	le.PutUint16(blob[6:], header)
+	le.PutUint32(blob[8:], header)
+	le.PutUint32(blob[12:], manifest)
+	le.PutUint32(blob[16:], table)
+	le.PutUint32(blob[20:], 1)
+	copy(blob[header:], "ARCM")
+	le.PutUint16(blob[header+6:], manifest)
+	le.PutUint32(blob[header+8:], 1)
+	copy(blob[header+48:], "large-game")
+	blob[table] = 1
+	le.PutUint32(blob[table+8:], body)
+	le.PutUint32(blob[table+12:], text)
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/":
+			w.Write([]byte(`{"private":true}`))
+		case r.Method == http.MethodPut:
+			var payload struct{ Content []byte }
+			if err := json.NewDecoder(r.Body).Decode(&payload); err != nil || !bytes.Equal(payload.Content, blob) {
+				http.Error(w, "incorrect package contents", http.StatusBadRequest)
+				return
+			}
+			w.WriteHeader(http.StatusCreated)
+		default:
+			w.Write(blob)
+		}
+	}))
+	defer server.Close()
+	ctx := context.Background()
+	store := githubBuilds{api: server.URL, client: server.Client()}
+	const path = "/contents/builds/large-game/build.arc"
+	if _, err := inspectDeveloperPackage("large-game", blob); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.put(ctx, path, blob); err != nil {
+		t.Fatal(err)
+	}
+	got, err := store.fetch(ctx, path, githubFileLimit)
+	if err != nil || !bytes.Equal(got, blob) {
+		t.Fatalf("large build did not round-trip: %v", err)
 	}
 }

@@ -7,15 +7,18 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"os"
 	"regexp"
+	"strings"
 	"time"
 )
 
-const developerBuildLimit = 2 << 20
+// GitHub's maximum size for a regular file in the build repository.
+const githubFileLimit = 100 << 20
 
 var githubRepo = regexp.MustCompile(`^[a-zA-Z0-9-]+/[a-zA-Z0-9_.-]+$`)
 
@@ -24,7 +27,7 @@ type githubBuilds struct {
 	client     *http.Client
 }
 
-func (g githubBuilds) request(ctx context.Context, method, path, accept string, body io.Reader) (*http.Response, error) {
+func (g githubBuilds) request(ctx context.Context, method, path, accept string, body io.Reader, length int64) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, method, g.api+path, body)
 	if err != nil {
 		return nil, err
@@ -34,12 +37,13 @@ func (g githubBuilds) request(ctx context.Context, method, path, accept string, 
 	req.Header.Set("X-GitHub-Api-Version", "2026-03-10")
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
+		req.ContentLength = length
 	}
 	return g.client.Do(req)
 }
 
-func (g githubBuilds) fetch(ctx context.Context, path string) ([]byte, error) {
-	resp, err := g.request(ctx, http.MethodGet, path, "application/vnd.github.raw+json", nil)
+func (g githubBuilds) fetch(ctx context.Context, path string, limit int64) ([]byte, error) {
+	resp, err := g.request(ctx, http.MethodGet, path, "application/vnd.github.raw+json", nil, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -47,11 +51,27 @@ func (g githubBuilds) fetch(ctx context.Context, path string) ([]byte, error) {
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("GitHub build download: %d", resp.StatusCode)
 	}
-	return io.ReadAll(io.LimitReader(resp.Body, developerBuildLimit+1))
+	return readBuild(resp.Body, resp.ContentLength, limit)
+}
+
+func readBuild(r io.Reader, length, limit int64) ([]byte, error) {
+	if length > limit {
+		return nil, &http.MaxBytesError{Limit: limit}
+	}
+	if length >= 0 {
+		blob := make([]byte, length)
+		_, err := io.ReadFull(r, blob)
+		return blob, err
+	}
+	blob, err := io.ReadAll(io.LimitReader(r, limit+1))
+	if int64(len(blob)) > limit {
+		return nil, &http.MaxBytesError{Limit: limit}
+	}
+	return blob, err
 }
 
 func (g githubBuilds) put(ctx context.Context, path string, blob []byte) error {
-	repo, err := g.request(ctx, http.MethodGet, "", "application/vnd.github+json", nil)
+	repo, err := g.request(ctx, http.MethodGet, "", "application/vnd.github+json", nil, 0)
 	if err != nil {
 		return err
 	}
@@ -61,14 +81,21 @@ func (g githubBuilds) put(ctx context.Context, path string, blob []byte) error {
 	if repo.StatusCode != http.StatusOK || err != nil || !metadata.Private {
 		return fmt.Errorf("GitHub build repository must be private")
 	}
-	body, err := json.Marshal(map[string]string{
-		"message": "Store private Arclet build",
-		"content": base64.StdEncoding.EncodeToString(blob),
-	})
-	if err != nil {
-		return err
-	}
-	resp, err := g.request(ctx, http.MethodPut, path, "application/vnd.github+json", bytes.NewReader(body))
+	const prefix = `{"message":"Store private Arclet build","content":"`
+	const suffix = `"}`
+	encoded, writer := io.Pipe()
+	defer encoded.Close()
+	go func() {
+		encoder := base64.NewEncoder(base64.StdEncoding, writer)
+		_, err := encoder.Write(blob)
+		if err == nil {
+			err = encoder.Close()
+		}
+		writer.CloseWithError(err)
+	}()
+	body := io.MultiReader(strings.NewReader(prefix), encoded, strings.NewReader(suffix))
+	length := len(prefix) + base64.StdEncoding.EncodedLen(len(blob)) + len(suffix)
+	resp, err := g.request(ctx, http.MethodPut, path, "application/vnd.github+json", body, int64(length))
 	if err != nil {
 		return err
 	}
@@ -77,7 +104,7 @@ func (g githubBuilds) put(ctx context.Context, path string, blob []byte) error {
 		return nil
 	}
 	if resp.StatusCode == http.StatusConflict || resp.StatusCode == http.StatusUnprocessableEntity {
-		existing, err := g.fetch(ctx, path)
+		existing, err := g.fetch(ctx, path, int64(len(blob)))
 		if err == nil && bytes.Equal(existing, blob) {
 			return nil
 		}
@@ -91,7 +118,7 @@ func privateBuildStore() githubBuilds {
 		return githubBuilds{}
 	}
 	return githubBuilds{api: "https://api.github.com/repos/" + repo, token: token,
-		client: &http.Client{Timeout: 40 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error {
+		client: &http.Client{Timeout: 90 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error {
 			return http.ErrUseLastResponse
 		}}}
 }
@@ -193,7 +220,7 @@ func developerBuilds(db *sql.DB, slots chan struct{}) http.Handler {
 			return
 		}
 		if !upload {
-			blob, err := store.fetch(ctx, "/contents/builds/"+game+"/"+hash+".arc")
+			blob, err := store.fetch(ctx, "/contents/builds/"+game+"/"+hash+".arc", githubFileLimit)
 			if err != nil || fmt.Sprintf("%x", sha512.Sum512(blob)) != hash {
 				http.Error(w, "build unavailable", http.StatusBadGateway)
 				return
@@ -203,9 +230,14 @@ func developerBuilds(db *sql.DB, slots chan struct{}) http.Handler {
 			w.Write(blob)
 			return
 		}
-		blob, err := io.ReadAll(http.MaxBytesReader(w, r.Body, developerBuildLimit))
+		blob, err := readBuild(r.Body, r.ContentLength, githubFileLimit)
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			http.Error(w, "GitHub accepts files up to 100 MiB", http.StatusRequestEntityTooLarge)
+			return
+		}
 		if err != nil {
-			http.Error(w, "package exceeds 2 MiB or transfer failed", http.StatusRequestEntityTooLarge)
+			http.Error(w, "Could not read the uploaded package", http.StatusBadRequest)
 			return
 		}
 		pkg, err := inspectDeveloperPackage(game, blob)

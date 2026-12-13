@@ -3,13 +3,13 @@ import {useEffect,useRef,useState} from 'react'
 
 type Item={id:number,nick:string,avatar:string,status:string,state:string,at:string,text:string,game:string,unread:number}
 type Page={items:Item[],next:number,unread:number}
-const labels:Record<string,string>={online:'Онлайн',offline:'Офлайн',dnd:'Не турбувати',away:'Відійшов',invisible:'Невидимий',playing:'У грі',blocked:'Заблоковано',incoming:'Вхідний запит',outgoing:'Запит надіслано',friend:'Друзі',none:'',self:'Мій профіль',request:'Додати до друзів',accept:'Прийняти',reject:'Відхилити',cancel:'Скасувати запит',remove:'Видалити з друзів',block:'Заблокувати',unblock:'Розблокувати'}
+const labels:Record<string,string>={online:'Online',offline:'Offline',dnd:'Do not disturb',away:'Away',invisible:'Invisible',playing:'In game',blocked:'Blocked',incoming:'Incoming request',outgoing:'Request sent',friend:'Friends',none:'',self:'My profile',request:'Add friend',accept:'Accept',reject:'Decline',cancel:'Cancel request',remove:'Remove friend',block:'Block',unblock:'Unblock'}
 const palette=['#000000','#1d2b53','#7e2553','#008751','#ab5236','#5f574f','#c2c3c7','#fff1e8','#ff004d','#ffa300','#ffec27','#00e436','#29adff','#83769c','#ff77a8','#ffccaa']
 const emoji=['👋','👍','❤️','😂','🎮','🔥']
-const stamp=(at:string)=>new Date(at).toLocaleString('uk-UA',{dateStyle:'short',timeStyle:'short'})
+const stamp=(at:string)=>new Date(at).toLocaleString('en',{dateStyle:'short',timeStyle:'short'})
 async function api(action:string,nick='',text='',cursor=0):Promise<Page>{
  const r=await fetch('/api/v1/id/social',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,nick,text,cursor})})
- if(!r.ok)throw Error(r.status===409?'Запит вже існує.':'Профіль або дія недоступні. Перевір нік і сеанс.')
+ if(!r.ok)throw Error(r.status===409?'A request already exists.':'This profile or action is unavailable. Check the username and your session.')
  return {items:[],next:0,unread:0,...await r.json()}
 }
 function Avatar({code}:{code:string}){
@@ -23,10 +23,10 @@ function Avatar({code}:{code:string}){
    ctx.fillStyle=palette[color];ctx.fillRect(x,y,1,1)
   }
  },[code])
- return <canvas aria-label="Аватар" width="12" height="12" ref={ref}/>
+ return <canvas aria-label="Avatar" width="12" height="12" ref={ref}/>
 }
 async function thumbnail(file:File){
- if(!['image/png','image/jpeg','image/webp'].includes(file.type)||file.size>5242880)throw Error('Обери PNG, JPEG або WebP до 5 МіБ.')
+ if(!['image/png','image/jpeg','image/webp'].includes(file.type)||file.size>5242880)throw Error('Choose a PNG, JPEG, or WebP file up to 5 MiB.')
  const img=await createImageBitmap(file)
  const canvas=document.createElement('canvas')
  canvas.width=canvas.height=12
@@ -55,7 +55,7 @@ export function Social({me}:{me:string}){
    try{
     const data=await api('contacts','', '',page)
     if(live)setContacts(data)
-   }catch{if(live){setContacts(undefined);warn('Немає зв’язку. Перевір сеанс Arclet ID.')}}
+   }catch{if(live){setContacts(undefined);warn('Connection unavailable. Check your Arclet ID session.')}}
   }
   load()
   const t=setInterval(load,10000)
@@ -70,17 +70,17 @@ export function Social({me}:{me:string}){
    <Profile join={join} key={peer} me={me} peer={peer} refresh={refresh} open={open} back={()=>choose(me)}/>
    <section>
     <Lobby me={me} peer={peer} invite={invite} onInvite={refresh}/>
-    <h2>Друзі {contacts?.unread? '· '+contacts.unread+' нових':''}</h2>
+    <h2>Friends {contacts?.unread? `· ${contacts.unread} new`:''}</h2>
    <form onSubmit={e=>{e.preventDefault();open(String(new FormData(e.currentTarget).get('nick')).trim())}}>
-    <input required name="nick" aria-label="Пошук за ніком" maxLength={20} placeholder="Точний нік"/>
-    <button>Знайти</button>
+    <input required name="nick" aria-label="Search by username" maxLength={20} placeholder="Exact username"/>
+    <button>Find</button>
    </form>
    {error&&<p role="alert">{error}</p>}
    {contacts?.items.map(i=><button className="peer" key={i.nick} aria-pressed={peer===i.nick} onClick={()=>choose(i.nick)}>
     @{i.nick} {i.unread? ' · '+i.unread:''}<small>{labels[i.status||i.state]}</small></button>)}
-   {contacts&&!contacts.items.length&&<p>Немає контактів на цій сторінці.</p>}
-   {page>0&&<button className="link" onClick={()=>setPage(0)}>На початок</button>}
-   {!!contacts?.next&&<button onClick={()=>setPage(contacts.next)}>Далі</button>}
+   {contacts&&!contacts.items.length&&<p>No contacts on this page.</p>}
+   {page>0&&<button className="link" onClick={()=>setPage(0)}>First page</button>}
+   {!!contacts?.next&&<button onClick={()=>setPage(contacts.next)}>Next</button>}
   </section>
  </div>
 }
@@ -122,50 +122,50 @@ function Profile({me,peer,refresh,open,back,join}:{join:(i:Invitation)=>void,me:
   try{
    await api(action,peer,text)
    if(action==='send'){type('');page(0)}
-   if(action==='report')warn('Скаргу надіслано.')
+   if(action==='report')warn('Report sent.')
    update(x=>x+1);refresh()
   }catch(e){warn(String(e))}
   finally{lock(false)}
  }
  const actions:Record<string,string[]>={incoming:['accept','reject'],outgoing:['cancel'],none:['request'],blocked:['unblock'],friend:['remove']}
   return <section>
-   {!own&&<button className="link" onClick={back}>← До мого профілю</button>}
+   {!own&&<button className="link" onClick={back}>← My profile</button>}
   {error&&<p role="alert">{error}</p>}
   {p&&<>
    <div className="person"><Avatar code={p.avatar}/><div><h2>@{p.nick}</h2>{labels[p.status||p.state]} {p.game}</div></div>
-   {own?<><label>Статус<select value={p.status} onChange={e=>act('status',e.target.value)}>
+   {own?<><label>Status<select value={p.status} onChange={e=>act('status',e.target.value)}>
     {['online','away','dnd','invisible','offline'].map(k=><option key={k} value={k}>{labels[k]}</option>)}
    </select></label>
-   <div className="portraits">{[0,1,2,3,4,5].map(i=><button key={i} aria-label={'Аватар '+(i+1)} onClick={()=>act('avatar',String(i))}><Avatar code={String(i)}/></button>)}</div>
-   <label>Власний аватар<input type="file" accept="image/png,image/jpeg,image/webp" onChange={async e=>{
+   <div className="portraits">{[0,1,2,3,4,5].map(i=><button key={i} aria-label={'Avatar '+(i+1)} onClick={()=>act('avatar',String(i))}><Avatar code={String(i)}/></button>)}</div>
+   <label>Custom avatar<input type="file" accept="image/png,image/jpeg,image/webp" onChange={async e=>{
     const f=e.target.files?.[0];if(f)try{await act('avatar',await thumbnail(f))}catch(e){warn(String(e))}
    }}/></label></>:<>
     {actions[p.state]?.map(a=><button key={a} className={a==='remove'?'link':''} disabled={busy} onClick={()=>act(a)}>{labels[a]}</button>)}
    </>}
    {(own||p.state==='friend')&&<>
     <nav>{(own?['activity','awards']:['history','contacts','activity']).map(t=>
-     <button className="link" key={t} aria-pressed={tab===t} onClick={()=>{view(t);page(0);show(undefined);update(x=>x+1)}}>{{history:'Чат',contacts:'Друзі',activity:'Історія ігор',awards:'Досягнення'}[t]}</button>)}</nav>
+     <button className="link" key={t} aria-pressed={tab===t} onClick={()=>{view(t);page(0);show(undefined);update(x=>x+1)}}>{{history:'Chat',contacts:'Friends',activity:'Game history',awards:'Achievements'}[t]}</button>)}</nav>
     {tab==='history'&&!own?<><div className="conversation">
      {data?.items.slice().reverse().map(m=><div key={m.id} className={m.nick===me?'bubble mine':'bubble'}>
-      {m.game?'🎮 Запрошення до гри · '+m.game:m.text}
-      {m.game&&m.text&&<button className="link" onClick={()=>join({game:m.game,code:m.text})}>Лобі {m.text}</button>}<small>{stamp(m.at)}</small></div>)}
+      {m.game?'🎮 Game invitation · '+m.game:m.text}
+      {m.game&&m.text&&<button className="link" onClick={()=>join({game:m.game,code:m.text})}>Lobby {m.text}</button>}<small>{stamp(m.at)}</small></div>)}
     </div>
     <form onSubmit={e=>{e.preventDefault();act('send',draft)}}>
-     <input aria-label="Повідомлення" placeholder="Написати повідомлення" required value={draft} onChange={e=>type(e.target.value)}/>
+     <input aria-label="Message" placeholder="Write a message" required value={draft} onChange={e=>type(e.target.value)}/>
      <nav>{emoji.map(icon=><button className="link" type="button" key={icon} onClick={()=>type(draft+icon)}>{icon}</button>)}</nav>
-     <small>{new TextEncoder().encode(draft).length}/144 байт</small>
-     <button disabled={busy||!draft.trim()||new TextEncoder().encode(draft).length>144}>Надіслати</button>
+     <small>{new TextEncoder().encode(draft).length}/144 bytes</small>
+     <button disabled={busy||!draft.trim()||new TextEncoder().encode(draft).length>144}>Send</button>
     </form>
-    <button className="link" onClick={()=>join({game:'',code:''})}>Запросити до гри</button></>:
+    <button className="link" onClick={()=>join({game:'',code:''})}>Invite to play</button></>:
     data?.items.map(i=>tab==='contacts'?<button className="link" key={i.id} onClick={()=>open(i.nick)}>@{i.nick}</button>:<p key={i.id}>{i.game} · {tab==='awards'?i.text:stamp(i.at)}</p>)}
-     {tab==='awards'&&data?.items.length===0&&<p>Ще немає досягнень</p>}
-     {tab==='activity'&&data?.items.length===0&&<p>Ще немає історії ігор</p>}
-    {cursor>0&&<button onClick={()=>page(0)}>На початок</button>}
-    {!!data?.next&&<button onClick={()=>page(data.next)}>Далі</button>}
+     {tab==='awards'&&data?.items.length===0&&<p>No achievements yet.</p>}
+     {tab==='activity'&&data?.items.length===0&&<p>No game history yet.</p>}
+    {cursor>0&&<button onClick={()=>page(0)}>First page</button>}
+    {!!data?.next&&<button onClick={()=>page(data.next)}>Next</button>}
    </>}
    {!own&&<nav>
-    {p.state!=='blocked'&&<button className="link" onClick={()=>act('block')}>Заблокувати</button>}
-    <button className="link" onClick={()=>{const reason=prompt('Причина скарги');if(reason)act('report',reason)}}>Поскаржитися</button>
+    {p.state!=='blocked'&&<button className="link" onClick={()=>act('block')}>Block</button>}
+    <button className="link" onClick={()=>{const reason=prompt('Reason for reporting');if(reason)act('report',reason)}}>Report</button>
    </nav>}
   </>}
  </section>

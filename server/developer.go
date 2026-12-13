@@ -26,7 +26,7 @@ func developerProject(ctx context.Context, tx *sql.Tx, uid int64, in request, ou
 	title, description := strings.TrimSpace(in.Text), strings.TrimSpace(in.Detail)
 	titleEN, descriptionEN := strings.TrimSpace(in.TitleEN), strings.TrimSpace(in.DescriptionEN)
 	if in.Action == "create" || in.Action == "edit" {
-		if in.Game == "" || len(title) == 0 || len(title) > 96 || len(description) > 4000 ||
+		if in.Game == "" || title == "" && titleEN == "" || len(title) > 96 || len(description) > 4000 ||
 			len(titleEN) > 96 || len(descriptionEN) > 4000 ||
 			strings.ContainsRune(title+description+titleEN+descriptionEN, 0) {
 			return errConflict
@@ -37,7 +37,8 @@ func developerProject(ctx context.Context, tx *sql.Tx, uid int64, in request, ou
 	switch in.Action {
 	case "list":
 		err = tx.QueryRowContext(ctx, `SELECT COALESCE(json_agg(p ORDER BY p.game),'[]')
-		 FROM (SELECT game,title,description,owner_id=$1 AS owned FROM developer_projects p
+		 FROM (SELECT game,coalesce(nullif(title_en,''),title) AS title,
+		  coalesce(nullif(description_en,''),description) AS description,owner_id=$1 AS owned FROM developer_projects p
 		  WHERE owner_id=$1 OR EXISTS(SELECT FROM developer_testers WHERE project=p.game AND account_id=$1)) p`, uid).Scan(&data)
 	case "get":
 		err = tx.QueryRowContext(ctx, `SELECT json_build_object('game',game,'title',title,'description',description,
@@ -45,7 +46,8 @@ func developerProject(ctx context.Context, tx *sql.Tx, uid int64, in request, ou
 		 'testers',CASE WHEN owner_id=$2 THEN COALESCE((SELECT json_agg(a.nick ORDER BY a.nick)
 		   FROM developer_testers t JOIN accounts a ON a.id=t.account_id WHERE t.project=p.game),'[]') ELSE '[]' END,
 		 'builds',COALESCE((SELECT json_agg(b ORDER BY b.created_at DESC) FROM
-		   (SELECT sha512,version,bytes,architectures,created_at FROM developer_builds WHERE project=$1) b),'[]'),
+		   (SELECT sha512,version,bytes,architectures,created_at,original_release
+		    FROM developer_builds WHERE project=$1) b),'[]'),
 		 'submissions',CASE WHEN owner_id=$2 THEN COALESCE((SELECT json_agg(s ORDER BY s.id DESC) FROM
 		   (SELECT s.id,s.sha512,s.status,s.comment,s.workflow_run,s.workflow_failed,CASE WHEN strpos(b.architectures,'WASM')>0 THEN
 		    EXISTS(SELECT FROM match_modules WHERE game=s.project AND version=b.version) END AS wasm_registered
@@ -183,7 +185,7 @@ type developerPackage struct {
 func inspectDeveloperPackage(game string, blob []byte) (developerPackage, error) {
 	var p developerPackage
 	const header, manifest, segment = 28, 256, 32
-	if len(blob) < header || len(blob) > developerBuildLimit || string(blob[:4]) != "ACL0" ||
+	if len(blob) < header || string(blob[:4]) != "ACL0" ||
 		le.Uint16(blob[4:]) != 0 || int(le.Uint16(blob[6:])) != header || le.Uint32(blob[24:]) != 0 {
 		return p, errConflict
 	}

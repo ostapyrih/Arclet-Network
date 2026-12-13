@@ -7,9 +7,9 @@ async function request(action:string, fields:Record<string,string|number>={}) {
   const response=await fetch('/api/v1/id/developer',{
     method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,...fields})
   })
-  if(response.status===401)throw Error('Код недійсний або минуло 5 хвилин. Запусти arclet login ще раз.')
-  if(response.status===429)throw Error('Забагато спроб. Зачекай хвилину.')
-  if(!response.ok)throw Error('Не вдалося виконати дію. Спробуй ще раз.')
+  if(response.status===401)throw Error('The code is invalid or has expired. Run arclet login again.')
+  if(response.status===429)throw Error('Too many attempts. Wait a minute and try again.')
+  if(!response.ok)throw Error('The request failed. Try again.')
   return response.json()
 }
 
@@ -23,7 +23,7 @@ export function DeveloperCLI({nick}:{nick:string}) {
     const data=await request('cliTokens')
     setLogins(data.developer||[])
   }
-  useEffect(()=>{void refresh().catch(()=>setFailure('Не вдалося завантажити сесії CLI.'))},[])
+  useEffect(()=>{void refresh().catch(()=>setFailure('Could not load CLI sessions.'))},[])
 
   async function perform(action:string, fields:Record<string,string|number>, message:string) {
     setBusy(true)
@@ -34,7 +34,7 @@ export function DeveloperCLI({nick}:{nick:string}) {
       setMessage(message)
       await refresh()
     }catch(reason){
-      setFailure(reason instanceof Error?reason.message:'Немає зв’язку.')
+      setFailure(reason instanceof Error?reason.message:'Connection unavailable.')
     }finally{
       setBusy(false)
     }
@@ -43,26 +43,26 @@ export function DeveloperCLI({nick}:{nick:string}) {
   function approve(event:FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const form=event.currentTarget
-    void perform('cliApprove',{code:String(new FormData(form).get('code'))},'Підтверджено. Повернись у термінал.')
+    void perform('cliApprove',{code:String(new FormData(form).get('code'))},'Sign-in confirmed. Return to your terminal.')
     form.reset()
   }
 
   return <section className="developer">
-    <a href="/developer/">← Мої ігри</a>
-    <h2>Вхід у CLI</h2>
-    <p>Підтвердь вхід як <strong>@{nick}</strong>. Використовуй лише код, який щойно з’явився після <code>./arclet login</code> у твоєму терміналі.</p>
-    <p>Доступ діє 30 днів і дозволяє завантажувати приватні збірки до твоїх проєктів.</p>
+    <a href="/developer/">← Projects</a>
+    <h2>CLI sign-in</h2>
+    <p>Confirm sign-in as <strong>@{nick}</strong>. Use the code shown after running <code>./arclet login</code> in your terminal.</p>
+    <p>CLI access lasts 30 days and lets you upload private builds to your projects.</p>
     <form onSubmit={approve}>
-      <label>Код із термінала <input name="code" required pattern="[a-fA-F0-9]{8}" maxLength={8} autoComplete="off" spellCheck={false}/></label>
-      <button disabled={busy}>Підтвердити вхід</button>
+      <label>Code from your terminal <input name="code" required pattern="[a-fA-F0-9]{8}" maxLength={8} autoComplete="off" spellCheck={false}/></label>
+      <button disabled={busy}>Confirm sign-in</button>
     </form>
     {message&&<p role="status">{message}</p>}
     {failure&&<p role="alert">{failure}</p>}
-    <h3>Активні сесії CLI</h3>
-    <button disabled={busy} onClick={()=>void refresh().catch(()=>setFailure('Не вдалося завантажити сесії CLI.'))}>Оновити</button>
-    {logins?.length===0&&<p>Активних сесій немає.</p>}
-    {logins?.map(item=><p key={item.id}>№{item.id} · {new Date(item.created_at).toLocaleString('uk-UA')} · до {new Date(item.expires).toLocaleDateString('uk-UA')}{' '}
-      <button disabled={busy} onClick={()=>void perform('cliRevoke',{job:item.id},'Доступ відкликано.')}>Відкликати</button>
+    <h3>Active CLI sessions</h3>
+    <button disabled={busy} onClick={()=>void refresh().catch(()=>setFailure('Could not load CLI sessions.'))}>Refresh</button>
+    {logins?.length===0&&<p>No active sessions.</p>}
+    {logins?.map(item=><p key={item.id}>#{item.id} · {new Date(item.created_at).toLocaleString('en')} · expires {new Date(item.expires).toLocaleDateString('en')}{' '}
+      <button disabled={busy} onClick={()=>void perform('cliRevoke',{job:item.id},'Access revoked.')}>Revoke</button>
     </p>)}
   </section>
 }

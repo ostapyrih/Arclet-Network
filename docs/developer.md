@@ -1,6 +1,6 @@
 # Developer Console
 
-Run the normal backup and upgrade steps for migrations 010–013. Forward
+Run the normal backup and migration steps before upgrading. Forward
 `/developer/`, its subpaths and `/api/v1/developer/` to the API. Use one API
 instance per database.
 The Store, console management and developer pages share Arclet ID sign-in.
@@ -25,12 +25,12 @@ run `./arclet login`, confirm the terminal code in the browser, and then run
 in macOS Keychain or Linux Secret Service and only permits build uploads to
 owned projects. Revoke it with `./arclet logout` or at `/developer/cli/`.
 The one-use password flow remains available with `upload --nick DeveloperNick`.
-Owners can set the Ukrainian and English listing, upload a cover and up to four
+Owners can set the English listing and an optional Ukrainian translation, upload a cover and up to four
 screenshots, and invite other Arclet IDs to download private builds. To test
 the downloaded build with clean, offline Studio flash, run
 `./arclet run my-game.arc --test-build`.
 
-`Publish` submits the selected package and a snapshot of the listing. A reviewer
+`Submit for review` submits the selected package and a snapshot of the listing. A reviewer
 can download the same package and request changes or publish it. A release must
 use a higher version than the current Store listing; legacy imports preserve
 their existing Game IDs, credits and licenses. Verify the Arclet ID before
@@ -71,8 +71,9 @@ or change the public Store listing.
   with Actions read/write for `ostapyrih/Arclet-Store`. The publishing workflow
   uses its own `GITHUB_TOKEN` to persist approved release records on `main`.
 
-GitHub stores the package bytes; Arclet Network streams them only after
-authorization and stores the project, hash and review state in PostgreSQL.
+GitHub stores the package bytes (up to its 100 MiB regular-file limit); Arclet
+Network serves them only after authorization and stores the project, hash and
+review state in PostgreSQL.
 The cabinet marks the release published when it sees the review ID and original
 build hash in the signed Store catalog. WASM registration follows the existing
 Store synchronization path. Studio private testing is offline; a separate

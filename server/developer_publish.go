@@ -40,7 +40,7 @@ func dispatchStore(ctx context.Context, release json.RawMessage) (int64, error) 
 		return 0, err
 	}
 	store := storeWorkflow()
-	resp, err := store.request(ctx, http.MethodPost, "/actions/workflows/publish.yml/dispatches", "application/vnd.github+json", bytes.NewReader(body))
+	resp, err := store.request(ctx, http.MethodPost, "/actions/workflows/publish.yml/dispatches", "application/vnd.github+json", bytes.NewReader(body), int64(len(body)))
 	if err != nil {
 		return 0, err
 	}
@@ -81,7 +81,7 @@ func checkStoreWorkflow(ctx context.Context, db *sql.DB) error {
 	}
 	store := storeWorkflow()
 	for _, run := range runs {
-		resp, err := store.request(ctx, http.MethodGet, fmt.Sprintf("/actions/runs/%d", run), "application/vnd.github+json", nil)
+		resp, err := store.request(ctx, http.MethodGet, fmt.Sprintf("/actions/runs/%d", run), "application/vnd.github+json", nil, 0)
 		if err != nil {
 			return err
 		}

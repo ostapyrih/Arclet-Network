@@ -70,7 +70,7 @@ func developerAssets(db *sql.DB, slots chan struct{}) http.Handler {
 		}
 		path := "/contents/assets/" + game + "/"
 		if !upload {
-			blob, err := store.fetch(ctx, path+key)
+			blob, err := store.fetch(ctx, path+key, 1<<20)
 			format := strings.SplitN(key, ".", 2)
 			if err != nil || fmt.Sprintf("%x", sha512.Sum512(blob)) != format[0] {
 				http.Error(w, "image unavailable", http.StatusBadGateway)

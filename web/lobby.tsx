@@ -9,7 +9,7 @@ const version=(v:number)=>[v>>16,(v>>8)&255,v&255].join('.')
 
 async function post(op:string,data:object){
  const r=await fetch('/api/v1/id/'+op,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)})
- if(!r.ok)throw Error(r.status===409?'Перевір код, версію гри та вільні місця. Можливо, кімната вже закрита.':'Не вдалося оновити лобі. Перевір з’єднання та сеанс.')
+ if(!r.ok)throw Error(r.status===409?'Check the code, game version, and open slots. The room may already be closed.':'Could not update the lobby. Check your connection and session.')
  return r.json()
 }
 
@@ -71,27 +71,27 @@ export function Lobby({me,peer,invite,onInvite}:{me:string,peer:string,invite?:I
   }catch(e){warn(String(e))}finally{revision.current++;lock(false)}
  }
  return <details ref={panel} className="lobby">
-  <summary>Онлайн-лобі {room?.code}</summary>
+  <summary>Online lobby {room?.code}</summary>
   {error&&<p role="alert">{error}</p>}
-  {room?<><p>{room.game} · {version(room.version)} · {room.public?'Пошук суперників':'Приватна кімната'}</p>
+  {room?<><p>{room.game} · {version(room.version)} · {room.public?'Matchmaking':'Private room'}</p>
    <code>{room.code}</code>
-   {members.map(m=><div key={m.nick}>@{m.nick} · {m.state==='ready'?'Готовий':'Очікує'}</div>)}
-   {room.started?<p>Лобі закрито для входу. Усі готові до матчу.</p>:<>
-    <button disabled={busy} onClick={()=>act(ready?'unready':'ready')}>{ready?'Скасувати готовність':'Я готовий'}</button>
-    {room.host&&<button disabled={busy||members.length<2||members.some(m=>m.state!=='ready')} onClick={()=>act('start')}>Почати матч</button>}
-    {peer!==me&&<button disabled={busy} onClick={()=>act('invite')}>Запросити @{peer} у лобі</button>}
-    {sent&&<small>Запрошення надіслано @{sent}</small>}
+   {members.map(m=><div key={m.nick}>@{m.nick} · {m.state==='ready'?'Ready':'Waiting'}</div>)}
+   {room.started?<p>The lobby is closed to new players. Everyone is ready for the match.</p>:<>
+    <button disabled={busy} onClick={()=>act(ready?'unready':'ready')}>{ready?'Mark as not ready':'Ready up'}</button>
+    {room.host&&<button disabled={busy||members.length<2||members.some(m=>m.state!=='ready')} onClick={()=>act('start')}>Start match</button>}
+    {peer!==me&&<button disabled={busy} onClick={()=>act('invite')}>Invite @{peer} to the lobby</button>}
+    {sent&&<small>Invitation sent to @{sent}</small>}
    </>}
-   <button className="link" disabled={busy} onClick={()=>act('leave')}>{room.host||room.started?'Закрити кімнату':'Вийти з кімнати'}</button>
-  </>:games.length?<><label>Гра на консолі<select value={choice} onChange={e=>select(Number(e.target.value))}>
-   {choice<0&&<option value={-1}>Встанови {invite?.game} на консолі</option>}
+   <button className="link" disabled={busy} onClick={()=>act('leave')}>{room.host||room.started?'Close room':'Leave room'}</button>
+  </>:games.length?<><label>Game on your console<select value={choice} onChange={e=>select(Number(e.target.value))}>
+   {choice<0&&<option value={-1}>Install {invite?.game} on your console</option>}
    {games.map((g,i)=><option key={i} value={i}>{g.game} · {version(g.version)}</option>)}
   </select></label>
-  {peer!==me&&<button disabled={busy||choice<0} onClick={()=>act('invite')}>Створити й запросити @{peer}</button>}
-  <button disabled={busy||choice<0} onClick={()=>act('create')}>Створити приватну кімнату</button>
-  <button disabled={busy||choice<0} onClick={()=>act('quick')}>Знайти суперників</button>
-  <input aria-label="Код кімнати" placeholder="Код кімнати" maxLength={8} value={code} onChange={e=>type(e.target.value)}/>
-  <button disabled={busy||choice<0||code.length!==8} onClick={()=>act('join')}>Увійти за кодом</button>
-  </>:<p>Підключи консоль із встановленою грою та онови сторінку.</p>}
+  {peer!==me&&<button disabled={busy||choice<0} onClick={()=>act('invite')}>Create room and invite @{peer}</button>}
+  <button disabled={busy||choice<0} onClick={()=>act('create')}>Create private room</button>
+  <button disabled={busy||choice<0} onClick={()=>act('quick')}>Find opponents</button>
+  <input aria-label="Room code" placeholder="Room code" maxLength={8} value={code} onChange={e=>type(e.target.value)}/>
+  <button disabled={busy||choice<0||code.length!==8} onClick={()=>act('join')}>Join with code</button>
+  </>:<p>Link a console with the game installed, then refresh this page.</p>}
  </details>
 }
