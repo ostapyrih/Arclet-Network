@@ -8,6 +8,7 @@ if [ ! -e .env ]; then
 fi
 # Cloud builders behind a TLS proxy need the same trusted CA for npm and Go.
 if [ -n "${REQUESTS_CA_BUNDLE:-}" ]; then
+  export COMPOSE_FILE=compose.yaml:compose.ca.yaml
   docker build --secret "id=ca,src=$REQUESTS_CA_BUNDLE" -t arclet-network:local .
 else
   docker compose build migrate

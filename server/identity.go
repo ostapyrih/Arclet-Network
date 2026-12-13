@@ -295,7 +295,7 @@ func (l *limiter) allow() bool {
 	l.used++
 	return l.used <= 120
 }
-func identity(db *sql.DB) http.Handler {
+func identity(db *sql.DB, matches *hub) http.Handler {
 	var budget, joins limiter
 	workers := make(chan struct{}, 4)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -396,6 +396,12 @@ func identity(db *sql.DB) http.Handler {
 				fail(503, "unavailable")
 			}
 			return
+		}
+		if op == "lobby" && in.Action == "ticket" && in.Operation != "" {
+			if err := matches.reserve(&out, in.Operation); err != nil {
+				fail(409, "match unavailable")
+				return
+			}
 		}
 		if in.Device == "" && (out.Token != "" || op == "logout") {
 			age := 30 * 86400

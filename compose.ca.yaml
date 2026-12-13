@@ -1,0 +1,6 @@
+services:
+  api:
+    environment:
+      SSL_CERT_FILE: /etc/ssl/arclet.pem
+    volumes:
+      - "${REQUESTS_CA_BUNDLE:?}:/etc/ssl/arclet.pem:ro"

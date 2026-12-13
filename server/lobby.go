@@ -33,7 +33,7 @@ func lobby(ctx context.Context, tx *sql.Tx, uid int64, in request, out *result) 
 		return err
 	}
 	if err := exec(`DELETE FROM lobbies l WHERE NOT EXISTS (SELECT FROM lobby_members WHERE player=l.host AND room=l.code)
- OR (started IS NOT NULL AND (started<now()-interval '5 minutes'
+ OR (started IS NOT NULL AND (started<now()-CASE WHEN match_mode IS NULL THEN interval '5 minutes' ELSE interval '30 minutes' END
  OR (SELECT count(*) FROM lobby_members WHERE room=l.code)<2))`); err != nil {
 		return err
 	}
@@ -116,6 +116,18 @@ func lobby(ctx context.Context, tx *sql.Tx, uid int64, in request, out *result) 
 		if in.Action == "ticket" {
 			if !room.Started || in.Device == "" {
 				return errConflict
+			}
+			if in.Operation != "" {
+				if in.Operation != "relay" && in.Operation != "wasm" {
+					return errConflict
+				}
+				var ok bool
+				if err := tx.QueryRowContext(ctx, `UPDATE lobbies SET match_mode=$2 WHERE code=$1
+ AND (match_mode IS NULL OR match_mode=$2)
+ AND (($2='wasm')=EXISTS(SELECT FROM match_modules m WHERE m.game=lobbies.game AND m.version=lobbies.version))
+ RETURNING true`, code, in.Operation).Scan(&ok); err != nil {
+					return errConflict
+				}
 			}
 			out.Ticket = secret(32)
 			if err := exec(`UPDATE lobby_members SET ticket_digest=$2,ticket_until=now()+interval '30 seconds',session_digest=$3 WHERE player=$1`, uid, digest(out.Ticket), digest(in.Token)); err != nil {

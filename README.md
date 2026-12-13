@@ -6,6 +6,7 @@ network. Phase 7.3 adds [Arclet ID](docs/identity.md). Phases 7.4 and 7.5 add [S
 
 Phase 7.6 adds [friends, presence and private chat](docs/social.md) at /social/.
 Phase 8.3 adds [online lobbies](docs/lobby.md) on the same HTTPS service.
+Phases 8.4 and 8.5 add [UDP matches and isolated WASM games](docs/matches.md). Compose publishes UDP 8788 on all IPv4 interfaces by default. Set MATCH_BIND=127.0.0.1 for local testing.
 
 ## VPS
 

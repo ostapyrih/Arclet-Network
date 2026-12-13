@@ -1,0 +1,242 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/ed25519"
+	"crypto/sha512"
+	"database/sql"
+	"encoding/binary"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"time"
+
+	"github.com/tetratelabs/wazero"
+	"github.com/tetratelabs/wazero/api"
+)
+
+const storeRoot = "2a67f38d44bf158962546fff58574ce6c5daf0ea778f523fd1d4b5e3e737d6d7"
+const storeSite = "https://ostapyrih.github.io/Arclet-Store/"
+
+var invalidModule = errors.New("invalid match module")
+var le = binary.LittleEndian
+
+// A catalog signed directly by the root or by the certified Store key
+// authenticates the SHA-512 of the complete .arc, including segment 128.
+func verifyCatalog(root ed25519.PublicKey, data, sig []byte) bool {
+	if len(root) != 32 {
+		return false
+	}
+	if len(sig) == 200 {
+		if string(sig[:4]) != "ARCC" || !bytes.Equal(sig[4:8], root[:4]) || string(bytes.TrimRight(sig[40:64], "\x00")) != "store" || !ed25519.Verify(root, sig[:64], sig[64:128]) {
+			return false
+		}
+		root, sig = sig[8:40], sig[128:]
+	}
+	return len(sig) == 72 && string(sig[:4]) == "ARSG" && bytes.Equal(sig[4:8], root[:4]) && ed25519.Verify(root, data, sig[8:])
+}
+
+type catalogGame struct {
+	ID, Version, SHA512 string
+	Server, Size        int
+}
+
+func extract(g catalogGame, b []byte) ([]byte, int, error) {
+	sum := sha512.Sum512(b)
+	if len(b) < 100 || len(b) != g.Size || hex.EncodeToString(sum[:]) != g.SHA512 || string(b[:4]) != "ACL0" || le.Uint16(b[4:]) != 0 {
+		return nil, 0, invalidModule
+	}
+	off := int(le.Uint32(b[8:]))
+	table, count := int(le.Uint32(b[16:])), int(le.Uint32(b[20:]))
+	if off < 24 || off+76 > len(b) || string(b[off:off+4]) != "ARCM" || string(bytes.TrimRight(b[off+48:off+76], "\x00")) != g.ID || count > 8 || table < off+76 || table+count*32 > len(b) {
+		return nil, 0, invalidModule
+	}
+	v := int(le.Uint32(b[off+8:]))
+	if fmt.Sprintf("%d.%d.%d", v>>16, v>>8&255, v&255) != g.Version {
+		return nil, 0, invalidModule
+	}
+	for i := 0; i < count; i++ {
+		s := b[table+i*32:]
+		if s[0] != 128 {
+			continue
+		}
+		start, n := int(le.Uint32(s[8:])), int(le.Uint32(s[12:]))
+		if n > 65536 || start < table+count*32 || start+n > len(b)-72 {
+			return nil, 0, invalidModule
+		}
+		return b[start : start+n], v, nil
+	}
+	return nil, 0, invalidModule
+}
+
+type fetchFile func(string, int) ([]byte, error)
+
+func syncModules(db *sql.DB, root ed25519.PublicKey, get fetchFile) error {
+	data, err := get("catalog.json", 512<<10)
+	if err != nil {
+		return err
+	}
+	sig, err := get("catalog.json.sig", 200)
+	if err != nil {
+		return err
+	}
+	var catalog struct{ Games []catalogGame }
+	if !verifyCatalog(root, data, sig) || json.Unmarshal(data, &catalog) != nil {
+		return invalidModule
+	}
+	for _, g := range catalog.Games {
+		if g.Server != 1 || !awardGame.MatchString(g.ID) || g.Size <= 0 || g.Size > 2<<20 {
+			continue
+		}
+		var major, minor, patch int
+		if _, e := fmt.Sscanf(g.Version, "%d.%d.%d", &major, &minor, &patch); e != nil || fmt.Sprintf("%d.%d.%d", major, minor, patch) != g.Version || major < 0 || minor < 0 || patch < 0 || major > 255 || minor > 255 || patch > 255 {
+			continue
+		}
+		var exists bool
+		if err := db.QueryRow("SELECT EXISTS(SELECT FROM match_modules WHERE game=$1 AND version=$2)", g.ID, major<<16|minor<<8|patch).Scan(&exists); err != nil {
+			return err
+		}
+		if exists {
+			continue
+		}
+		data, e := get("games/"+g.ID+"-"+g.Version+".arc", g.Size)
+		if e != nil {
+			log.Print(e)
+			continue
+		}
+		wasm, v, e := extract(g, data)
+		if e != nil {
+			log.Print(e)
+			continue
+		}
+		vm, e := newVM(wasm)
+		if e != nil {
+			log.Print(e)
+			continue
+		}
+		vm.close()
+		if _, err := db.Exec("INSERT INTO match_modules(game,version,wasm) VALUES($1,$2,$3) ON CONFLICT DO NOTHING", g.ID, v, wasm); err != nil {
+			return err
+		}
+		log.Printf("registered %s %s", g.ID, g.Version)
+	}
+	return nil
+}
+
+func watchStore(db *sql.DB) {
+	root, _ := hex.DecodeString(storeRoot)
+	client := http.Client{Timeout: 15 * time.Second}
+	get := func(path string, limit int) ([]byte, error) {
+		r, err := client.Get(storeSite + path)
+		if err != nil {
+			return nil, err
+		}
+		defer r.Body.Close()
+		if r.StatusCode != 200 {
+			return nil, fmt.Errorf("store status %d", r.StatusCode)
+		}
+		return io.ReadAll(io.LimitReader(r.Body, int64(limit+1)))
+	}
+	for {
+		if err := syncModules(db, root, get); err != nil {
+			log.Print("match catalog: ", err)
+		}
+		time.Sleep(5 * time.Minute)
+	}
+}
+
+type vm struct {
+	rt     wazero.Runtime
+	module api.Module
+	event  api.Function
+	ptr    uint32
+	window time.Time
+	spent  time.Duration
+}
+
+func (v *vm) close() { v.rt.Close(context.Background()) }
+func newVM(code []byte) (*vm, error) {
+	if len(code) < 8 || len(code) > 65536 {
+		return nil, invalidModule
+	}
+	// Disallow imports, start functions and large tables before instantiation.
+	for b := code[8:]; len(b) > 0; {
+		size, k := binary.Uvarint(b[1:])
+		if k <= 0 || size > uint64(len(b)-1-k) {
+			return nil, invalidModule
+		}
+		end := 1 + k + int(size)
+		if b[0] == 2 || b[0] == 8 || b[0] == 4 && !bytes.Equal(b[1+k:end], []byte{1, 112, 1, 1, 1}) {
+			return nil, invalidModule
+		}
+		b = b[end:]
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	rt := wazero.NewRuntimeWithConfig(ctx, wazero.NewRuntimeConfigInterpreter().WithMemoryLimitPages(4).WithCloseOnContextDone(true))
+	ok := false
+	defer func() {
+		if !ok {
+			rt.Close(context.Background())
+		}
+	}()
+	m, err := rt.InstantiateWithConfig(ctx, code, wazero.NewModuleConfig().WithStartFunctions())
+	if err != nil {
+		return nil, err
+	}
+	buf, event := m.ExportedFunction("arc_buffer"), m.ExportedFunction("arc_event")
+	if buf == nil || event == nil || m.ExportedMemory("memory") == nil {
+		return nil, invalidModule
+	}
+	d := event.Definition()
+	if !bytes.Equal(d.ParamTypes(), []byte{127, 127, 127}) || !bytes.Equal(d.ResultTypes(), []byte{127}) || !bytes.Equal(buf.Definition().ResultTypes(), []byte{127}) {
+		return nil, invalidModule
+	}
+	initCtx, stop := context.WithTimeout(ctx, 5*time.Millisecond)
+	defer stop()
+	result, err := buf.Call(initCtx)
+	if err != nil {
+		return nil, err
+	}
+	ptr := uint32(result[0])
+	if _, valid := m.Memory().Read(ptr, 230); !valid {
+		return nil, invalidModule
+	}
+	ok = true
+	return &vm{rt: rt, module: m, event: event, ptr: ptr}, nil
+}
+
+// A trap or deadline closes only this match. The module has no WASI or host imports.
+func (v *vm) call(kind, seat int, data []byte) ([]byte, error) {
+	if len(data) > 230 || !v.module.Memory().Write(v.ptr, data) {
+		return nil, invalidModule
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	if start.Sub(v.window) >= time.Second {
+		v.window = start
+		v.spent = 0
+	}
+	if v.spent >= 35*time.Millisecond {
+		return nil, errors.New("match execution budget exceeded")
+	}
+	defer func() { v.spent += time.Since(start) }()
+	result, err := v.event.Call(ctx, uint64(kind), uint64(seat), uint64(len(data)))
+	if err != nil {
+		return nil, err
+	}
+	if result[0] > 230 {
+		return nil, invalidModule
+	}
+	out, ok := v.module.Memory().Read(v.ptr, uint32(result[0]))
+	if !ok {
+		return nil, invalidModule
+	}
+	return out, nil
+}

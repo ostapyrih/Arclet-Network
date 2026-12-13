@@ -106,9 +106,14 @@ func main() {
 		}
 		return
 	}
+	matches, err := beginHub(db, 8788)
+	if err != nil {
+		log.Fatal(err)
+	}
+	go watchStore(db)
 	go expirePackages(db)
 	handler := http.NewServeMux()
-	handler.Handle("POST /api/v1/id/{op}", identity(db))
+	handler.Handle("POST /api/v1/id/{op}", identity(db, matches))
 	handler.HandleFunc("GET /social/{$}", func(w http.ResponseWriter, r *http.Request) {
 		http.ServeFile(w, r, "/web/index.html")
 	})

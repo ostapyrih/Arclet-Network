@@ -1,7 +1,7 @@
 # Online rooms (8.3)
 
 Deploy migration 008 and the API before the console update. The existing
-HTTPS proxy handles POST /api/v1/id/lobby. No additional port is required.
+HTTPS proxy handles POST /api/v1/id/lobby. Gameplay also requires [UDP 8788](matches.md).
 Use the normal Arclet ID browser cookie or console device, slot and token.
 Open Online lobby in Arclet ID or use the lobby panel at /social/.
 
@@ -27,14 +27,14 @@ Open Online lobby in Arclet ID or use the lobby panel at /social/.
   90 seconds to resume. Host expiry closes the room.
 - Use ready or unready with code, game and version. Only the host can start
   with code after at least two members are ready and nobody is waiting.
-  A started room is sealed for up to five minutes. Leave with action leave
+  A started room waits up to five minutes for a match ticket. Leave with action leave
   and code. Host departure or leaving a started room closes it for everyone.
   Conflicts return HTTP 409. Refresh with current after a lost response.
 - A console can request action ticket with code, game and version after
   start. The random 256-bit ticket expires after 30 seconds. Only its digest
   is stored, bound to the seat and session. Reissuing replaces the previous
   ticket. The launcher keeps account credentials and the ticket out of the
-  game. UDP relay, ticket consumption and running an online match belong to 8.4.
+  game. See [matches](matches.md) for the operation field and ticket handshake.
 
 Run python3 tests/lobby.py and python3 tests/social_browser.py only on a
 disposable local Compose stack. The timeout test changes one generated
