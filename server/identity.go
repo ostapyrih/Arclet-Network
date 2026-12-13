@@ -53,21 +53,26 @@ type request struct {
 	Token                                      string
 }
 type result struct {
-	Lobby    *lobbyView   `json:"lobby,omitempty"`
-	Award    *award       `json:"award,omitempty"`
-	Items    []socialItem `json:"items,omitempty"`
-	Next     int64        `json:"next,omitempty"`
-	Unread   int          `json:"unread,omitempty"`
-	payload  []byte
-	Devices  json.RawMessage `json:"devices,omitempty"`
-	Command  json.RawMessage `json:"command,omitempty"`
-	Nick     string          `json:"nick,omitempty"`
-	Recovery string          `json:"recovery,omitempty"`
-	Token    string          `json:"token,omitempty"`
-	Code     string          `json:"code,omitempty"`
-	Ticket   string          `json:"ticket,omitempty"`
-	Owner    bool            `json:"owner"`
-	Error    string          `json:"error,omitempty"`
+	Usage         []gameUsage `json:"usage,omitempty"`
+	Capacity      int         `json:"capacity,omitempty"`
+	CanCreate     bool        `json:"canCreate,omitempty"`
+	world, player int64
+	session       []byte
+	Lobby         *lobbyView   `json:"lobby,omitempty"`
+	Award         *award       `json:"award,omitempty"`
+	Items         []socialItem `json:"items,omitempty"`
+	Next          int64        `json:"next,omitempty"`
+	Unread        int          `json:"unread,omitempty"`
+	payload       []byte
+	Devices       json.RawMessage `json:"devices,omitempty"`
+	Command       json.RawMessage `json:"command,omitempty"`
+	Nick          string          `json:"nick,omitempty"`
+	Recovery      string          `json:"recovery,omitempty"`
+	Token         string          `json:"token,omitempty"`
+	Code          string          `json:"code,omitempty"`
+	Ticket        string          `json:"ticket,omitempty"`
+	Owner         bool            `json:"owner"`
+	Error         string          `json:"error,omitempty"`
 }
 
 func digest(value string) []byte {
@@ -213,7 +218,7 @@ func action(ctx context.Context, tx *sql.Tx, op string, in request, out *result)
 			return errDenied
 		}
 		return issue(ctx, tx, in, uid, out)
-	case "me", "approve", "logout", "devices", "enqueue", "accept", "reject", "cancel", "sync", "pending", "import", "package", "social", "links", "detach", "lobby":
+	case "usage", "me", "approve", "logout", "devices", "enqueue", "accept", "reject", "cancel", "sync", "pending", "import", "package", "social", "links", "detach", "lobby":
 		if op == "links" && in.Device != "" {
 			var linked bool
 			if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT FROM profile_links WHERE device=$1 AND slot=$2)", digest(in.Device), in.Slot).Scan(&linked); err != nil || !linked {
@@ -238,8 +243,14 @@ func action(ctx context.Context, tx *sql.Tx, op string, in request, out *result)
 		} else if in.Device != "" {
 			return errDenied
 		}
+		if op == "usage" {
+			return usageReport(ctx, tx, uid, in, out)
+		}
 		if op != "me" && op != "logout" && op != "approve" {
 			if op == "lobby" {
+				if strings.HasPrefix(in.Action, "world") {
+					return worldAction(ctx, tx, uid, in, out)
+				}
 				return lobby(ctx, tx, uid, in, out)
 			}
 			if op == "links" || op == "detach" {
@@ -397,7 +408,13 @@ func identity(db *sql.DB, matches *hub) http.Handler {
 			}
 			return
 		}
-		if op == "lobby" && in.Action == "ticket" && in.Operation != "" {
+		if op == "lobby" && in.Action == "worldList" {
+			matches.occupancy(&out)
+		}
+		if op == "lobby" && (in.Action == "worldJoin" || in.Action == "ticket" && in.Operation != "") {
+			if out.world != 0 {
+				in.Operation = "wasm"
+			}
 			if err := matches.reserve(&out, in.Operation); err != nil {
 				fail(409, "match unavailable")
 				return

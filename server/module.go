@@ -14,6 +14,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"runtime"
 	"time"
 
 	"github.com/tetratelabs/wazero"
@@ -42,6 +43,7 @@ func verifyCatalog(root ed25519.PublicKey, data, sig []byte) bool {
 }
 
 type catalogGame struct {
+	World               *worldPolicy
 	ID, Version, SHA512 string
 	Server, Size        int
 }
@@ -119,8 +121,19 @@ func syncModules(db *sql.DB, root ed25519.PublicKey, get fetchFile) error {
 			log.Print(e)
 			continue
 		}
+		if g.World != nil {
+			_, e = vm.worldBuffer()
+			if e != nil || g.World.Capacity < 1 || g.World.Capacity > 32 {
+				vm.close()
+				log.Print(invalidModule)
+				continue
+			}
+		} else if vm.module.ExportedFunction("arc_world") != nil {
+			vm.close()
+			continue
+		}
 		vm.close()
-		if _, err := db.Exec("INSERT INTO match_modules(game,version,wasm) VALUES($1,$2,$3) ON CONFLICT DO NOTHING", g.ID, v, wasm); err != nil {
+		if err := registerModule(db, g, v, wasm); err != nil {
 			return err
 		}
 		log.Printf("registered %s %s", g.ID, g.Version)
@@ -151,12 +164,16 @@ func watchStore(db *sql.DB) {
 }
 
 type vm struct {
-	rt     wazero.Runtime
-	module api.Module
-	event  api.Function
-	ptr    uint32
-	window time.Time
-	spent  time.Duration
+	measure    func(time.Duration)
+	worldPtr   uint32
+	persistent bool
+	target     int
+	rt         wazero.Runtime
+	module     api.Module
+	event      api.Function
+	ptr        uint32
+	window     time.Time
+	spent      time.Duration
 }
 
 func (v *vm) close() { v.rt.Close(context.Background()) }
@@ -197,9 +214,7 @@ func newVM(code []byte) (*vm, error) {
 	if !bytes.Equal(d.ParamTypes(), []byte{127, 127, 127}) || !bytes.Equal(d.ResultTypes(), []byte{127}) || !bytes.Equal(buf.Definition().ResultTypes(), []byte{127}) {
 		return nil, invalidModule
 	}
-	initCtx, stop := context.WithTimeout(ctx, 5*time.Millisecond)
-	defer stop()
-	result, err := buf.Call(initCtx)
+	result, _, err := execute(ctx, buf)
 	if err != nil {
 		return nil, err
 	}
@@ -211,13 +226,32 @@ func newVM(code []byte) (*vm, error) {
 	return &vm{rt: rt, module: m, event: event, ptr: ptr}, nil
 }
 
+// Keep a wall-clock watchdog for non-returning code. A slow call never
+// publishes a result, even if it returns before the watchdog fires.
+func execute(parent context.Context, fn api.Function, args ...uint64) ([]uint64, time.Duration, error) {
+	ctx, cancel := context.WithTimeout(parent, 100*time.Millisecond)
+	defer cancel()
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	start := time.Now()
+	before := threadCPU()
+	result, err := fn.Call(ctx, args...)
+	after := threadCPU()
+	cost := time.Since(start)
+	if before >= 0 && after >= before {
+		cost = after - before
+	}
+	if err == nil && cost > 5*time.Millisecond {
+		err = errors.New("WASM call exceeded CPU budget")
+	}
+	return result, cost, err
+}
+
 // A trap or deadline closes only this match. The module has no WASI or host imports.
 func (v *vm) call(kind, seat int, data []byte) ([]byte, error) {
 	if len(data) > 230 || !v.module.Memory().Write(v.ptr, data) {
 		return nil, invalidModule
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Millisecond)
-	defer cancel()
 	start := time.Now()
 	if start.Sub(v.window) >= time.Second {
 		v.window = start
@@ -226,10 +260,21 @@ func (v *vm) call(kind, seat int, data []byte) ([]byte, error) {
 	if v.spent >= 35*time.Millisecond {
 		return nil, errors.New("match execution budget exceeded")
 	}
-	defer func() { v.spent += time.Since(start) }()
-	result, err := v.event.Call(ctx, uint64(kind), uint64(seat), uint64(len(data)))
+	result, cost, err := execute(context.Background(), v.event, uint64(kind), uint64(seat), uint64(len(data)))
+	v.spent += cost
+	if v.measure != nil {
+		v.measure(cost)
+	}
 	if err != nil {
 		return nil, err
+	}
+	v.target = -1
+	if v.persistent && result[0] >= 256 {
+		if result[0]>>8 > 32 {
+			return nil, invalidModule
+		}
+		v.target = int(result[0]>>8) - 1
+		result[0] &= 255
 	}
 	if result[0] > 230 {
 		return nil, invalidModule

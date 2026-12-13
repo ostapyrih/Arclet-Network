@@ -10,6 +10,7 @@ import (
 )
 
 type socialItem struct {
+	Online int    `json:"online,omitempty"`
 	ID     int64  `json:"id,omitempty"`
 	Nick   string `json:"nick,omitempty"`
 	State  string `json:"state,omitempty"`

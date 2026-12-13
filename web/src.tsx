@@ -1,3 +1,4 @@
+import {Developer} from './developer'
 import {Social} from './social'
 import {Companion} from "./companion"
 import {useEffect, useState, FormEvent} from 'react'
@@ -18,11 +19,12 @@ async function request(op:Mode|'me', body:Record<string,string>={}):Promise<Acco
   return res.json()
 }
 
+const developer=location.pathname.startsWith('/developer/')
 const social=location.pathname==='/social/'
 const shop=location.pathname==='/'
 const game=new URLSearchParams(location.search).get('game')
 const back=game?'/#'+encodeURIComponent(game):'/'
-document.title=shop?'Arclet Store':social?'Профіль · Arclet':'Консолі · Arclet'
+document.title=developer?'Розробнику · Arclet':shop?'Arclet Store':social?'Профіль · Arclet':'Консолі · Arclet'
 function App(){
   const [mode,setMode]=useState<Mode>('login')
   const [user,setUser]=useState<Account>()
@@ -34,7 +36,7 @@ function App(){
     request('me').then(account=>{setUser(account);change('approve')}).catch(()=>{}).finally(()=>setBusy(false))
   },[])
   useEffect(()=>{
-    if(!shop&&!social&&game&&user&&!user.recovery)location.replace(back)
+    if(!developer&&!shop&&!social&&game&&user&&!user.recovery)location.replace(back)
   },[user])
   async function submit(op:Mode, event?:FormEvent<HTMLFormElement>){
     event?.preventDefault()
@@ -55,13 +57,14 @@ function App(){
       <nav className="site-nav" aria-label="Основна навігація">
         <a href={shop?'/':back} aria-current={shop?'page':undefined}>Магазин</a>
         <a href="/social/" aria-current={social?'page':undefined}>Профіль</a>
-        <a href="/id/" aria-current={!shop&&!social?'page':undefined}>Консолі</a>
+        <a href="/id/" aria-current={!developer&&!shop&&!social?'page':undefined}>Консолі</a>
+      <a href="/developer/" aria-current={developer?'page':undefined}>Розробнику</a>
       </nav>
     </header>
-    {social&&user&&!user.recovery?<div className="profile-page">
-      <div className="profile-heading"><h1>Профіль</h1><button className="link" disabled={busy} onClick={()=>submit('logout')}>Вийти</button></div>
+    {(developer||social)&&user&&!user.recovery?<div className="profile-page">
+      <div className="profile-heading"><h1>{developer?'Кабінет розробника':'Профіль'}</h1><button className="link" disabled={busy} onClick={()=>submit('logout')}>Вийти</button></div>
       {message&&<p role="alert">{message}</p>}
-      <Social key={user.nick} me={user.nick}/>
+      {developer?<Developer key={user.nick}/>:<Social key={user.nick} me={user.nick}/>}
     </div>:shop?<Companion key={user?.nick} nick={user?.nick} shop/>:<div className="identity">
     <section>
       {user && <div className="account">@{user.nick}<button className="link" disabled={busy} onClick={()=>submit('logout')}>Вийти</button></div>}
@@ -76,7 +79,7 @@ function App(){
         <button onClick={()=>change('approve')}>Додати іншу консоль</button>
       </> : <>
          <h1>{user?'Прив’язати консоль':mode==='login'?'Вхід в Arclet ID':labels[mode]}</h1>
-         {!user&&mode==='login'&&<p>{social?'Увійди, щоб відкрити профіль, друзів і досягнення.':'Увійди, щоб прив’язати консоль і керувати іграми.'}</p>}
+         {!user&&mode==='login'&&<p>{developer?'Увійди, щоб переглянути використання сервісів своїми іграми.':social?'Увійди, щоб відкрити профіль, друзів і досягнення.':'Увійди, щоб прив’язати консоль і керувати іграми.'}</p>}
         <form key={mode} onSubmit={e=>submit(mode,e)}>
           {user ? <>
             <p>Введи код зі своєї консолі у меню «Гравці → Arclet ID». Код діє 5 хвилин. Не вводь коди, отримані від інших людей.</p>

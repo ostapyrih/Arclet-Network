@@ -9,7 +9,9 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"os/signal"
 	"path/filepath"
+	"syscall"
 	"time"
 
 	_ "github.com/lib/pq"
@@ -114,6 +116,7 @@ func main() {
 	go expirePackages(db)
 	handler := http.NewServeMux()
 	handler.Handle("POST /api/v1/id/{op}", identity(db, matches))
+	handler.HandleFunc("GET /developer/", func(w http.ResponseWriter, r *http.Request) { http.ServeFile(w, r, "/web/index.html") })
 	handler.HandleFunc("GET /social/{$}", func(w http.ResponseWriter, r *http.Request) {
 		http.ServeFile(w, r, "/web/index.html")
 	})
@@ -134,5 +137,11 @@ func main() {
 	})
 
 	srv := http.Server{Addr: ":8080", Handler: secured, ReadHeaderTimeout: 3 * time.Second, ReadTimeout: 90 * time.Second, WriteTimeout: 120 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16384}
-	log.Fatal(srv.ListenAndServe())
+	quit, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	go func() { <-quit.Done(); srv.Close() }()
+	if err := srv.ListenAndServe(); err != http.ErrServerClosed {
+		log.Fatal(err)
+	}
+	matches.shutdown()
 }

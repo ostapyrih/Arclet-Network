@@ -147,3 +147,33 @@ func TestMatchDeadline(t *testing.T) {
 		t.Fatal("did not stop runaway module")
 	}
 }
+
+func TestPublisherPolicy(t *testing.T) {
+	if os.Getenv("ARCLET_TEST_STORE") != "1" {
+		t.Skip("requires disposable Compose DB")
+	}
+	db, err := sql.Open("postgres", "sslmode=disable")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	tx, err := db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	_, err = tx.Exec("INSERT INTO match_modules(game,version,wasm,capacity) VALUES('private-test',1,decode('0061736d01000000','hex'),12)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := 1
+	in := request{Game: "private-test", Version: &v, Action: "worldCreate", Text: "Test", Operation: "allow"}
+	var out result
+	if err = worldAction(t.Context(), tx, 1, in, &out); err != errConflict || out.CanCreate {
+		t.Fatal("publisher policy bypassed", err)
+	}
+	in.Action = "worldList"
+	if err = worldAction(t.Context(), tx, 1, in, &out); err != nil || out.Capacity != 12 || out.CanCreate {
+		t.Fatal("wrong policy", err)
+	}
+}

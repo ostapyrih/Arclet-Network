@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-const maxPlayers = 4
+const maxPlayers = 32
 const maxRooms = 64
 const packetLimit = 230
 const idleLimit = 15 * time.Second
@@ -25,6 +25,7 @@ type packet struct {
 	data []byte
 }
 type seat struct {
+	player   int64
 	key      []byte
 	hash     []byte
 	id       uint64
@@ -34,6 +35,8 @@ type seat struct {
 	received int
 }
 type match struct {
+	world   int64
+	saved   []byte
 	room    lobbyView
 	start   time.Time
 	players [maxPlayers]*seat
@@ -43,6 +46,9 @@ type match struct {
 	closed  bool
 }
 type hub struct {
+	usage    meter
+	stop     chan struct{}
+	active   sync.WaitGroup
 	creation sync.Mutex
 	mu       sync.RWMutex
 	db       *sql.DB
@@ -56,7 +62,11 @@ func beginHub(db *sql.DB, port int) (*hub, error) {
 	if err != nil {
 		return nil, err
 	}
-	h := &hub{db: db, socket: conn, rooms: map[string]*match{}, routes: map[uint64]*match{}}
+	h := &hub{stop: make(chan struct{}), db: db, socket: conn, rooms: map[string]*match{}, routes: map[uint64]*match{}}
+	if db != nil {
+		h.active.Add(1)
+		go h.collect()
+	}
 	go h.listen()
 	return h, nil
 }
@@ -91,7 +101,7 @@ func (h *hub) reserve(reply *result, mode string) error {
 		}
 	}
 	key, err := hex.DecodeString(reply.Ticket)
-	if err != nil || len(key) != 32 || pos < 0 || pos >= 4 {
+	if err != nil || len(key) != 32 || (reply.world == 0 && (pos < 0 || pos >= 4)) {
 		return errConflict
 	}
 	fingerprint := sha512.Sum512(key)
@@ -99,6 +109,11 @@ func (h *hub) reserve(reply *result, mode string) error {
 	// Do not block packet routing during database access or instantiation.
 	h.creation.Lock()
 	defer h.creation.Unlock()
+	select {
+	case <-h.stop:
+		return errConflict
+	default:
+	}
 	h.mu.RLock()
 	r := h.rooms[room.Code]
 	full := len(h.rooms) >= maxRooms
@@ -107,7 +122,7 @@ func (h *hub) reserve(reply *result, mode string) error {
 		if full {
 			return errConflict
 		}
-		r = &match{room: *room, start: time.Now(), queue: make(chan packet, 96)}
+		r = &match{world: reply.world, room: *room, start: time.Now(), queue: make(chan packet, 96)}
 		if mode == "wasm" {
 			var code []byte
 			if err = h.db.QueryRow("SELECT wasm FROM match_modules WHERE game=$1 AND version=$2", room.Game, room.Version).Scan(&code); err != nil {
@@ -117,9 +132,19 @@ func (h *hub) reserve(reply *result, mode string) error {
 				return err
 			}
 		}
+		if r.machine != nil {
+			r.machine.measure = func(cost time.Duration) { h.usage.record(r.room.Game, 0, consumption{calls: 1, cpu: int64(cost)}) }
+		}
+		if r.world != 0 {
+			if err = h.restore(r); err != nil {
+				r.machine.close()
+				return err
+			}
+		}
 		h.mu.Lock()
 		h.rooms[room.Code] = r
 		h.mu.Unlock()
+		h.active.Add(1)
 		go h.run(r)
 	}
 	r.mu.Lock()
@@ -127,12 +152,41 @@ func (h *hub) reserve(reply *result, mode string) error {
 	if r.closed || (r.machine != nil) != (mode == "wasm") || r.room.Game != room.Game || r.room.Version != room.Version {
 		return errConflict
 	}
+	if r.world != 0 {
+		for i, s := range r.players[:reply.Capacity] {
+			if s == nil && pos < 0 {
+				pos = i
+			}
+			if s != nil && s.player == reply.player {
+				pos = i
+				break
+			}
+		}
+		if pos < 0 {
+			return errConflict
+		}
+		if old := r.players[pos]; old != nil {
+			if old.addr != nil {
+				h.send(r, old, 3, byte(pos), nil)
+			}
+			if err = h.drop(r, pos); err != nil {
+				return err
+			}
+		}
+	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if old := r.players[pos]; old != nil {
+		if old.addr != nil {
+			h.usage.record(r.room.Game, -1, consumption{})
+		}
 		delete(h.routes, old.id)
 	}
 	r.players[pos] = &seat{id: id, key: key, hash: digest(reply.Ticket), last: time.Now()}
+	if r.world != 0 {
+		r.players[pos].player = reply.player
+		r.players[pos].hash = reply.session
+	}
 	h.routes[id] = r
 	return nil
 }
@@ -143,8 +197,8 @@ func tag(key, b []byte) []byte {
 	return mac.Sum(nil)[:16]
 }
 
-func (r *match) mask() byte {
-	var mask byte
+func (r *match) mask() uint32 {
+	var mask uint32
 	for i, s := range r.players {
 		if s != nil && s.addr != nil {
 			mask |= 1 << i
@@ -158,24 +212,28 @@ func (h *hub) send(r *match, s *seat, kind, src byte, payload []byte) {
 	le.PutUint64(buf[:8], s.id)
 	s.out++
 	le.PutUint32(buf[8:], s.out)
-	buf[12], buf[13], buf[14] = kind|128, src, r.mask()
+	buf[12], buf[13], buf[14] = kind|128, src, byte(r.mask())
 	n := 15 + copy(buf[15:], payload)
 	copy(buf[n:], tag(s.key, buf[:n]))
-	h.socket.WriteToUDP(buf[:n+16], s.addr)
+	if sent, err := h.socket.WriteToUDP(buf[:n+16], s.addr); err == nil {
+		h.usage.record(r.room.Game, 0, consumption{out: int64(sent)})
+	}
 }
 
 func (h *hub) dispatch(r *match, kind, src int, data []byte) error {
+	target := -1
 	if r.machine != nil {
 		var err error
 		data, err = r.machine.call(kind, src, data)
 		if err != nil {
 			return err
 		}
+		target = r.machine.target
 		src = 255
 	}
 	if len(data) > 0 {
 		for i, s := range r.players {
-			if i != src && s != nil && s.addr != nil {
+			if (target < 0 || i == target) && i != src && s != nil && s.addr != nil {
 				h.send(r, s, 2, byte(src), data)
 			}
 		}
@@ -205,14 +263,24 @@ func (h *hub) handle(r *match, p packet, now time.Time) error {
 				return nil
 			}
 			s.addr = p.addr
-			if err := h.dispatch(r, 1, i, nil); err != nil {
+			h.usage.record(r.room.Game, 1, consumption{})
+			var player []byte
+			if r.world != 0 {
+				player = le.AppendUint64(nil, uint64(s.player))
+			}
+			if err := h.dispatch(r, 1, i, player); err != nil {
 				return err
 			}
 		}
+		h.usage.record(r.room.Game, 0, consumption{in: int64(len(b))})
 		s.last, s.in, s.addr = now, seq, p.addr
 		switch b[12] {
 		case 1:
-			h.send(r, s, 1, byte(i), nil)
+			var presence []byte
+			if r.world != 0 {
+				presence = le.AppendUint32(nil, r.mask())
+			}
+			h.send(r, s, 1, byte(i), presence)
 		case 2:
 			if n > 15 {
 				return h.dispatch(r, 2, i, b[15:n])
@@ -232,18 +300,19 @@ func (h *hub) drop(r *match, i int) error {
 	delete(h.routes, s.id)
 	h.mu.Unlock()
 	if s.addr != nil {
+		h.usage.record(r.room.Game, -1, consumption{})
 		if err := h.dispatch(r, 4, i, nil); err != nil {
 			return err
 		}
 	}
-	if i == 0 {
+	if i == 0 && r.world == 0 {
 		return errors.New("host left")
 	}
 	return nil
 }
 
 func (h *hub) tick(r *match, now time.Time) error {
-	if now.Sub(r.start) > matchLimit {
+	if r.world == 0 && now.Sub(r.start) > matchLimit {
 		return errors.New("match limit")
 	}
 	for i, s := range r.players {
@@ -257,7 +326,11 @@ func (h *hub) tick(r *match, now time.Time) error {
 			}
 		}
 	}
-	if now.Sub(r.start) > 30*time.Second && r.mask()&1 == 0 {
+	if r.world != 0 {
+		if r.players == [maxPlayers]*seat{} {
+			return asleep
+		}
+	} else if now.Sub(r.start) > 30*time.Second && r.mask()&1 == 0 {
 		return errors.New("host absent")
 	}
 	if r.mask() != 0 {
@@ -271,6 +344,9 @@ func (h *hub) tick(r *match, now time.Time) error {
 func (h *hub) refresh(r *match) error {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
+	if r.world != 0 {
+		return h.refreshWorld(ctx, r)
+	}
 	for i, s := range r.players {
 		if s == nil || s.addr == nil {
 			continue
@@ -290,7 +366,21 @@ func (h *hub) refresh(r *match) error {
 	return nil
 }
 
+func (h *hub) shutdown() {
+	h.creation.Lock()
+	close(h.stop)
+	h.socket.Close()
+	h.creation.Unlock()
+	h.active.Wait()
+	if h.db != nil {
+		if err := h.usage.flush(h.db); err != nil {
+			log.Print("usage shutdown checkpoint failed")
+		}
+	}
+}
+
 func (h *hub) run(r *match) {
+	defer h.active.Done()
 	ticks := time.NewTicker(tickPeriod)
 	defer ticks.Stop()
 	refresh := time.NewTicker(5 * time.Second)
@@ -298,6 +388,9 @@ func (h *hub) run(r *match) {
 	for {
 		var err error
 		select {
+		case <-h.stop:
+			r.mu.Lock()
+			err = asleep
 		case p := <-r.queue:
 			r.mu.Lock()
 			err = h.handle(r, p, time.Now())
@@ -310,15 +403,24 @@ func (h *hub) run(r *match) {
 		}
 		if err != nil {
 			r.closed = true
+			if r.machine != nil && (r.machine.module.IsClosed() || err == invalidModule) {
+				log.Printf("game %s stopped: %v", r.room.Game, err)
+			}
 			if r.machine != nil {
 				if !r.machine.module.IsClosed() {
 					h.dispatch(r, 5, 0, nil)
+				}
+				if r.world != 0 && err == asleep && !r.machine.module.IsClosed() {
+					if e := h.checkpoint(r); e != nil {
+						log.Print("world checkpoint: ", e)
+					}
 				}
 				r.machine.close()
 			}
 			for i, s := range r.players {
 				if s != nil && s.addr != nil {
 					h.send(r, s, 3, byte(i), nil)
+					h.usage.record(r.room.Game, -1, consumption{})
 				}
 			}
 			r.mu.Unlock()
@@ -330,6 +432,9 @@ func (h *hub) run(r *match) {
 			}
 			delete(h.rooms, r.room.Code)
 			h.mu.Unlock()
+			if r.world != 0 {
+				return
+			}
 			if _, e := h.db.Exec("DELETE FROM lobbies WHERE code=$1 AND started IS NOT NULL", r.room.Code); e != nil {
 				log.Print("match cleanup failed")
 			}

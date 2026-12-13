@@ -124,6 +124,7 @@ func lobby(ctx context.Context, tx *sql.Tx, uid int64, in request, out *result) 
 				var ok bool
 				if err := tx.QueryRowContext(ctx, `UPDATE lobbies SET match_mode=$2 WHERE code=$1
  AND (match_mode IS NULL OR match_mode=$2)
+ AND NOT EXISTS(SELECT FROM match_modules m WHERE m.game=lobbies.game AND m.version=lobbies.version AND capacity>0)
  AND (($2='wasm')=EXISTS(SELECT FROM match_modules m WHERE m.game=lobbies.game AND m.version=lobbies.version))
  RETURNING true`, code, in.Operation).Scan(&ok); err != nil {
 					return errConflict
