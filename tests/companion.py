@@ -1,6 +1,9 @@
 """Companion state machine on an isolated local database."""
+import http.client
 import secrets
-from identity import send
+import struct
+import zlib
+from identity import PORT, send
 
 def account(device, slot):
     login = dict(nick="A"+secrets.token_hex(6), password=secrets.token_hex(12))
@@ -51,8 +54,37 @@ send("enqueue", request, cookie=guest)
 cmd["job"] = view()["queue"][0]["id"]
 send("accept", cmd | console)
 assert send("sync", sync)["command"]["id"] == cmd["job"]
-send("sync", sync | cmd | dict(outcome="done", games={"snake":257}))
+send("sync", sync | cmd | dict(outcome="done", games={"snake":257}, titles={"snake":"Змійка","extra":"Not installed"}))
 assert view()["games"] == {"snake":257} and view()["online"]
+assert view()["titles"] == {"snake":"Змійка"}
 assert view()["queue"][0]["state"] == "done"
 assert not send("pending", console)["command"]
+send("sync", sync | dict(games={"snake":257}))
+assert view()["titles"] == {"snake":"Змійка"}
+send("sync", sync)
+assert view()["titles"] == {}
+
+# The title survives a successful Java import on firmware that only reports IDs.
+image = struct.pack("<4sII", b"AJ2I", 1, 104).ljust(104, b"\0")
+header = bytearray(128)
+struct.pack_into("<4sIII4sIII", header, 0, b"J2PK", 1, 132+len(image), 1,
+                 b"AJSL", 1, len(image), zlib.crc32(image))
+header[32:38] = b"Bounce"
+struct.pack_into("<II", header, 112, 123, 0)
+connection = http.client.HTTPConnection("127.0.0.1", PORT, timeout=30)
+try:
+    connection.request("POST", f"/api/v1/id/import?console={number}",
+                       header + struct.pack("<I", len(image)) + image,
+                       {"Content-Type": "application/octet-stream", "Cookie": owner})
+    response = connection.getresponse()
+    response.read()
+    assert response.status == 200
+finally:
+    connection.close()
+java = "java-0000007b"
+task = view()["queue"][0]
+assert task["game"] == java and task["title"] == "Bounce"
+assert send("sync?java=1", sync)["command"]["id"] == task["id"]
+send("sync?java=1", sync | dict(job=task["id"], outcome="done", games={java: 1}))
+assert view()["titles"] == {java: "Bounce"}
 print("ok   Companion permissions, decisions, cancellation, redelivery, storage and inventory")

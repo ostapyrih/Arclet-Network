@@ -2,8 +2,8 @@ import {JavaImport} from './java-import'
 import {Cover} from './cover'
 import {useEffect,useState,useRef} from 'react'
 
-type Job={id:number,operation:string,state:string,game:string,nick:string,detail:string}
-type Device={number:number,owner:boolean,online:boolean,firmware:string,free:number,games:Record<string,number>,queue:Job[]}
+type Job={id:number,operation:string,state:string,game:string,title?:string,nick:string,detail:string}
+type Device={number:number,owner:boolean,online:boolean,firmware:string,free:number,games:Record<string,number>,titles?:Record<string,string>,queue:Job[]}
 type Game={id:string,name:{uk:string,en:string},description:{uk:string,en:string},genre:string,author:string,version:string,size:number,kind?:string,cover?:string,screenshots?:string[]}
 const base='https://ostapyrih.github.io/Arclet-Store/'
 function gameCover(g:Game){
@@ -18,11 +18,12 @@ function gameCover(g:Game){
  }
  return <Cover key={src} src={src}/>
 }
-const labels:Record<string,string>={import:'Імпорт Java ME',pending:'Чекає на власника',queued:'У черзі',running:'Виконується',done:'Готово',failed:'Помилка',cancelled:'Скасовано',rejected:'Відхилено',install:'Встановити',remove:'Видалити',update:'Оновити'}
+const labels:Record<string,string>={import:'Імпорт Java ME',pending:'Чекає на власника',queued:'У черзі',running:'Виконується',install:'Встановити',remove:'Видалити',update:'Оновити'}
 const size=(n:number)=>Math.ceil(n/1024)+' КіБ'
 const consoleName=(d:Device)=>`№${d.number} · ${d.owner?'Власник':'Гравець'}`
 const consoleStatus=(d:Device)=>`${d.online?'Онлайн':'Офлайн'} · ${d.firmware?'OS '+d.firmware+' · '+size(d.free)+' вільно':'Очікуємо дані з консолі'}`
-const hasJob=(d:Device,game:string)=>d.queue.some(j=>j.game===game&&['pending','queued','running'].includes(j.state))
+const activeJob=(j:Job)=>['pending','queued','running'].includes(j.state)
+const hasJob=(d:Device,game:string)=>d.queue.some(j=>j.game===game&&activeJob(j))
 function installOperation(d:Device,g:Game){
  if(!(g.id in d.games))return 'install'
  const version=g.version.split('.').reduce((n,v)=>n*256+Number(v),0)
@@ -50,6 +51,7 @@ export function Companion({nick,shop=false}:{nick?:string,shop?:boolean}){
  const dialog=useRef<HTMLDialogElement>(null)
  const serial=useRef(0)
  const d=devices?.find(x=>x.number===selected)??devices?.[0]
+ const queue=d?.queue.filter(activeJob)??[]
  async function refresh(){
   const n=++serial.current
   const data:{devices:Device[]}=await api('devices')
@@ -83,7 +85,7 @@ export function Companion({nick,shop=false}:{nick?:string,shop?:boolean}){
  function removeGame(destination:Device,game:string){
   const active=hasJob(destination,game)
   return <button disabled={busy||active} onClick={()=>{
-   if(confirm('Видалити '+game+' з консолі №'+destination.number+'? Збереження залишаться.'))send('enqueue',{game,operation:'remove'})
+    if(confirm('Видалити '+(destination.titles?.[game]||game)+' з консолі №'+destination.number+'? Збереження залишаться.'))send('enqueue',{game,operation:'remove'})
   }}>{active?'У черзі':(destination.owner?'':'Запит · ')+labels.remove}</button>
  }
  const picker=<>
@@ -95,15 +97,16 @@ export function Companion({nick,shop=false}:{nick?:string,shop?:boolean}){
  if(!shop)return <section className="store">
  <h1>Мої консолі</h1>
  {picker}
- {d?<><details open={d.queue.some(j=>['pending','queued','running'].includes(j.state))}><summary>Черга та історія ({d.queue.length})</summary>
- {d.queue.map(j=><article key={j.id}><b>{labels[j.operation]} · {j.game}</b> @{j.nick}
+ {d?<><h2>Черга{queue.length>0&&` (${queue.length})`}</h2>
+ {!queue.length&&<p>Черга порожня.</p>}
+ {queue.map(j=><article key={j.id}><b>{labels[j.operation]} · {j.title||d.titles?.[j.game]||j.game}</b> @{j.nick}
  <p>{labels[j.state]} {j.detail.startsWith('need:')?'Звільни ще '+size(Number(j.detail.slice(5))):j.detail==='expired'?'Минуло 24 години. Завантаж файл знову.':j.detail==='download'?'Завантаження':j.detail}</p>
  {d.owner&&j.state==='pending'&&<><button disabled={busy} onClick={()=>send('accept',{job:j.id})}>Схвалити</button><button className="link" disabled={busy} onClick={()=>send('reject',{job:j.id})}>Відхилити</button></>}
  {['pending','queued'].includes(j.state)&&(j.nick===nick||(d.owner&&j.state==='queued'))&&<button className="link" disabled={busy} onClick={()=>send('cancel',{job:j.id})}>Скасувати</button>}
- </article>)}</details>
+ </article>)}
  <JavaImport key={d.number} number={d.number} owner={d.owner} refresh={async()=>{await refresh()}}/>
  <h2>Бібліотека</h2>
- {Object.keys(d.games).map(id=><article key={id}>{id} {removeGame(d,id)}</article>)}
+ {Object.keys(d.games).map(id=><article key={id}>{d.titles?.[id]||id} {removeGame(d,id)}</article>)}
  {!Object.keys(d.games).length&&<p>Немає встановлених ігор</p>}</>:<p>{nick?'Прив’яжи консоль, щоб керувати іграми.':'Увійди з Arclet ID для встановлення ігор.'}</p>}
  </section>
 

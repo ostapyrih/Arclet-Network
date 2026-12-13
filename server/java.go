@@ -10,10 +10,29 @@ import (
 	"hash/crc32"
 	"io"
 	"log"
+	"strings"
 	"time"
 )
 
 const maxPackage = (4 << 20) + 4096
+
+func companionTitle(title string) string {
+	title = strings.TrimSpace(strings.ToValidUTF8(title, "\uFFFD"))
+	if len(title) > 128 {
+		return ""
+	}
+	for _, c := range title {
+		if c < 32 || c == 127 {
+			return ""
+		}
+	}
+	return title
+}
+
+func suiteTitle(p []byte) string {
+	// Only called after suite validates the J2P header. AJSL name[32] starts at byte 32.
+	return companionTitle(string(bytes.SplitN(p[32:64], []byte{0}, 2)[0]))
+}
 
 // Match apps/j2me/cache.h. Never accept a client-selected game path or ID.
 func suite(p []byte) string {

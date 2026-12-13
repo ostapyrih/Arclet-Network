@@ -43,6 +43,7 @@ type request struct {
 	Console, Job, Free                         int64
 	Game, Operation, Firmware, Outcome, Detail string
 	Games                                      map[string]int64
+	Titles                                     map[string]string
 	Nick                                       string
 	Password                                   string
 	Email                                      string
@@ -356,7 +357,11 @@ func identity(db *sql.DB, matches *hub) http.Handler {
 				return
 			}
 		} else {
-			dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16384))
+			limit := int64(16 << 10)
+			if op == "sync" {
+				limit = 52 << 10 // Console inventory and optional display titles.
+			}
+			dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, limit))
 			dec.DisallowUnknownFields()
 			if dec.Decode(&in) != nil || dec.Decode(&struct{}{}) != io.EOF {
 				fail(400, "invalid")

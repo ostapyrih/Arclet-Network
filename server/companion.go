@@ -9,13 +9,13 @@ import (
 
 var gameID = regexp.MustCompile(`^[a-zA-Z0-9_.-]{1,63}$`)
 
-const commandFields = `json_build_object('id',q.id,'game',game,'operation',operation,'state',state,'detail',detail,'nick',a.nick)`
+const commandFields = `json_build_object('id',q.id,'game',game,'title',title,'operation',operation,'state',state,'detail',detail,'nick',a.nick)`
 
 func companion(ctx context.Context, tx *sql.Tx, uid int64, device []byte, op string, in request, out *result) error {
 	if op == "devices" && device == nil {
 		return tx.QueryRowContext(ctx, `SELECT coalesce(json_agg(json_build_object(
  'number',number,'owner',owner_id=$1,'online',coalesce(seen>now()-interval '45 seconds',false),
- 'firmware',firmware,'free',available,'games',games,'queue',
+ 'firmware',firmware,'free',available,'games',games,'titles',game_titles,'queue',
  (SELECT coalesce(json_agg(item),'[]') FROM (SELECT `+commandFields+` item FROM commands q JOIN accounts a ON a.id=q.requester
  WHERE q.device=c.device AND (owner_id=$1 OR requester=$1)
  ORDER BY state IN ('pending','queued','running') DESC,q.id DESC LIMIT 50) recent)
@@ -48,11 +48,11 @@ func companion(ctx context.Context, tx *sql.Tx, uid int64, device []byte, op str
 		if game == "" {
 			return errConflict
 		}
-		return tx.QueryRowContext(ctx, `INSERT INTO commands(device,requester,game,operation,state,package,expires)
-  SELECT $1,$2,$3,'import',CASE WHEN $4 THEN 'queued' ELSE 'pending' END,$5,now()+interval '24 hours'
+		return tx.QueryRowContext(ctx, `INSERT INTO commands(device,requester,game,operation,state,package,expires,title)
+  SELECT $1,$2,$3,'import',CASE WHEN $4 THEN 'queued' ELSE 'pending' END,$5,now()+interval '24 hours',$6
   WHERE (SELECT count(*) FROM commands WHERE device=$1 AND package IS NOT NULL)<8
   AND (SELECT count(*) FROM commands WHERE device=$1 AND state IN ('queued','running','pending'))<40 RETURNING id`,
-			device, uid, game, owner == uid, in.payload).Scan(&in.Job)
+			device, uid, game, owner == uid, in.payload, suiteTitle(in.payload)).Scan(&in.Job)
 	case "enqueue":
 		if !gameID.MatchString(in.Game) || (in.Operation != "install" && in.Operation != "update" && in.Operation != "remove") {
 			return errDenied
@@ -83,14 +83,32 @@ func companion(ctx context.Context, tx *sql.Tx, uid int64, device []byte, op str
 		if err != nil {
 			return err
 		}
-		if _, err = tx.ExecContext(ctx, `UPDATE consoles SET seen=now(),firmware=$2,available=$3,games=$4 WHERE device=$1`, device, in.Firmware, in.Free, string(games)); err != nil {
+		titles := make(map[string]string, len(in.Titles))
+		for id, raw := range in.Titles {
+			if _, installed := in.Games[id]; installed {
+				if title := companionTitle(raw); title != "" {
+					titles[id] = title
+				}
+			}
+		}
+		names, err := json.Marshal(titles)
+		if err != nil {
+			return err
+		}
+		if _, err = tx.ExecContext(ctx, `UPDATE consoles SET seen=now(),firmware=$2,available=$3,games=$4,
+  game_titles=coalesce((SELECT jsonb_object_agg(key,value) FROM jsonb_each(game_titles) WHERE $4::jsonb ? key),'{}') || $5::jsonb
+  WHERE device=$1`, device, in.Firmware, in.Free, string(games), string(names)); err != nil {
 			return err
 		}
 		if in.Job > 0 {
 			if in.Outcome != "done" && in.Outcome != "failed" && in.Outcome != "running" {
 				return errDenied
 			}
-			if _, err = tx.ExecContext(ctx, `UPDATE commands SET state=$3,detail=$4 WHERE device=$1 AND id=$2 AND state='running'`, device, in.Job, in.Outcome, in.Detail); err != nil {
+			if _, err = tx.ExecContext(ctx, `WITH updated AS (
+    UPDATE commands SET state=$3,detail=$4 WHERE device=$1 AND id=$2 AND state='running' RETURNING game,title,operation,state
+  ) UPDATE consoles SET game_titles=game_titles||jsonb_build_object(updated.game,updated.title) FROM updated
+    WHERE device=$1 AND updated.state='done' AND operation='import' AND title<>'' AND games ? updated.game
+      AND NOT game_titles ? updated.game`, device, in.Job, in.Outcome, in.Detail); err != nil {
 				return err
 			}
 		}
