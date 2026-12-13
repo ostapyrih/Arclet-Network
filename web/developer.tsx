@@ -25,10 +25,8 @@ function Metrics({usage:g}:{usage:Usage}){
 
 export function Developer(){
   const game=location.pathname.match(/^\/developer\/games\/([\w.-]+)\/?$/)?.[1]||''
-  const review=location.pathname==='/developer/review/'
   return <div className="developer">
-    <DeveloperProjects game={game}/>
-    {!review&&<DeveloperUsage game={game}/>}
+    <DeveloperProjects game={game} usage={<DeveloperUsage game={game}/>}/>
   </div>
 }
 
@@ -49,16 +47,15 @@ function DeveloperUsage({game}:{game:string}){
       .catch(()=>{if(!ac.signal.aborted)setError(true)})
     return ()=>ac.abort()
   },[month,revision])
-  return <div className="developer">
-    {game&&<a href="/developer/">← Мої ігри</a>}
-    <div className="usage-tools"><h2>Використання</h2>
+  return <div className="dev-panel">
+    <div className="usage-tools"><h2>Використання сервісів</h2>
       <input aria-label="Місяць UTC" type="month" min="2000-01" max={current} value={month}
         onChange={e=>{const m=e.target.value;if(m&&m<=current&&m>='2000-01')setMonth(m)}}/>
       <button className="link" onClick={()=>refresh(revision+1)}>Оновити</button></div>
     {error?<p role="alert">Не вдалося завантажити дані. Перевір вхід в Arclet ID і повтори спробу.</p>:
      !data?<p>Завантаження…</p>:!data.length?<p>{game?'Гра недоступна для цього Arclet ID.':'До цього Arclet ID ще не прив’язано жодної гри.'}</p>:
      game?<Metrics usage={data[0]}/>:data.map(g=>
-       <a className="usage-game" href={'/developer/games/'+encodeURIComponent(g.Game)+'/'} key={g.Game}>
+       <a className="usage-game" href={'/developer/games/'+encodeURIComponent(g.Game)+'/?view=usage'} key={g.Game}>
          <strong>{g.Game}</strong><span>{format(g.Minutes)} хв підключення</span><span>{size(g.Ingress+g.Egress)} трафіку</span><span>Деталі →</span></a>)}
     <p>Період за UTC. Облік оновлюється кожні 10 секунд. CCU показує одночасні підключення. Середнє враховує весь час від початку місяця, включно з годинами без гравців.</p>
     <p>Трафік охоплює UDP-пакети гри. Сховище враховує збережений стан спільних ігор. Показники об’єднують усі версії гри.</p>
