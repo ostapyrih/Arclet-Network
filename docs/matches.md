@@ -109,3 +109,63 @@ command. Run the Go integration tests followed by
 `python3 studio/tests/worlds.py` from Arclet. This registers 33 local accounts,
 fills the world, checks the capacity limit, exercises late joins and confirms
 that a Studio command changes the saved board after waking the world.
+
+## Universal sessions, game storage and Cloud
+
+Apply migrations 017–020 through deploy.sh. Run Development and Production
+as independent deployments with separate Postgres databases, credentials,
+catalog trust roots and usage series. Development traffic must stay on the
+disposable instance. The Studio development endpoint uses loopback HTTP
+8787 and UDP 8788. Production needs HTTPS and direct UDP connectivity.
+
+The signed catalog sets sessions per game and release. A game can allow
+relay, WASM or both. player_create=false restricts creation to the project
+owner. A legacy lobby cannot bypass this policy. Live rooms reserve 1–32
+seats. Reconnect within 30 seconds after the 15 second inactivity timeout.
+Explicit leave releases the seat immediately. A keyed WASM session has a
+single writer for (game, creator, key) across releases. Restore happens
+before arc_init. Checkpoint every five seconds and at normal shutdown.
+Keep a schema version in persistent state. Migrate old state in arc_init,
+or refuse initialization before writing when a schema is unknown.
+
+The OS sends authenticated device requests to POST /api/v1/id/lobby.
+Session actions are sessionCreate, sessionFind, sessionStart, sessionJoin,
+sessionInvite, sessionResume and sessionLeave. Only join, resume and create
+issue UDP credentials. Optional arc_record selects a private rpc record
+for arc_accept. Admission receives the authenticated account and seat.
+Returning -2 from arc_event ends a session normally.
+
+Game storage actions dataRead, dataWrite, dataDelete and dataList use text
+for collection, detail for key, job for expected revision and operation
+for hex payload. A zero revision inserts. Nick selects another owner's
+public records. Lists return four records per page ordered by revision.
+The quota is 512 player records per game with 128 bytes each. A version
+byte in the record and a conditional update allow safe schema upgrades.
+The protected rpc collection is writable only by the signed WASM module.
+gameRPC uses text for method, code for a unique retry nonce and operation
+for up to 64 bytes in hex. The isolated arc_rpc handler receives account,
+method, input and previous record as specified by sdk/include/arclet/rpc.h.
+Its output replaces that record and is returned to the caller. Methods
+prefixed shared_ serialize updates to a game-wide record. Validate game
+rules in the handler. Retries reuse the result for 24 hours, with at most
+4096 receipts per game per account. A changed request cannot reuse a nonce.
+
+Cloud is independent of Store membership and matches. cloudHead returns
+next (revision), value (SHA-512) and code (short device fingerprint and UTC
+time). cloudPart reads up to 512 bytes from cursor for revision job.
+cloudPut validates ARCS v1, the 4096-byte payload quota and SHA-512 in text,
+then atomically writes operation (hex) against job. A stale revision yields
+409. Profile deletion leaves account data intact.
+
+For local integration use the signed catalog recipe above, adding
+`sdk/examples/session-lab=build/games/session-lab.arc` and Pixel Yard.
+Build the simulator for each example, then run these in the Arclet checkout.
+
+    python3 studio/tests/sessions.py
+    python3 studio/tests/services.py
+    python3 studio/tests/cloud_sync.py
+    python3 studio/tests/worlds.py
+    python3 studio/tests/online_match.py
+
+These tests register disposable users. Never seed the development key or
+test catalog in Production.

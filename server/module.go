@@ -43,6 +43,7 @@ func verifyCatalog(root ed25519.PublicKey, data, sig []byte) bool {
 }
 
 type catalogGame struct {
+	Sessions            *sessionPolicy
 	World               *worldPolicy
 	ID, Version, SHA512 string
 	Server, Size        int
@@ -92,18 +93,35 @@ func syncModules(db *sql.DB, root ed25519.PublicKey, get fetchFile) error {
 		return invalidModule
 	}
 	for _, g := range catalog.Games {
-		if g.Server != 1 || !awardGame.MatchString(g.ID) || g.Size <= 0 || g.Size > 2<<20 {
+		if (g.Server != 1 && g.Sessions == nil) || !awardGame.MatchString(g.ID) || g.Size <= 0 || g.Size > 2<<20 {
 			continue
 		}
 		var major, minor, patch int
 		if _, e := fmt.Sscanf(g.Version, "%d.%d.%d", &major, &minor, &patch); e != nil || fmt.Sprintf("%d.%d.%d", major, minor, patch) != g.Version || major < 0 || minor < 0 || patch < 0 || major > 255 || minor > 255 || patch > 255 {
 			continue
 		}
+		version := major<<16 | minor<<8 | patch
+		if g.Sessions != nil {
+			if !g.Sessions.valid(g) {
+				continue
+			}
+			if !g.Sessions.WASM {
+				if err := installPolicy(db, g, version); err != nil {
+					return err
+				}
+				continue
+			}
+		}
 		var exists bool
 		if err := db.QueryRow("SELECT EXISTS(SELECT FROM match_modules WHERE game=$1 AND version=$2)", g.ID, major<<16|minor<<8|patch).Scan(&exists); err != nil {
 			return err
 		}
 		if exists {
+			if g.Sessions != nil {
+				if err := installPolicy(db, g, version); err != nil {
+					return err
+				}
+			}
 			continue
 		}
 		data, e := get("games/"+g.ID+"-"+g.Version+".arc", g.Size)
@@ -121,7 +139,12 @@ func syncModules(db *sql.DB, root ed25519.PublicKey, get fetchFile) error {
 			log.Print(e)
 			continue
 		}
-		if g.World != nil {
+		if g.Sessions != nil && g.Sessions.Save {
+			if _, e = vm.worldBuffer(); e != nil {
+				vm.close()
+				continue
+			}
+		} else if g.World != nil {
 			_, e = vm.worldBuffer()
 			if e != nil || g.World.Capacity < 1 || g.World.Capacity > 32 {
 				vm.close()
@@ -135,6 +158,11 @@ func syncModules(db *sql.DB, root ed25519.PublicKey, get fetchFile) error {
 		vm.close()
 		if err := registerModule(db, g, v, wasm); err != nil {
 			return err
+		}
+		if g.Sessions != nil {
+			if err := installPolicy(db, g, v); err != nil {
+				return err
+			}
 		}
 		log.Printf("registered %s %s", g.ID, g.Version)
 	}
@@ -269,6 +297,9 @@ func (v *vm) call(kind, seat int, data []byte) ([]byte, error) {
 		return nil, err
 	}
 	v.target = -1
+	if v.persistent && uint32(result[0]) == 0xfffffffe {
+		return nil, asleep
+	}
 	if v.persistent && result[0] >= 256 {
 		if result[0]>>8 > 32 {
 			return nil, invalidModule
@@ -284,4 +315,28 @@ func (v *vm) call(kind, seat int, data []byte) ([]byte, error) {
 		return nil, invalidModule
 	}
 	return out, nil
+}
+
+// Optional session hooks run in the same VM and share the match CPU budget.
+func (v *vm) hook(name string, args ...uint64) error {
+	f := v.module.ExportedFunction(name)
+	if f == nil {
+		return nil
+	}
+	if time.Since(v.window) >= time.Second {
+		v.window = time.Now()
+		v.spent = 0
+	}
+	if v.spent >= 35*time.Millisecond {
+		return errConflict
+	}
+	res, cost, err := execute(context.Background(), f, args...)
+	v.spent += cost
+	if v.measure != nil {
+		v.measure(cost)
+	}
+	if err != nil || len(res) != 1 || res[0] != 1 {
+		return errConflict
+	}
+	return nil
 }

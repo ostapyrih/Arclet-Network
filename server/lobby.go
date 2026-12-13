@@ -54,6 +54,13 @@ func lobby(ctx context.Context, tx *sql.Tx, uid int64, in request, out *result) 
 		if code != "" || !gameID.MatchString(in.Game) || in.Version == nil || *in.Version < 0 || *in.Version > 16777215 {
 			return errConflict
 		}
+		var managed bool
+		if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT FROM session_policy WHERE game=$1 AND version=$2)", in.Game, *in.Version).Scan(&managed); err != nil {
+			return err
+		}
+		if managed {
+			return errConflict
+		}
 		if in.Device == "" {
 			var installed bool
 			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM consoles c JOIN profile_links p USING(device)

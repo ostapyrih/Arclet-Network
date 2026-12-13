@@ -33,6 +33,9 @@ var errDenied = errors.New("invalid credentials")
 var errConflict = errors.New("profile conflict")
 
 type request struct {
+	Limit                                      int
+	Public, Late                               bool
+	verifiedInvite                             bool
 	Version                                    *int
 	Award                                      *award
 	Pull                                       bool
@@ -56,6 +59,9 @@ type request struct {
 	Token                                      string
 }
 type result struct {
+	Value          string `json:"value,omitempty"`
+	cost           consumption
+	config         *sessionConfig
 	Developer      json.RawMessage `json:"developer,omitempty"`
 	Reviewer       bool            `json:"reviewer,omitempty"`
 	Usage          []gameUsage     `json:"usage,omitempty"`
@@ -267,6 +273,15 @@ func action(ctx context.Context, tx *sql.Tx, op string, in request, out *result)
 		}
 		if op != "me" && op != "logout" && op != "approve" {
 			if op == "lobby" {
+				if strings.HasPrefix(in.Action, "cloud") {
+					return cloud(ctx, tx, uid, in, out)
+				}
+				if strings.HasPrefix(in.Action, "data") || in.Action == "gameRPC" {
+					return gameData(ctx, tx, uid, in, out)
+				}
+				if strings.HasPrefix(in.Action, "session") {
+					return authorizeSession(ctx, tx, uid, in, out)
+				}
 				if strings.HasPrefix(in.Action, "world") {
 					return worldAction(ctx, tx, uid, in, out)
 				}
@@ -327,7 +342,7 @@ func (l *limiter) allow() bool {
 }
 func identity(db *sql.DB, matches *hub) http.Handler {
 	matchHost := os.Getenv("MATCH_HOST")
-	var budget, joins limiter
+	var budget, joins, calls limiter
 	workers := make(chan struct{}, 4)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
@@ -374,6 +389,9 @@ func identity(db *sql.DB, matches *hub) http.Handler {
 			}
 		} else {
 			limit := int64(16 << 10)
+			if op == "lobby" {
+				limit = 28 << 10
+			}
 			if op == "developer" {
 				limit = 52 << 10 // Enough for two 4000-byte descriptions after JSON escaping.
 			}
@@ -388,7 +406,11 @@ func identity(db *sql.DB, matches *hub) http.Handler {
 			}
 		}
 		in.java = r.URL.Query().Get("java") == "1"
-		if op == "lobby" && in.Action == "join" && !joins.allow() {
+		if op == "lobby" && in.Action == "gameRPC" && !calls.allow() {
+			fail(429, "busy")
+			return
+		}
+		if op == "lobby" && (in.Action == "join" || in.Action == "sessionJoin") && !joins.allow() {
 			fail(429, "busy")
 			return
 		}
@@ -437,6 +459,9 @@ func identity(db *sql.DB, matches *hub) http.Handler {
 			}
 			return
 		}
+		if out.cost != (consumption{}) {
+			matches.usage.record(in.Game, 0, out.cost)
+		}
 		if op == "developer" && in.Action == "publish" {
 			run, err := dispatchStore(r.Context(), out.Developer)
 			if err != nil {
@@ -452,6 +477,15 @@ func identity(db *sql.DB, matches *hub) http.Handler {
 				return
 			}
 			out.Developer = nil
+		}
+		if op == "lobby" && strings.HasPrefix(in.Action, "session") {
+			if err := matches.sessionRequest(ctx, in, &out); err != nil {
+				fail(409, "session unavailable")
+				return
+			}
+			if out.Ticket != "" {
+				out.MatchHost = matchHost
+			}
 		}
 		if op == "lobby" && in.Action == "worldList" {
 			matches.occupancy(&out)

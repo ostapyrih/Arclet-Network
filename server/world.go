@@ -133,7 +133,12 @@ func (h *hub) restore(r *match) error {
 		return err
 	}
 	var state []byte
-	if err = h.db.QueryRow("SELECT state FROM worlds WHERE id=$1", r.world).Scan(&state); err != nil {
+	if c := r.config; c != nil {
+		err = h.db.QueryRow("SELECT state FROM session_saves WHERE game=$1 AND owner_id=$2 AND name=$3", r.room.Game, c.owner, c.save).Scan(&state)
+		if err != nil && err != sql.ErrNoRows {
+			return err
+		}
+	} else if err = h.db.QueryRow("SELECT state FROM worlds WHERE id=$1", r.world).Scan(&state); err != nil {
 		return err
 	}
 	h.usage.record(r.room.Game, 0, consumption{reads: 1})
@@ -154,7 +159,11 @@ func (h *hub) checkpoint(r *match) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	if _, err := h.db.ExecContext(ctx, "UPDATE worlds SET state=$2 WHERE id=$1", r.world, state); err != nil {
+	if c := r.config; c != nil {
+		if _, err := h.db.ExecContext(ctx, "INSERT INTO session_saves VALUES($1,$2,$3,$4) ON CONFLICT(game,owner_id,name) DO UPDATE SET state=excluded.state", r.room.Game, c.owner, c.save, state); err != nil {
+			return err
+		}
+	} else if _, err := h.db.ExecContext(ctx, "UPDATE worlds SET state=$2 WHERE id=$1", r.world, state); err != nil {
 		return err
 	}
 	h.usage.record(r.room.Game, 0, consumption{writes: 1})
@@ -176,6 +185,9 @@ func (h *hub) refreshWorld(ctx context.Context, r *match) error {
 				return err
 			}
 		}
+	}
+	if r.config != nil && r.config.save == "" {
+		return nil
 	}
 	return h.checkpoint(r)
 }

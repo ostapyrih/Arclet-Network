@@ -157,7 +157,8 @@ function Profile({me,peer,refresh,open,back,join}:{join:(i:Invitation)=>void,me:
     {tab==='history'&&!own?<><div className="conversation">
      {data?.items.slice().reverse().map(m=><div key={m.id} className={m.nick===me?'bubble mine':'bubble'}>
       {m.game?`${t('🎮 Game invitation','🎮 Запрошення до гри')} · ${m.game}`:m.text}
-      {m.game&&m.text&&<button className="link" onClick={()=>join({game:m.game,code:m.text})}>{t('Lobby','Лобі')} {m.text}</button>}<small>{stamp(m.at)}</small></div>)}
+      {m.game&&m.text?.length===12&&<code> {m.text}</code>}
+      {m.game&&m.text?.length===8&&<button className="link" onClick={()=>join({game:m.game,code:m.text})}>{t('Lobby','Лобі')} {m.text}</button>}<small>{stamp(m.at)}</small></div>)}
     </div>
     <form onSubmit={e=>{e.preventDefault();act('send',draft)}}>
      <input aria-label={t('Message','Повідомлення')} placeholder={t('Write a message','Напишіть повідомлення')} required value={draft} onChange={e=>type(e.target.value)}/>

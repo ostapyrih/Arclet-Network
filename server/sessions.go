@@ -1,0 +1,193 @@
+package main
+
+import (
+	"context"
+	"database/sql"
+	"regexp"
+	"sort"
+	"strings"
+)
+
+type sessionPolicy struct {
+	Max    int  `json:"max_players"`
+	Create bool `json:"player_create"`
+	Relay  bool
+	WASM   bool
+	Save   bool
+}
+type sessionConfig struct {
+	owner           int64
+	tag, save, mode string
+	capacity        int
+	late            bool
+}
+
+func (r *match) flexible() bool { return r.world != 0 || r.config != nil }
+
+var sessionName = regexp.MustCompile("^[A-Za-z0-9_-]{0,24}$")
+
+func (p sessionPolicy) valid(g catalogGame) bool {
+	return g.World == nil && p.Max >= 1 && p.Max <= 32 && (p.Relay || p.WASM) && p.WASM == (g.Server == 1) && (!p.Save || p.WASM)
+}
+func installPolicy(db *sql.DB, g catalogGame, v int) error {
+	p := g.Sessions
+	_, err := db.Exec(`INSERT INTO session_policy VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT DO NOTHING`, g.ID, v, p.Max, p.Create, p.Relay, p.WASM, p.Save)
+	return err
+}
+
+func authorizeSession(ctx context.Context, tx *sql.Tx, uid int64, in request, out *result) error {
+	if in.Device == "" || in.Version == nil || !gameID.MatchString(in.Game) || !sessionName.MatchString(in.Text) || !sessionName.MatchString(in.Detail) {
+		return errConflict
+	}
+	var p sessionPolicy
+	err := tx.QueryRowContext(ctx, `SELECT capacity,player_create OR EXISTS(SELECT FROM developer_projects WHERE owner_id=$3 AND game=$1),relay,wasm,can_save FROM session_policy WHERE game=$1 AND version=$2`, in.Game, *in.Version, uid).Scan(&p.Max, &p.Create, &p.Relay, &p.WASM, &p.Save)
+	if err != nil {
+		return errConflict
+	}
+	if in.Action == "sessionCreate" && (!p.Create || in.Limit < 1 || in.Limit > p.Max ||
+		!(in.Operation == "relay" && p.Relay || in.Operation == "wasm" && p.WASM) ||
+		in.Detail != "" && (!p.Save || in.Operation != "wasm")) {
+		return errConflict
+	}
+	out.player = uid
+	out.session = digest(in.Token)
+	out.CanCreate = p.Create
+	return nil
+}
+
+// The hub owns live sessions. Only an explicit save key survives termination.
+// Creation and seat reservation share the same lock, including the writer check.
+func (h *hub) sessionRequest(ctx context.Context, in request, out *result) error {
+	h.creation.Lock()
+	defer h.creation.Unlock()
+	code := strings.ToLower(in.Code)
+	uid := out.player
+	h.mu.RLock()
+	var rooms []*match
+	for _, r := range h.rooms {
+		if r.config != nil && r.room.Game == in.Game {
+			rooms = append(rooms, r)
+		}
+	}
+	h.mu.RUnlock()
+	sort.Slice(rooms, func(i, j int) bool { return rooms[i].room.Code < rooms[j].room.Code })
+	create := in.Action == "sessionCreate"
+	if create {
+		for _, r := range rooms {
+			if r.config.owner == uid && in.Detail != "" && r.config.save == in.Detail {
+				return errConflict
+			}
+		}
+		code = secret(6)
+		out.config = &sessionConfig{uid, in.Text, in.Detail, in.Operation, in.Limit, in.Late}
+		out.Lobby = &lobbyView{Code: code, Game: in.Game, Version: *in.Version, Host: true, Public: in.Public}
+	} else {
+		var skipped int64
+		for _, r := range rooms {
+			if r.room.Version != *in.Version {
+				continue
+			}
+			if in.Action != "sessionFind" && r.room.Code != code {
+				continue
+			}
+			r.mu.Lock()
+			if r.closed {
+				r.mu.Unlock()
+				continue
+			}
+			c := r.config
+			member := -1
+			used := 0
+			var ids []int64
+			for i, s := range r.players {
+				if s != nil {
+					used++
+					ids = append(ids, s.player)
+					if s.player == uid {
+						member = i
+					}
+				}
+			}
+			joinable := used > 0 && (!r.sealed || c.late) && used < c.capacity
+			if in.Action == "sessionFind" {
+				r.mu.Unlock()
+				if !r.room.Public || !joinable || in.Text != "" && c.tag != in.Text || in.Operation != "" && c.mode != in.Operation {
+					continue
+				}
+				if skipped < in.Cursor {
+					skipped++
+					continue
+				}
+				if len(out.Items) == 4 {
+					out.Next = in.Cursor + 4
+					break
+				}
+				out.Items = append(out.Items, socialItem{Text: r.room.Code, Status: c.tag, State: c.mode, Online: used, ID: int64(c.capacity)})
+				continue
+			}
+			if member < 0 && (in.Action != "sessionJoin" || !joinable) {
+				r.mu.Unlock()
+				return errConflict
+			}
+			switch in.Action {
+			case "sessionInvite":
+				r.mu.Unlock()
+				if !joinable {
+					return errConflict
+				}
+				tx, err := h.db.BeginTx(ctx, nil)
+				if err != nil {
+					return err
+				}
+				defer tx.Rollback()
+				in.Action = "invite"
+				in.Text = in.Game
+				in.Code = code
+				in.verifiedInvite = true
+				if err = social(ctx, tx, uid, in, out); err != nil {
+					return err
+				}
+				return tx.Commit()
+			case "sessionStart", "sessionLeave":
+				defer r.mu.Unlock()
+				if in.Action == "sessionLeave" {
+					return h.drop(r, member)
+				}
+				if c.owner != uid {
+					return errDenied
+				}
+				r.sealed = true
+				return nil
+			case "sessionJoin", "sessionResume":
+				room := r.room
+				room.Started = r.sealed
+				room.Host = c.owner == uid
+				out.Lobby = &room
+				out.config = c
+				r.mu.Unlock()
+				if member < 0 {
+					for _, other := range ids {
+						var blocked bool
+						if err := h.db.QueryRowContext(ctx, "SELECT EXISTS(SELECT FROM blocks WHERE actor=$1 AND target=$2 OR actor=$2 AND target=$1)", uid, other).Scan(&blocked); err != nil || blocked {
+							return errDenied
+						}
+					}
+				}
+			default:
+				r.mu.Unlock()
+				return errConflict
+			}
+			break
+		}
+		if in.Action == "sessionFind" {
+			return nil
+		}
+		if out.Lobby == nil {
+			return errConflict
+		}
+	}
+	out.Capacity = out.config.capacity
+	out.Ticket = secret(32)
+	out.Code = code
+	return h.reserveLocked(out, out.config.mode, create)
+}
