@@ -5,7 +5,11 @@ import {localized,t} from './language'
 
 type Job={id:number,operation:string,state:string,game:string,title?:string,nick:string,detail:string}
 type Device={number:number,owner:boolean,online:boolean,firmware:string,free:number,games:Record<string,number>,titles?:Record<string,string>,queue:Job[]}
-type Game={id:string,name:{uk:string,en:string},description:{uk:string,en:string},genre:string,author:string,version:string,size:number,kind?:string,cover?:string,screenshots?:string[],publisher?:string,license?:string,source_url?:string,min_system?:string,arch?:string[]}
+type Game={
+ id:string,name:{uk:string,en:string},description:{uk:string,en:string},genre:string,author:string,version:string,size:number,
+ kind?:string,cover?:string,screenshots?:string[],publisher?:string,license?:string,source_url?:string,min_system?:string,
+ display?:string[],requires?:{axes?:number,features?:string[]},uses?:{features?:string[]},match?:string
+}
 const base='https://ostapyrih.github.io/Arclet-Store/'
 function mediaURL(path?:string){
  if(!path)return undefined
@@ -25,6 +29,18 @@ const size=(n:number)=>Math.ceil(n/1024)+' KiB'
 const consoleName=(d:Device)=>`#${d.number} · ${d.owner?t('Owner','Власник'):t('Player','Гравець')}`
 const consoleStatus=(d:Device)=>`${d.online?t('Online','Онлайн'):t('Offline','Офлайн')} · ${d.firmware?`OS ${d.firmware} · ${size(d.free)} ${t('free','вільно')}`:t('Waiting for console data','Очікуємо дані з консолі')}`
 const category=(g:Game)=>({arcade:t('Arcade','Аркада'),rpg:t('Role-playing','Рольова гра')} as Record<string,string>)[g.genre]||g.genre
+const capabilityNames:Record<string,string>={
+ mono:t('Monochrome graphics','Монохромна графіка'),color:t('Color graphics','Кольорова графіка'),
+ audio:t('Audio','Звук'),net:t('Network access','Доступ до мережі'),sd:t('SD card','Карта SD'),
+ rumble:t('Vibration','Вібрація'),local:t('Nearby multiplayer','Локальна мережева гра')
+}
+function capabilities(g:Game){
+ const features=new Set([...(g.display||[]),...(g.requires?.features||[]),...(g.uses?.features||[])])
+ const values=Array.from(features,key=>capabilityNames[key]||key)
+ if(g.match)values.push(t('Online multiplayer','Онлайн-мультиплеєр'))
+ if(g.requires?.axes)values.push(t('Analog controls','Аналогове керування'))
+ return values.join(', ')
+}
 const activeJob=(j:Job)=>['pending','queued','running'].includes(j.state)
 const hasJob=(d:Device,game:string)=>d.queue.some(j=>j.game===game&&activeJob(j))
 function installOperation(d:Device,g:Game){
@@ -46,7 +62,7 @@ function ProductDetails({game:g}:{game:Game}){
   [t('Version','Версія'),g.version],
   [t('Download size','Розмір файлу'),size(g.size)],
   [t('Game ID','ID гри'),g.id],
-  [t('Platforms','Платформи'),g.arch?.map(arch=>({esp32:'ESP32',esp32s3:'ESP32-S3',esp32c3:'ESP32-C3'}[arch]||arch)).join(', ')],
+  [t('Capabilities','Можливості'),capabilities(g)],
   [t('Minimum Arclet OS','Мінімальна версія Arclet OS'),g.min_system==='0.0.0'?undefined:g.min_system],
   [t('License','Ліцензія'),g.license],
  ]
