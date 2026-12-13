@@ -1,27 +1,30 @@
 import {JavaImport} from './java-import'
 import {Cover} from './cover'
 import {useEffect,useState,useRef} from 'react'
+import {localized,t} from './language'
 
 type Job={id:number,operation:string,state:string,game:string,title?:string,nick:string,detail:string}
 type Device={number:number,owner:boolean,online:boolean,firmware:string,free:number,games:Record<string,number>,titles?:Record<string,string>,queue:Job[]}
-type Game={id:string,name:{uk:string,en:string},description:{uk:string,en:string},genre:string,author:string,version:string,size:number,kind?:string,cover?:string,screenshots?:string[]}
+type Game={id:string,name:{uk:string,en:string},description:{uk:string,en:string},genre:string,author:string,version:string,size:number,kind?:string,cover?:string,screenshots?:string[],publisher?:string,license?:string,source_url?:string,min_system?:string,arch?:string[]}
 const base='https://ostapyrih.github.io/Arclet-Store/'
-function gameCover(g:Game){
- let src:string|undefined
- if(typeof g.cover==='string'&&g.cover){
-  try{
-   const url=new URL(g.cover,base)
-   if(url.href.startsWith(base))src=url.href
-  }catch{
-   // A malformed catalog path falls back to the default artwork.
-  }
+function mediaURL(path?:string){
+ if(!path)return undefined
+ try{
+  const url=new URL(path,base)
+  if(url.href.startsWith(base))return url.href
+ }catch{
+  // Ignore malformed catalog paths.
  }
+}
+function gameCover(g:Game){
+ const src=mediaURL(g.cover)
  return <Cover key={src} src={src}/>
 }
-const labels:Record<string,string>={import:'Import Java ME',pending:'Awaiting owner approval',queued:'Queued',running:'In progress',install:'Install',remove:'Uninstall',update:'Update'}
+const labels:Record<string,string>={import:t('Import Java ME','Імпорт Java ME'),pending:t('Awaiting owner approval','Очікує підтвердження власника'),queued:t('Queued','У черзі'),running:t('In progress','Виконується'),install:t('Install','Встановити'),remove:t('Uninstall','Видалити'),update:t('Update','Оновити')}
 const size=(n:number)=>Math.ceil(n/1024)+' KiB'
-const consoleName=(d:Device)=>`#${d.number} · ${d.owner?'Owner':'Player'}`
-const consoleStatus=(d:Device)=>`${d.online?'Online':'Offline'} · ${d.firmware?'OS '+d.firmware+' · '+size(d.free)+' free':'Waiting for console data'}`
+const consoleName=(d:Device)=>`#${d.number} · ${d.owner?t('Owner','Власник'):t('Player','Гравець')}`
+const consoleStatus=(d:Device)=>`${d.online?t('Online','Онлайн'):t('Offline','Офлайн')} · ${d.firmware?`OS ${d.firmware} · ${size(d.free)} ${t('free','вільно')}`:t('Waiting for console data','Очікуємо дані з консолі')}`
+const category=(g:Game)=>({arcade:t('Arcade','Аркада'),rpg:t('Role-playing','Рольова гра')} as Record<string,string>)[g.genre]||g.genre
 const activeJob=(j:Job)=>['pending','queued','running'].includes(j.state)
 const hasJob=(d:Device,game:string)=>d.queue.some(j=>j.game===game&&activeJob(j))
 function installOperation(d:Device,g:Game){
@@ -31,8 +34,38 @@ function installOperation(d:Device,g:Game){
 }
 async function api(op:string,body:object={}){
  const r=await fetch('/api/v1/id/'+op,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
- if(!r.ok)throw Error(r.status===409?'This game already has an active job.':'Check your session and the job queue.')
+ if(!r.ok)throw Error(r.status===409?t('This game already has an active job.','Для цієї гри вже є активне завдання.'):t('Check your session and the job queue.','Перевірте сеанс і чергу завдань.'))
  return r.json()
+}
+function ProductDetails({game:g}:{game:Game}){
+ const screenshots=Array.from(new Set(g.screenshots?.map(mediaURL).filter((url):url is string=>!!url))).slice(0,6)
+ const facts=[
+  [t('Author','Автор'),g.author],
+  [t('Publisher','Видавець'),g.publisher],
+  [t('Genre','Жанр'),category(g)],
+  [t('Version','Версія'),g.version],
+  [t('Download size','Розмір файлу'),size(g.size)],
+  [t('Game ID','ID гри'),g.id],
+  [t('Platforms','Платформи'),g.arch?.map(arch=>({esp32:'ESP32',esp32s3:'ESP32-S3',esp32c3:'ESP32-C3'}[arch]||arch)).join(', ')],
+  [t('Minimum Arclet OS','Мінімальна версія Arclet OS'),g.min_system==='0.0.0'?undefined:g.min_system],
+  [t('License','Ліцензія'),g.license],
+ ]
+ const source=/^https:\/\//i.test(g.source_url||'')?g.source_url:undefined
+ return <div className="product-details">
+  {screenshots.length>=2&&<section aria-labelledby="screenshots-title">
+   <h2 id="screenshots-title">{t('Screenshots','Скріншоти')}</h2>
+   <ul className="screenshot-gallery">{screenshots.map((src,i)=><li key={src}>
+    <a href={src} target="_blank" rel="noopener">
+     <img src={src} loading="lazy" alt={`${localized(g.name)} · ${t('Screenshot','Скріншот')} ${i+1}`}/>
+    </a>
+   </li>)}</ul>
+  </section>}
+  <section aria-labelledby="product-info-title">
+   <h2 id="product-info-title">{t('Game information','Інформація про гру')}</h2>
+   <dl>{facts.filter(([,value])=>value).map(([label,value])=><div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
+   {source&&<a href={source}>{t('Source code','Вихідний код')}</a>}
+  </section>
+ </div>
 }
 export function Companion({nick,shop=false}:{nick?:string,shop?:boolean}){
  const [games,setGames]=useState<Game[]>([])
@@ -70,7 +103,7 @@ export function Companion({nick,shop=false}:{nick?:string,shop?:boolean}){
  },[shop])
  useEffect(()=>{
   if(!nick)return
-  const load=()=>refresh().catch(()=>{if(!shop)setError('Could not refresh the console list.')})
+  const load=()=>refresh().catch(()=>{if(!shop)setError(t('Could not refresh the console list.','Не вдалося оновити список консолей.'))})
   load()
   const timer=setInterval(load,10000)
   return ()=>clearInterval(timer)
@@ -79,42 +112,42 @@ export function Companion({nick,shop=false}:{nick?:string,shop?:boolean}){
   if(!d||busy)return
   setBusy(true);setError('')
   try{await api(op,{console:d.number,...body});await refresh()}
-  catch(e){setError(e instanceof Error?e.message:'Connection unavailable')}
+  catch(e){setError(e instanceof Error?e.message:t('Connection unavailable','Немає з’єднання'))}
   finally{setBusy(false)}
  }
  function removeGame(destination:Device,game:string){
   const active=hasJob(destination,game)
   return <button disabled={busy||active} onClick={()=>{
-    if(confirm(`Uninstall ${destination.titles?.[game]||game} from console #${destination.number}? Save data will be kept.`))send('enqueue',{game,operation:'remove'})
-  }}>{active?'Queued':destination.owner?labels.remove:'Request uninstall'}</button>
+    const title=destination.titles?.[game]||game
+    if(confirm(t(`Uninstall ${title} from console #${destination.number}? Save data will be kept.`,`Видалити ${title} з консолі #${destination.number}? Збереження залишаться.`)))send('enqueue',{game,operation:'remove'})
+   }}>{active?labels.queued:destination.owner?labels.remove:t('Request uninstall','Запит на видалення')}</button>
  }
  const picker=<>
  {error&&<p role="alert">{error}</p>}
- {d&&<><label>Console<select value={d.number} onChange={e=>{select(Number(e.target.value));sessionStorage.setItem(storageKey,e.target.value)}}>{devices?.map(x=><option key={x.number} value={x.number}>{consoleName(x)}</option>)}</select></label>
+  {d&&<><label>{t('Console','Консоль')}<select value={d.number} onChange={e=>{select(Number(e.target.value));sessionStorage.setItem(storageKey,e.target.value)}}>{devices?.map(x=><option key={x.number} value={x.number}>{consoleName(x)}</option>)}</select></label>
  <p>{consoleStatus(d)}</p>
  </>}
  </>
  if(!shop)return <section className="store">
- <h1>My consoles</h1>
+  <h1>{t('My consoles','Мої консолі')}</h1>
  {picker}
- {d?<><h2>Queue{queue.length>0&&` (${queue.length})`}</h2>
- {!queue.length&&<p>No active jobs.</p>}
+  {d?<><h2>{t('Queue','Черга')}{queue.length>0&&` (${queue.length})`}</h2>
+  {!queue.length&&<p>{t('No active jobs.','Немає активних завдань.')}</p>}
  {queue.map(j=><article key={j.id}><b>{labels[j.operation]} · {j.title||d.titles?.[j.game]||j.game}</b> @{j.nick}
- <p>{labels[j.state]} {j.detail.startsWith('need:')?'Free up '+size(Number(j.detail.slice(5)))+' more':j.detail==='expired'?'The file expired after 24 hours. Upload it again.':j.detail==='download'?'Downloading':j.detail}</p>
- {d.owner&&j.state==='pending'&&<><button disabled={busy} onClick={()=>send('accept',{job:j.id})}>Approve</button><button className="link" disabled={busy} onClick={()=>send('reject',{job:j.id})}>Decline</button></>}
- {['pending','queued'].includes(j.state)&&(j.nick===nick||(d.owner&&j.state==='queued'))&&<button className="link" disabled={busy} onClick={()=>send('cancel',{job:j.id})}>Cancel</button>}
+  <p>{labels[j.state]} {j.detail.startsWith('need:')?t(`Free up ${size(Number(j.detail.slice(5)))} more`,`Звільніть ще ${size(Number(j.detail.slice(5)))}`):j.detail==='expired'?t('The file expired after 24 hours. Upload it again.','Файл прострочено через 24 години. Завантажте його знову.'):j.detail==='download'?t('Downloading','Завантаження'):j.detail}</p>
+  {d.owner&&j.state==='pending'&&<><button disabled={busy} onClick={()=>send('accept',{job:j.id})}>{t('Approve','Підтвердити')}</button><button className="link" disabled={busy} onClick={()=>send('reject',{job:j.id})}>{t('Decline','Відхилити')}</button></>}
+  {['pending','queued'].includes(j.state)&&(j.nick===nick||(d.owner&&j.state==='queued'))&&<button className="link" disabled={busy} onClick={()=>send('cancel',{job:j.id})}>{t('Cancel','Скасувати')}</button>}
  </article>)}
  <JavaImport key={d.number} number={d.number} owner={d.owner} refresh={async()=>{await refresh()}}/>
- <h2>Library</h2>
+  <h2>{t('Library','Бібліотека')}</h2>
  {Object.keys(d.games).map(id=><article key={id}>{d.titles?.[id]||id} {removeGame(d,id)}</article>)}
- {!Object.keys(d.games).length&&<p>No games installed.</p>}</>:<p>{nick?'Link a console to manage its games.':'Sign in with Arclet ID to install games.'}</p>}
+  {!Object.keys(d.games).length&&<p>{t('No games installed.','Немає встановлених ігор.')}</p>}</>:<p>{nick?t('Link a console to manage its games.','Прив’яжіть консоль, щоб керувати іграми.'):t('Sign in with Arclet ID to install games.','Увійдіть в Arclet ID, щоб встановлювати ігри.')}</p>}
  </section>
 
  const visible=games.filter(g=>(!genre||g.genre===genre)&&
-  [g.name.uk,g.name.en,g.author,g.id].join(' ').toLowerCase().includes(query.trim().toLowerCase()))
+   [g.name.uk,g.name.en,g.author,g.publisher,g.id].join(' ').toLowerCase().includes(query.trim().toLowerCase()))
  const detail=games.find(g=>hash==='#'+encodeURIComponent(g.id))
  const featured=games.find(g=>g.genre==='rpg')??games[0]
- const category=(g:Game)=>({arcade:'Arcade',rpg:'Role-playing'} as Record<string,string>)[g.genre]||g.genre
  async function queueInstall(g:Game,destination:Device){
   const operation=installOperation(destination,g)
   if(busy||!operation||hasJob(destination,g.id))return
@@ -123,9 +156,9 @@ export function Companion({nick,shop=false}:{nick?:string,shop?:boolean}){
   setBusy(true)
   try{
    await api('enqueue',{console:destination.number,game:g.id,operation})
-   setFeedback({game:g.id,text:destination.owner?`Added to the queue for console #${destination.number}.`:`Request sent to the owner of console #${destination.number}.`})
+   setFeedback({game:g.id,text:destination.owner?t(`Added to the queue for console #${destination.number}.`,`Додано до черги консолі #${destination.number}.`):t(`Request sent to the owner of console #${destination.number}.`,`Запит надіслано власнику консолі #${destination.number}.`)})
   }catch(e){
-   setFeedback({game:g.id,error:true,text:e instanceof Error?e.message:'Connection unavailable'})
+   setFeedback({game:g.id,error:true,text:e instanceof Error?e.message:t('Connection unavailable','Немає з’єднання')})
   }finally{
    await refresh().catch(()=>{})
    setBusy(false)
@@ -140,21 +173,21 @@ export function Companion({nick,shop=false}:{nick?:string,shop?:boolean}){
   setBusy(true)
   let available:Device[]
   try{available=await refresh()}
-  catch{setFeedback({game:g.id,error:true,text:'Could not refresh the console list. Try again.'});return}
+  catch{setFeedback({game:g.id,error:true,text:t('Could not refresh the console list. Try again.','Не вдалося оновити список консолей. Спробуйте знову.')});return}
   finally{setBusy(false)}
   if(available.length>1)setTarget(g)
   else if(available.length===1)await queueInstall(g,available[0])
  }
  function install(g:Game){
-  if(!nick)return <a className="cta" href={'/id/?game='+encodeURIComponent(g.id)}>Sign in to install</a>
-  if(devices?.length===0)return <a className="cta" href="/id/">Link a console</a>
+  if(!nick)return <a className="cta" href={'/id/?game='+encodeURIComponent(g.id)}>{t('Sign in to install','Увійти, щоб встановити')}</a>
+  if(devices?.length===0)return <a className="cta" href="/id/">{t('Link a console','Прив’язати консоль')}</a>
   const choices=devices?.filter(device=>installOperation(device,g))
   const available=choices?.filter(device=>!hasJob(device,g.id))
   const operation=!available||available.some(device=>installOperation(device,g)==='install')?'install':'update'
   return <>
-   {choices?.length===0?<a href="/id/">Installed ✓</a>:
+   {choices?.length===0?<a href="/id/">{t('Installed','Встановлено')} ✓</a>:
     <button disabled={busy||available?.length===0} onClick={()=>startInstall(g)}>
-     {available?.length===0?'Queued':(devices?.length===1&&!devices[0].owner?'Request · ':'')+labels[operation]}
+     {available?.length===0?labels.queued:(devices?.length===1&&!devices[0].owner?t('Request · ','Запит · '):'')+labels[operation]}
     </button>}
    {feedback?.game===g.id&&<p role={feedback.error?'alert':'status'}>{feedback.text}</p>}
   </>
@@ -163,51 +196,51 @@ export function Companion({nick,shop=false}:{nick?:string,shop?:boolean}){
   return <div className="banner">
     {gameCover(g)}
    <div className="intro">
-    <strong>{full?category(g):"Editor's pick"}</strong>
-    <h1>{g.name.en||g.name.uk}</h1>
-    <p>{g.description?.en||g.description?.uk}</p>
-    {full?<><p>{g.author} · v{g.version} · {size(g.size)}</p>{install(g)}</>:
-      <a className="cta" href={'#'+encodeURIComponent(g.id)}>About the game →</a>}
+    <strong>{full?category(g):t("Editor's pick",'Вибір редакції')}</strong>
+    <h1>{localized(g.name)}</h1>
+    <p>{localized(g.description)}</p>
+    {full?install(g):
+      <a className="cta" href={'#'+encodeURIComponent(g.id)}>{t('About the game','Про гру')} →</a>}
    </div>
   </div>
  }
  return <div className="shop">
    <dialog className="install-dialog" ref={dialog} aria-labelledby="install-title" onClose={()=>setTarget(undefined)}>
     {target&&<>
-     <h2 id="install-title">Choose a console</h2>
-     <p>{target.name.en||target.name.uk}</p>
+     <h2 id="install-title">{t('Choose a console','Виберіть консоль')}</h2>
+     <p>{localized(target.name)}</p>
      <ul>{devices?.map(device=>{
       const operation=installOperation(device,target)
       const active=hasJob(device,target.id)
       return <li key={device.number}>
        <div><strong>{consoleName(device)}</strong><small>{consoleStatus(device)}</small></div>
-       <button disabled={busy||active||!operation} aria-label={`${active?'Queued':operation?labels[operation]:'Installed'} · Console #${device.number}`} onClick={()=>queueInstall(target,device)}>
-        {active?'Queued':operation?(device.owner?'':'Request · ')+labels[operation]:'Installed ✓'}
+        <button disabled={busy||active||!operation} aria-label={`${active?labels.queued:operation?labels[operation]:t('Installed','Встановлено')} · ${t('Console','Консоль')} #${device.number}`} onClick={()=>queueInstall(target,device)}>
+         {active?labels.queued:operation?(device.owner?'':t('Request · ','Запит · '))+labels[operation]:`${t('Installed','Встановлено')} ✓`}
        </button>
       </li>
      })}</ul>
-     <button className="link" onClick={()=>dialog.current?.close()}>Cancel</button>
+     <button className="link" onClick={()=>dialog.current?.close()}>{t('Cancel','Скасувати')}</button>
     </>}
    </dialog>
-  {loading?<p>Loading the catalog…</p>:offline?<p role="alert">The catalog is unavailable. <a href="/">Try again</a></p>:
-   detail?<><a className="back" href="#">← All games</a>{banner(detail,true)}
-    {detail.screenshots?.map(src=><img key={src} src={new URL(src,base).href} alt={detail.name.en}/>)}</>:
+  {loading?<p>{t('Loading the catalog…','Завантажуємо каталог…')}</p>:offline?<p role="alert">{t('The catalog is unavailable.','Каталог недоступний.')} <a href="/">{t('Try again','Спробувати знову')}</a></p>:
+   detail?<><a className="back" href="#">← {t('All games','Усі ігри')}</a>{banner(detail,true)}
+    <ProductDetails game={detail}/></>:
    <>
     {featured&&!query&&!genre&&banner(featured)}
     <div className="filters">
-     <h2>All games</h2>
-     <input type="search" aria-label="Search games" placeholder="Title or author" value={query} onChange={e=>search(e.target.value)}/>
-     <select aria-label="Category" value={genre} onChange={e=>filter(e.target.value)}>
-      <option value="">All categories</option>
+     <h2>{t('All games','Усі ігри')}</h2>
+     <input type="search" aria-label={t('Search games','Пошук ігор')} placeholder={t('Title, author or publisher','Назва, автор або видавець')} value={query} onChange={e=>search(e.target.value)}/>
+     <select aria-label={t('Category','Категорія')} value={genre} onChange={e=>filter(e.target.value)}>
+      <option value="">{t('All categories','Усі категорії')}</option>
       {Array.from(new Map(games.map(g=>[g.genre,category(g)]))).map(([value,label])=><option key={value} value={value}>{label}</option>)}
      </select>
     </div>
-    {!visible.length&&<p>No games found.</p>}
+    {!visible.length&&<p>{t('No games found.','Ігор не знайдено.')}</p>}
     <div className="shelf">{visible.map(g=>
      <article key={g.id}>
       <a className="tile" href={'#'+encodeURIComponent(g.id)}>
         {gameCover(g)}
-       <h3>{g.name.en||g.name.uk}</h3>
+       <h3>{localized(g.name)}</h3>
       </a>
       <p>{category(g)} · {size(g.size)}</p>
       {install(g)}

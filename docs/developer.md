@@ -25,8 +25,8 @@ run `./arclet login`, confirm the terminal code in the browser, and then run
 in macOS Keychain or Linux Secret Service and only permits build uploads to
 owned projects. Revoke it with `./arclet logout` or at `/developer/cli/`.
 The one-use password flow remains available with `upload --nick DeveloperNick`.
-Owners can set the English listing and an optional Ukrainian translation, upload a cover and up to four
-screenshots, and invite other Arclet IDs to download private builds. To test
+Owners can set the English listing and an optional Ukrainian translation, upload a cover and
+2–6 distinct screenshots for review, and invite other Arclet IDs to download private builds. To test
 the downloaded build with clean, offline Studio flash, run
 `./arclet run my-game.arc --test-build`.
 

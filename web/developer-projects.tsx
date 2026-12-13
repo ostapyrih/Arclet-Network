@@ -1,5 +1,6 @@
 import {useEffect, useState} from 'react'
 import type {FormEvent, ReactNode} from 'react'
+import {t} from './language'
 
 type Project = {game:string; title:string; description:string; owned:boolean}
 type Build = {sha512:string; version:number; bytes:number; architectures:string; original_release?:boolean}
@@ -12,20 +13,25 @@ type Fields = Record<string, string | number>
 const projectURL = (game:string) => `/developer/games/${encodeURIComponent(game)}/`
 const buildURL = (game:string, hash='') => `/api/v1/developer/builds/${encodeURIComponent(game)}${hash?'/'+hash:''}`
 const assetURL = (game:string, key:string) => `/api/v1/developer/assets/${encodeURIComponent(game)}/${encodeURIComponent(key)}`
-const assetSlots = {cover:'Cover',screen1:'Screenshot 1',screen2:'Screenshot 2',screen3:'Screenshot 3',screen4:'Screenshot 4'}
+const assetSlots = {
+  cover:t('Cover','Обкладинка'),
+  ...Object.fromEntries(Array.from({length:6},(_,i)=>[`screen${i+1}`,`${t('Screenshot','Скріншот')} ${i+1}`]))
+}
 const version = (value:number) => [value>>16,value>>8&255,value&255].join('.')
-const submissionStatus = {review:'In review', changes:'Changes requested', approved:'Publishing via GitHub Actions', published:'Published'}
+const submissionStatus = {review:t('In review','На перевірці'), changes:t('Changes requested','Потрібні зміни'), approved:t('Publishing via GitHub Actions','Публікується через GitHub Actions'), published:t('Published','Опубліковано')}
 const actionsURL = (run:number|null) => `https://github.com/ostapyrih/Arclet-Store/actions/${run?`runs/${run}`:'workflows/publish.yml'}`
 
 async function project<T>(action:string, fields:Fields={}, signal?:AbortSignal):Promise<{developer?:T; reviewer?:boolean}> {
   const response = await fetch('/api/v1/id/developer', {
     method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({action,...fields}), signal
   })
-  if(response.status===409) throw Error('This action conflicts with the current state. Check the Game ID, fields, or review status.')
-  if(response.status===401||response.status===403) throw Error('You do not have access to this action.')
-  if(action==='publish'&&response.status===503) throw Error('Publishing via GitHub Actions is not configured.')
-  if(action==='publish'&&response.status===502) throw Error('GitHub did not confirm the run. Check Actions; you can retry in 5 minutes.')
-  if(!response.ok) throw Error('The Developer Console is temporarily unavailable.')
+  if(response.status===409) throw Error(action==='submit'
+    ?t('Check that the build has a newer version and the listing contains at least two different screenshots.','Перевірте, чи збірка має новішу версію, а сторінка гри містить щонайменше два різні скріншоти.')
+    :t('This action conflicts with the current state. Check the Game ID, fields, or review status.','Ця дія суперечить поточному стану. Перевірте ID гри, поля або стан перевірки.'))
+  if(response.status===401||response.status===403) throw Error(t('You do not have access to this action.','У вас немає доступу до цієї дії.'))
+  if(action==='publish'&&response.status===503) throw Error(t('Publishing via GitHub Actions is not configured.','Публікацію через GitHub Actions не налаштовано.'))
+  if(action==='publish'&&response.status===502) throw Error(t('GitHub did not confirm the run. Check Actions; you can retry in 5 minutes.','GitHub не підтвердив запуск. Перевірте Actions; повторити можна за 5 хвилин.'))
+  if(!response.ok) throw Error(t('The Developer Console is temporarily unavailable.','Кабінет розробника тимчасово недоступний.'))
   return response.json()
 }
 
@@ -44,10 +50,12 @@ export function DeveloperProjects({game,usage}:{game:string;usage:ReactNode}) {
   const analytics=path==='/developer/usage/'
   const creating=path==='/developer/new/'
   const view=new URLSearchParams(location.search).get('view')
+  const screenshotCount=new Set(Object.entries(detail?.assets||{})
+    .filter(([slot])=>/^screen[1-6]$/.test(slot)).map(([,image])=>image)).size
 
   useEffect(()=>{
     const ctrl=new AbortController()
-    const failed=(reason:unknown)=>{if(!ctrl.signal.aborted)setError(reason instanceof Error?reason.message:'Connection unavailable.')}
+    const failed=(reason:unknown)=>{if(!ctrl.signal.aborted)setError(reason instanceof Error?reason.message:t('Connection unavailable.','Немає з’єднання.'))}
     if(review){
       project<Review[]>('queue',{},ctrl.signal).then(data=>{
         if(!ctrl.signal.aborted){
@@ -70,7 +78,7 @@ export function DeveloperProjects({game,usage}:{game:string;usage:ReactNode}) {
     return ()=>ctrl.abort()
   },[game,review,view,revision])
 
-  async function perform(action:()=>Promise<void>, message='Saved.') {
+  async function perform(action:()=>Promise<void>, message=t('Saved.','Збережено.')) {
     if(busy)return
     setBusy(true)
     setError('')
@@ -80,7 +88,7 @@ export function DeveloperProjects({game,usage}:{game:string;usage:ReactNode}) {
       setInfo(message)
       setRevision(n=>n+1)
     }catch(reason){
-      setError(reason instanceof Error?reason.message:'Connection unavailable.')
+      setError(reason instanceof Error?reason.message:t('Connection unavailable.','Немає з’єднання.'))
     }finally{
       setBusy(false)
     }
@@ -98,7 +106,7 @@ export function DeveloperProjects({game,usage}:{game:string;usage:ReactNode}) {
       const bytes = new TextEncoder()
       if(bytes.encode(values.text.trim()).length>96||bytes.encode(values.titleEN.trim()).length>96||
         bytes.encode(values.detail.trim()).length>4000||bytes.encode(values.descriptionEN.trim()).length>4000){
-        throw Error('Shorten the title or description.')
+        throw Error(t('Shorten the title or description.','Скоротіть назву або опис.'))
       }
       await project(editing?'edit':'create',{game:id,...values})
       if(!editing)location.assign(projectURL(id))
@@ -110,14 +118,14 @@ export function DeveloperProjects({game,usage}:{game:string;usage:ReactNode}) {
     const form=event.currentTarget
     const file=new FormData(form).get('build')
     if(!(file instanceof File)||!file.size){
-      setError('Choose a nonempty .arc file.')
+      setError(t('Choose a nonempty .arc file.','Виберіть непорожній файл .arc.'))
       return
     }
     void perform(async()=>{
       const response=await fetch(buildURL(game),{method:'POST',headers:{'Content-Type':'application/octet-stream'},body:file})
       if(!response.ok)throw Error((await response.text()).trim())
       form.reset()
-    },'Build uploaded.')
+    },t('Build uploaded.','Збірку завантажено.'))
   }
 
   function uploadAsset(event:FormEvent<HTMLFormElement>){
@@ -126,7 +134,7 @@ export function DeveloperProjects({game,usage}:{game:string;usage:ReactNode}) {
     const fields=new FormData(form)
     const file=fields.get('image')
     if(!(file instanceof File)||!file.size||file.size>1024*1024){
-      setError('Choose a PNG or JPEG file up to 1 MiB.')
+      setError(t('Choose a PNG or JPEG file up to 1 MiB.','Виберіть файл PNG або JPEG до 1 МіБ.'))
       return
     }
     void perform(async()=>{
@@ -135,27 +143,27 @@ export function DeveloperProjects({game,usage}:{game:string;usage:ReactNode}) {
       })
       if(!response.ok)throw Error((await response.text()).trim())
       form.reset()
-    },'Image saved.')
+    },t('Image saved.','Зображення збережено.'))
   }
 
   const status=<>{error&&<p className="dev-notice" role="alert">{error}</p>}{info&&<p className="dev-notice" role="status">{info}</p>}</>
-  const home=<a className="dev-back" href="/developer/">← Projects</a>
-  const toolbar=<nav className="dev-nav" aria-label="Developer Console">
-    <a href="/developer/" aria-current={!analytics?'page':undefined}>Projects</a>
-    <a href="/developer/usage/" aria-current={analytics?'page':undefined}>Analytics</a>
-    {reviewer&&<a href="/developer/review/">Review queue</a>}
-    <a href="/developer/cli/">CLI access</a>
+  const home=<a className="dev-back" href="/developer/">← {t('Projects','Проєкти')}</a>
+  const toolbar=<nav className="dev-nav" aria-label={t('Developer Console','Кабінет розробника')}>
+    <a href="/developer/" aria-current={!analytics?'page':undefined}>{t('Projects','Проєкти')}</a>
+    <a href="/developer/usage/" aria-current={analytics?'page':undefined}>{t('Analytics','Аналітика')}</a>
+    {reviewer&&<a href="/developer/review/">{t('Review queue','Черга перевірки')}</a>}
+    <a href="/developer/cli/">{t('CLI access','Доступ CLI')}</a>
   </nav>
   if(analytics)return <>{toolbar}{usage}</>
   if(review)return <div className="dev-panel">
     {home}
     <header className="dev-heading">
-      <h2>Review queue</h2>
-      <button className="dev-secondary" onClick={()=>setRevision(n=>n+1)}>Refresh</button>
+      <h2>{t('Review queue','Черга перевірки')}</h2>
+      <button className="dev-secondary" onClick={()=>setRevision(n=>n+1)}>{t('Refresh','Оновити')}</button>
     </header>
     {status}
-    {!loaded&&!error&&<p>Loading…</p>}
-    {loaded&&!queue.length&&!error&&<p>No submissions to review.</p>}
+    {!loaded&&!error&&<p>{t('Loading…','Завантаження…')}</p>}
+    {loaded&&!queue.length&&!error&&<p>{t('No submissions to review.','Немає заявок на перевірку.')}</p>}
     {queue.map(item=><article className="dev-review" key={item.id}>
       <h3>{item.title_en||item.title} · {version(item.version)}</h3>
       <p>{item.project} · {item.nick} · {item.architectures}</p>
@@ -166,37 +174,41 @@ export function DeveloperProjects({game,usage}:{game:string;usage:ReactNode}) {
         {Object.entries(assetSlots).map(([slot,label])=>item.assets[slot]&&
           <img key={slot} src={assetURL(item.project,item.assets[slot])} alt={label}/>)}
       </div>
-      <p><a href={buildURL(item.project,item.sha512)}>Download build</a></p>
-      <p>Test in Studio: <code>{`./arclet run ${item.project}.arc --test-build`}</code></p>
+      <p><a href={buildURL(item.project,item.sha512)}>{t('Download build','Завантажити збірку')}</a></p>
+      <p>{t('Test in Studio:','Тестування у Studio:')} <code>{`./arclet run ${item.project}.arc --test-build`}</code></p>
       {item.status==='review'&&<form onSubmit={event=>{
         event.preventDefault()
         const comment=String(new FormData(event.currentTarget).get('comment'))
-        void perform(async()=>{await project('changes',{job:item.id,detail:comment})},'Changes requested.')
+        void perform(async()=>{await project('changes',{job:item.id,detail:comment})},t('Changes requested.','Зміни запитано.'))
       }}>
-        <label>Review feedback <textarea name="comment" maxLength={500} required/></label>
-        <button disabled={busy}>Request changes</button>
+        <label>{t('Review feedback','Коментар до перевірки')} <textarea name="comment" maxLength={500} required/></label>
+        <button disabled={busy}>{t('Request changes','Запросити зміни')}</button>
       </form>}
       {item.status==='approved'&&<p><a href={actionsURL(item.workflow_run)}>
-        {item.workflow_failed?'Publish failed — see GitHub Actions logs':'View status in GitHub Actions'}
+        {item.workflow_failed?t('Publish failed — see GitHub Actions logs','Не вдалося опублікувати — перегляньте журнали GitHub Actions'):t('View status in GitHub Actions','Переглянути стан у GitHub Actions')}
       </a></p>}
       <button disabled={busy||(item.status==='approved'&&!item.workflow_failed&&
         (item.workflow_run!==null||!!item.dispatch_at&&Date.now()-Date.parse(item.dispatch_at)<300_000))}
-        onClick={()=>void perform(async()=>{await project('publish',{job:item.id})},'Release sent to GitHub Actions.')}>
-        {item.status==='review'?'Publish to Store':'Retry publishing'}
+        onClick={()=>void perform(async()=>{await project('publish',{job:item.id})},t('Release sent to GitHub Actions.','Випуск надіслано в GitHub Actions.'))}>
+        {item.status==='review'?t('Publish to Store','Опублікувати в магазині'):t('Retry publishing','Повторити публікацію')}
       </button>
     </article>)}
   </div>
   if(game){
-    if(!loaded)return <div className="dev-panel">{home}{status}{!error&&<p>Loading project…</p>}</div>
+    if(!loaded)return <div className="dev-panel">{home}{status}{!error&&<p>{t('Loading project…','Завантаження проєкту…')}</p>}</div>
     const entry=projects.find(p=>p.game===game)
     const tab=!entry||view==='usage'?'usage':entry.owned&&(view==='listing'||view==='access')?view:'builds'
-    const tabs=entry?.owned?[['builds','Builds'],['listing','Store listing'],['access','Testers'],['usage','Analytics']]:[['builds','Builds'],['usage','Analytics']]
+    const tabs=[
+      ['builds',t('Builds','Збірки')],
+      ...(entry?.owned?[['listing',t('Store listing','Сторінка в магазині')],['access',t('Testers','Тестувальники')]]:[]),
+      ['usage',t('Analytics','Аналітика')]
+    ]
     return <>
       <header className="dev-panel dev-project-heading">
         {home}
         <h2>{entry?.title||game}</h2>
-        {entry&&<p className="dev-id">{game} · {entry.owned?'Project owner':'Tester'}</p>}
-        {entry&&<nav className="dev-nav" aria-label="Project sections">
+        {entry&&<p className="dev-id">{game} · {entry.owned?t('Project owner','Власник проєкту'):t('Tester','Тестувальник')}</p>}
+        {entry&&<nav className="dev-nav" aria-label={t('Project sections','Розділи проєкту')}>
           {tabs.map(([id,label])=><a key={id} href={projectURL(game)+(id==='builds'?'':`?view=${id}`)}
             aria-current={tab===id?'page':undefined}>{label}</a>)}
         </nav>}
@@ -204,99 +216,102 @@ export function DeveloperProjects({game,usage}:{game:string;usage:ReactNode}) {
       {status}
       {tab==='usage'?usage:detail&&<div className="dev-panel">
       {tab==='listing'&&<>
-      <h3>Store listing</h3>
-      <p>These changes go live when the next build is reviewed and published.</p>
+       <h3>{t('Store listing','Сторінка в магазині')}</h3>
+       <p>{t('These changes go live when the next build is reviewed and published.','Зміни з’являться після перевірки й публікації наступної збірки.')}</p>
       <form className="dev-form" onSubmit={event=>save(event,true)}>
         <div className="dev-fields"><div>
-        <label>English title <input name="title_en" defaultValue={detail.title_en||detail.title} required maxLength={96}/></label>
-        <label>English description <textarea name="description_en" defaultValue={detail.description_en} maxLength={4000}/></label>
+        <label>{t('English title','Назва англійською')} <input name="title_en" lang="en" defaultValue={detail.title_en||detail.title} required maxLength={96}/></label>
+        <label>{t('English description','Опис англійською')} <textarea name="description_en" lang="en" defaultValue={detail.description_en} maxLength={4000}/></label>
         </div><div>
-        <label>Ukrainian title (optional) <input name="title" lang="uk" defaultValue={detail.title} maxLength={96}/></label>
-        <label>Ukrainian description (optional) <textarea name="description" lang="uk" defaultValue={detail.description} maxLength={4000}/></label>
+        <label>{t('Ukrainian title (optional)','Назва українською (необов’язково)')} <input name="title" lang="uk" defaultValue={detail.title} maxLength={96}/></label>
+        <label>{t('Ukrainian description (optional)','Опис українською (необов’язково)')} <textarea name="description" lang="uk" defaultValue={detail.description} maxLength={4000}/></label>
         </div></div>
-        <button disabled={busy}>Save listing</button>
+        <button disabled={busy}>{t('Save listing','Зберегти сторінку')}</button>
       </form>
-      <h3>Images</h3>
+       <h3>{t('Images','Зображення')}</h3>
+       <p>{t('Add 2–6 different screenshots for the gallery. The cover is separate.','Додайте 2–6 різних скріншотів для галереї. Обкладинка завантажується окремо.')} ({screenshotCount}/6)</p>
       <div className="developer-images">
         {Object.entries(assetSlots).map(([slot,label])=>detail.assets[slot]&&<figure key={slot}>
           <img src={assetURL(game,detail.assets[slot])} alt={label}/>
           <figcaption>{label}</figcaption>
           {detail.owned&&<button disabled={busy} onClick={()=>void perform(async()=>{
             await project('removeAsset',{game,code:slot})
-          })}>Remove</button>}
+          })}>{t('Remove','Видалити')}</button>}
         </figure>)}
       </div>
       <form className="dev-form" onSubmit={uploadAsset}>
-        <label>Image slot <select name="slot">{Object.entries(assetSlots).map(([slot,label])=>
+        <label>{t('Image slot','Місце для зображення')} <select name="slot">{Object.entries(assetSlots).map(([slot,label])=>
           <option key={slot} value={slot}>{label}</option>)}</select></label>
-        <label>PNG or JPEG <input type="file" name="image" accept="image/png,image/jpeg" required/></label>
-        <button disabled={busy}>Upload image</button>
+        <label>{t('PNG or JPEG','PNG або JPEG')} <input type="file" name="image" accept="image/png,image/jpeg" required/></label>
+        <button disabled={busy}>{t('Upload image','Завантажити зображення')}</button>
       </form>
       </>}
       {tab==='builds'&&<>
-      <h3>Builds</h3>
+       <h3>{t('Builds','Збірки')}</h3>
       {detail.owned&&<form className="dev-form" onSubmit={upload}>
-        <label>.arc file <input type="file" name="build" accept=".arc" required/></label>
-        <button disabled={busy}>Upload build</button>
+         <label>{t('.arc file','Файл .arc')} <input type="file" name="build" accept=".arc" required/></label>
+         <button disabled={busy}>{t('Upload build','Завантажити збірку')}</button>
       </form>}
-      <details className="dev-help"><summary>SDK and Studio commands</summary>
+       <details className="dev-help"><summary>{t('SDK and Studio commands','Команди SDK та Studio')}</summary>
         {detail.owned&&<code>{`./arclet login\n./arclet upload games/${game}`}</code>}
         <code>{`./arclet run ${game}.arc --test-build`}</code>
       </details>
-      {!detail.builds.length&&<p>No builds yet.</p>}
+       {!detail.builds.length&&<p>{t('No builds yet.','Збірок ще немає.')}</p>}
+       {detail.owned&&detail.builds.some(build=>!build.original_release)&&screenshotCount<2&&
+         <p><a href={`${projectURL(game)}?view=listing`}>{t('Add at least two different screenshots in Store listing before submitting.','Перед поданням додайте щонайменше два різні скріншоти на вкладці «Сторінка в магазині».')}</a></p>}
       {detail.builds.map(build=><div className="usage-game" key={build.sha512}>
         <strong>{version(build.version)}</strong><span>{build.architectures}</span>
-        {build.original_release&&<a href={`/#${encodeURIComponent(game)}`}>Original Store release</a>}
-        <a href={buildURL(game,build.sha512)}>Download</a>
-        {detail.owned&&!build.original_release&&<button disabled={busy||detail.submissions.some(s=>s.status==='review'||s.status==='approved')}
-           onClick={()=>void perform(async()=>{await project('submit',{game,code:build.sha512})},'Build submitted for review.')}>Submit for review</button>}
+         {build.original_release&&<a href={`/#${encodeURIComponent(game)}`}>{t('Original Store release','Початковий випуск у магазині')}</a>}
+         <a href={buildURL(game,build.sha512)}>{t('Download','Завантажити')}</a>
+         {detail.owned&&!build.original_release&&<button disabled={busy||screenshotCount<2||detail.submissions.some(s=>s.status==='review'||s.status==='approved')}
+            onClick={()=>void perform(async()=>{await project('submit',{game,code:build.sha512})},t('Build submitted for review.','Збірку подано на перевірку.'))}>{t('Submit for review','Подати на перевірку')}</button>}
       </div>)}
        {detail.owned&&detail.submissions.length>0&&<>
-         <header className="dev-heading"><h3>Review submissions</h3>
-           <button className="dev-secondary" onClick={()=>setRevision(n=>n+1)}>Refresh</button></header>
-        {detail.submissions.map(s=><p key={s.id}>Submission #{s.id}: {s.status==='approved'&&s.workflow_failed?'Publishing failed':submissionStatus[s.status]}{s.comment&&` — ${s.comment}`}
-          {s.status==='published'&&s.wasm_registered!==null&&` · WASM: ${s.wasm_registered?'registered':'registration pending'}`}</p>)}
+         <header className="dev-heading"><h3>{t('Review submissions','Заявки на перевірку')}</h3>
+           <button className="dev-secondary" onClick={()=>setRevision(n=>n+1)}>{t('Refresh','Оновити')}</button></header>
+        {detail.submissions.map(s=><p key={s.id}>{t('Submission','Заявка')} #{s.id}: {s.status==='approved'&&s.workflow_failed?t('Publishing failed','Помилка публікації'):submissionStatus[s.status]}{s.comment&&` — ${s.comment}`}
+          {s.status==='published'&&s.wasm_registered!==null&&` · WASM: ${s.wasm_registered?t('registered','зареєстровано'):t('registration pending','очікує реєстрації')}`}</p>)}
        </>}
        </>}
-       {tab==='access'&&<><h3>Testers</h3>
-         <p>Invited players can download private builds.</p>
+       {tab==='access'&&<><h3>{t('Testers','Тестувальники')}</h3>
+         <p>{t('Invited players can download private builds.','Запрошені гравці можуть завантажувати приватні збірки.')}</p>
          <form className="dev-form" onSubmit={event=>{
           event.preventDefault()
           const text=String(new FormData(event.currentTarget).get('nick'))
           void perform(async()=>{await project('invite',{game,text})})
         }}>
           <label>Arclet ID <input name="nick" required maxLength={20}/></label>
-           <button disabled={busy}>Invite</button>
+           <button disabled={busy}>{t('Invite','Запросити')}</button>
          </form>
-         {!detail.testers.length&&<p>No testers invited yet.</p>}
+         {!detail.testers.length&&<p>{t('No testers invited yet.','Поки нікого не запрошено.')}</p>}
          {detail.testers.map(text=><p key={text}>{text} <button disabled={busy}
-           className="dev-secondary" onClick={()=>void perform(async()=>{await project('uninvite',{game,text})})}>Remove access</button></p>)}
+           className="dev-secondary" onClick={()=>void perform(async()=>{await project('uninvite',{game,text})})}>{t('Remove access','Відкликати доступ')}</button></p>)}
        </>}
     </div>}
     </>
   }
   if(creating)return <div className="dev-panel">
     {home}
-    <h2>New project</h2>
+    <h2>{t('New project','Новий проєкт')}</h2>
     {status}
     <form className="dev-form" onSubmit={event=>save(event,false)}>
-        <label>English title <input name="title_en" required maxLength={96}/></label>
-        <label>English description (optional) <textarea name="description_en" maxLength={4000}/></label>
-        <label>Game ID <input name="game" required maxLength={27} pattern={'[a-z0-9][a-z0-9_\\-]{0,26}'}/></label>
-        <button disabled={busy}>Create project</button>
+        <label>{t('English title','Назва англійською')} <input name="title_en" lang="en" required maxLength={96}/></label>
+        <label>{t('English description (optional)','Опис англійською (необов’язково)')} <textarea name="description_en" lang="en" maxLength={4000}/></label>
+        <label>{t('Game ID','ID гри')} <input name="game" required maxLength={27} pattern={'[a-z0-9][a-z0-9_\\-]{0,26}'}/></label>
+        <button disabled={busy}>{t('Create project','Створити проєкт')}</button>
       </form>
     </div>
   return <>
     {toolbar}
     <div className="dev-panel">
-      <header className="dev-heading"><h2>Your projects</h2><a className="cta" href="/developer/new/">New project</a></header>
+      <header className="dev-heading"><h2>{t('Your projects','Ваші проєкти')}</h2><a className="cta" href="/developer/new/">{t('New project','Новий проєкт')}</a></header>
       {status}
-      {!loaded&&!error&&<p>Loading…</p>}
-      {loaded&&!projects.length&&<div className="dev-empty"><h3>No projects yet</h3>
-        <p>Create a project, upload a private build, and submit it for review when it is ready.</p>
+      {!loaded&&!error&&<p>{t('Loading…','Завантаження…')}</p>}
+      {loaded&&!projects.length&&<div className="dev-empty"><h3>{t('No projects yet','Проєктів ще немає')}</h3>
+        <p>{t('Create a project, upload a private build, and submit it for review when it is ready.','Створіть проєкт, завантажте приватну збірку й подайте її на перевірку, коли вона буде готова.')}</p>
       </div>}
       <div className="dev-cards">{projects.map(p=><a key={p.game} href={projectURL(p.game)}>
-        <strong>{p.title}</strong><span className="dev-id">{p.game}</span><small>{p.owned?'Owner':'Tester'}</small>
+        <strong>{p.title}</strong><span className="dev-id">{p.game}</span><small>{p.owned?t('Owner','Власник'):t('Tester','Тестувальник')}</small>
       </a>)}</div>
     </div>
   </>

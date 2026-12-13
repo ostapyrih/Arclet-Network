@@ -104,7 +104,9 @@ func developerProject(ctx context.Context, tx *sql.Tx, uid int64, in request, ou
 		err = tx.QueryRowContext(ctx, `INSERT INTO developer_submissions(project,sha512,title,description,title_en,description_en,assets)
 		 SELECT p.game,b.sha512,p.title,p.description,p.title_en,p.description_en,p.assets
 		  FROM developer_projects p JOIN developer_builds b ON b.project=p.game
-		 WHERE p.game=$1 AND p.owner_id=$2 AND b.sha512=$3 AND b.version>$4 AND NOT EXISTS(
+		 WHERE p.game=$1 AND p.owner_id=$2 AND b.sha512=$3 AND b.version>$4
+		  AND (SELECT count(DISTINCT value) FROM jsonb_each_text(p.assets)
+		       WHERE key ~ '^screen[1-6]$')>=2 AND NOT EXISTS(
 		  SELECT FROM developer_submissions s JOIN developer_builds old ON old.project=s.project AND old.sha512=s.sha512
 		  WHERE s.project=p.game AND s.status='published' AND old.version>=b.version) RETURNING id`,
 			in.Game, uid, in.Code, legacyVersion(in.Game)).Scan(&id)
@@ -133,7 +135,8 @@ func developerProject(ctx context.Context, tx *sql.Tx, uid int64, in request, ou
 		 WHERE id=$1 AND (status='review' OR status='approved' AND
 		  (workflow_failed OR workflow_run IS NULL AND dispatch_at<now()-interval '5 minutes'))
 		 RETURNING json_build_object('id',id,'game',project,'sha512',sha512,'title',title,'description',description,
-		  'title_en',title_en,'description_en',description_en,'assets',assets)`,
+		  'title_en',title_en,'description_en',description_en,'assets',assets,'publisher',
+		  (SELECT a.nick FROM developer_projects p JOIN accounts a ON a.id=p.owner_id WHERE p.game=developer_submissions.project))`,
 			in.Job, uid).Scan(&data)
 		if err == sql.ErrNoRows {
 			return errConflict

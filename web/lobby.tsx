@@ -1,4 +1,5 @@
 import {useEffect,useRef,useState} from 'react'
+import {t} from './language'
 
 type Room={code:string,game:string,version:number,host:boolean,public:boolean,started:boolean}
 type Member={nick:string,state:string}
@@ -9,7 +10,7 @@ const version=(v:number)=>[v>>16,(v>>8)&255,v&255].join('.')
 
 async function post(op:string,data:object){
  const r=await fetch('/api/v1/id/'+op,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)})
- if(!r.ok)throw Error(r.status===409?'Check the code, game version, and open slots. The room may already be closed.':'Could not update the lobby. Check your connection and session.')
+ if(!r.ok)throw Error(r.status===409?t('Check the code, game version, and open slots. The room may already be closed.','Перевірте код, версію гри й наявність вільних місць. Кімната вже могла закритися.'):t('Could not update the lobby. Check your connection and session.','Не вдалося оновити лобі. Перевірте з’єднання й сеанс.'))
  return r.json()
 }
 
@@ -71,27 +72,27 @@ export function Lobby({me,peer,invite,onInvite}:{me:string,peer:string,invite?:I
   }catch(e){warn(String(e))}finally{revision.current++;lock(false)}
  }
  return <details ref={panel} className="lobby">
-  <summary>Online lobby {room?.code}</summary>
+  <summary>{t('Online lobby','Онлайн-лобі')} {room?.code}</summary>
   {error&&<p role="alert">{error}</p>}
-  {room?<><p>{room.game} · {version(room.version)} · {room.public?'Matchmaking':'Private room'}</p>
+  {room?<><p>{room.game} · {version(room.version)} · {room.public?t('Matchmaking','Пошук гравців'):t('Private room','Приватна кімната')}</p>
    <code>{room.code}</code>
-   {members.map(m=><div key={m.nick}>@{m.nick} · {m.state==='ready'?'Ready':'Waiting'}</div>)}
-   {room.started?<p>The lobby is closed to new players. Everyone is ready for the match.</p>:<>
-    <button disabled={busy} onClick={()=>act(ready?'unready':'ready')}>{ready?'Mark as not ready':'Ready up'}</button>
-    {room.host&&<button disabled={busy||members.length<2||members.some(m=>m.state!=='ready')} onClick={()=>act('start')}>Start match</button>}
-    {peer!==me&&<button disabled={busy} onClick={()=>act('invite')}>Invite @{peer} to the lobby</button>}
-    {sent&&<small>Invitation sent to @{sent}</small>}
+   {members.map(m=><div key={m.nick}>@{m.nick} · {m.state==='ready'?t('Ready','Готовий'):t('Waiting','Очікує')}</div>)}
+   {room.started?<p>{t('The lobby is closed to new players. Everyone is ready for the match.','Лобі закрито для нових гравців. Усі готові до матчу.')}</p>:<>
+    <button disabled={busy} onClick={()=>act(ready?'unready':'ready')}>{ready?t('Mark as not ready','Скасувати готовність'):t('Ready up','Підтвердити готовність')}</button>
+    {room.host&&<button disabled={busy||members.length<2||members.some(m=>m.state!=='ready')} onClick={()=>act('start')}>{t('Start match','Почати матч')}</button>}
+    {peer!==me&&<button disabled={busy} onClick={()=>act('invite')}>{t(`Invite @${peer} to the lobby`,`Запросити @${peer} до лобі`)}</button>}
+    {sent&&<small>{t('Invitation sent to','Запрошення надіслано')} @{sent}</small>}
    </>}
-   <button className="link" disabled={busy} onClick={()=>act('leave')}>{room.host||room.started?'Close room':'Leave room'}</button>
-  </>:games.length?<><label>Game on your console<select value={choice} onChange={e=>select(Number(e.target.value))}>
-   {choice<0&&<option value={-1}>Install {invite?.game} on your console</option>}
+   <button className="link" disabled={busy} onClick={()=>act('leave')}>{room.host||room.started?t('Close room','Закрити кімнату'):t('Leave room','Вийти з кімнати')}</button>
+  </>:games.length?<><label>{t('Game on your console','Гра на вашій консолі')}<select value={choice} onChange={e=>select(Number(e.target.value))}>
+   {choice<0&&<option value={-1}>{t(`Install ${invite?.game} on your console`,`Встановіть ${invite?.game} на консолі`)}</option>}
    {games.map((g,i)=><option key={i} value={i}>{g.game} · {version(g.version)}</option>)}
   </select></label>
-  {peer!==me&&<button disabled={busy||choice<0} onClick={()=>act('invite')}>Create room and invite @{peer}</button>}
-  <button disabled={busy||choice<0} onClick={()=>act('create')}>Create private room</button>
-  <button disabled={busy||choice<0} onClick={()=>act('quick')}>Find opponents</button>
-  <input aria-label="Room code" placeholder="Room code" maxLength={8} value={code} onChange={e=>type(e.target.value)}/>
-  <button disabled={busy||choice<0||code.length!==8} onClick={()=>act('join')}>Join with code</button>
-  </>:<p>Link a console with the game installed, then refresh this page.</p>}
+  {peer!==me&&<button disabled={busy||choice<0} onClick={()=>act('invite')}>{t('Create room and invite','Створити кімнату й запросити')} @{peer}</button>}
+  <button disabled={busy||choice<0} onClick={()=>act('create')}>{t('Create private room','Створити приватну кімнату')}</button>
+  <button disabled={busy||choice<0} onClick={()=>act('quick')}>{t('Find opponents','Знайти суперників')}</button>
+  <input aria-label={t('Room code','Код кімнати')} placeholder={t('Room code','Код кімнати')} maxLength={8} value={code} onChange={e=>type(e.target.value)}/>
+  <button disabled={busy||choice<0||code.length!==8} onClick={()=>act('join')}>{t('Join with code','Приєднатися за кодом')}</button>
+  </>:<p>{t('Link a console with the game installed, then refresh this page.','Прив’яжіть консоль зі встановленою грою та оновіть сторінку.')}</p>}
  </details>
 }

@@ -14,7 +14,7 @@ import (
 	"strings"
 )
 
-var assetSlot = regexp.MustCompile(`^(cover|screen[1-4])$`)
+var assetSlot = regexp.MustCompile(`^(cover|screen[1-6])$`)
 var assetName = regexp.MustCompile(`^[a-f0-9]{128}\.(png|jpeg)$`)
 
 func developerAssets(db *sql.DB, slots chan struct{}) http.Handler {
@@ -64,8 +64,7 @@ func developerAssets(db *sql.DB, slots chan struct{}) http.Handler {
 		select {
 		case slots <- struct{}{}:
 			defer func() { <-slots }()
-		default:
-			http.Error(w, "build storage busy; retry shortly", http.StatusTooManyRequests)
+		case <-ctx.Done():
 			return
 		}
 		path := "/contents/assets/" + game + "/"

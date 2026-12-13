@@ -2,20 +2,21 @@ import {Developer} from './developer'
 import {DeveloperCLI} from './developer-cli'
 import {Social} from './social'
 import {Companion} from "./companion"
+import {language, setLanguage, t} from './language'
 import {useEffect, useState, FormEvent} from 'react'
 import {createRoot} from 'react-dom/client'
 import './app.css'
 
 type Account = {nick: string; recovery?: string}
-const labels = {login:'Sign in', register:'Create an Arclet ID', recover:'Recover account', approve:'Confirm code', logout:'Sign out'}
+const labels = {login:t('Sign in','Увійти'), register:t('Create an Arclet ID','Створити Arclet ID'), recover:t('Recover account','Відновити обліковий запис'), approve:t('Confirm code','Підтвердити код'), logout:t('Sign out','Вийти')}
 type Mode = keyof typeof labels
 async function request(op:Mode|'me', body:Record<string,string>={}):Promise<Account> {
   const res = await fetch('/api/v1/id/'+op, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)})
   if (!res.ok) {
-    if(res.status===409) throw Error('That username is already taken.')
-    if(res.status===429) throw Error('Too many attempts. Try again in a minute.')
-    if(res.status===401) throw Error(op==='approve'?'The code is invalid or the session has expired.':'Check your username, password, and recovery code.')
-    throw Error('The service is temporarily unavailable.')
+    if(res.status===409) throw Error(t('That username is already taken.','Це ім’я користувача вже зайняте.'))
+    if(res.status===429) throw Error(t('Too many attempts. Try again in a minute.','Забагато спроб. Спробуйте за хвилину.'))
+    if(res.status===401) throw Error(op==='approve'?t('The code is invalid or the session has expired.','Код недійсний або сеанс завершився.'):t('Check your username, password, and recovery code.','Перевірте ім’я користувача, пароль і код відновлення.'))
+    throw Error(t('The service is temporarily unavailable.','Сервіс тимчасово недоступний.'))
   }
   return res.json()
 }
@@ -26,7 +27,11 @@ const social=location.pathname==='/social/'
 const shop=location.pathname==='/'
 const game=new URLSearchParams(location.search).get('game')
 const back=game?'/#'+encodeURIComponent(game):'/'
-document.title=developer?'Developer Console · Arclet':shop?'Arclet Store':social?'Profile · Arclet':'Consoles · Arclet'
+const developerTitle=t('Developer Console','Кабінет розробника')
+const profileTitle=t('Profile','Профіль')
+const consolesTitle=t('Consoles','Консолі')
+document.documentElement.lang=language
+document.title=shop?'Arclet Store':`${developer?developerTitle:social?profileTitle:consolesTitle} · Arclet`
 function App(){
   const [mode,setMode]=useState<Mode>('login')
   const [user,setUser]=useState<Account>()
@@ -50,49 +55,53 @@ function App(){
       if(op==='logout'){setUser(undefined);change('login')}
       else if(op==='approve'){setDone(true)}
       else {setUser(data);change('approve')}
-    }catch(error){setMessage(error instanceof Error?error.message:'Connection unavailable')}
+    }catch(error){setMessage(error instanceof Error?error.message:t('Connection unavailable','Немає з’єднання'))}
     finally{setBusy(false)}
   }
   return <>
     <header className="site-header">
       <a className="brand" href="/"><svg width="40" height="32" viewBox="0 0 10 8" aria-hidden="true"><path fill="currentColor" fillRule="evenodd" d="M3 0h4v1h1v2h1v2h1v3H7V6H3v2H0V5h1V3h1V1h1zM4 3v2h2V3z"/></svg>Arclet <span>Store</span></a>
-      <nav className="site-nav" aria-label="Main navigation">
-        <a href={shop?'/':back} aria-current={shop?'page':undefined}>Store</a>
-        <a href="/social/" aria-current={social?'page':undefined}>Profile</a>
-        <a href="/id/" aria-current={!developer&&!shop&&!social?'page':undefined}>Consoles</a>
-        <a href="/developer/" aria-current={developer?'page':undefined}>Developers</a>
-      </nav>
+       <nav className="site-nav" aria-label={t('Main navigation','Головна навігація')}>
+         <a href={shop?'/':back} aria-current={shop?'page':undefined}>{t('Store','Магазин')}</a>
+         <a href="/social/" aria-current={social?'page':undefined}>{profileTitle}</a>
+         <a href="/id/" aria-current={!developer&&!shop&&!social?'page':undefined}>{consolesTitle}</a>
+         <a href="/developer/" aria-current={developer?'page':undefined}>{t('Developers','Розробникам')}</a>
+       </nav>
+       <select className="site-language" aria-label={t('Website language','Мова сайту')} value={language} onChange={event=>setLanguage(event.target.value)}>
+         <option value="en" lang="en">English</option>
+         <option value="uk" lang="uk">Українська</option>
+       </select>
     </header>
     {(developer||social)&&user&&!user.recovery?<div className="profile-page">
-      <div className="profile-heading"><h1>{developer?'Developer Console':'Profile'}</h1><button className="link" disabled={busy} onClick={()=>submit('logout')}>Sign out</button></div>
+       <div className="profile-heading"><h1>{developer?developerTitle:profileTitle}</h1><button className="link" disabled={busy} onClick={()=>submit('logout')}>{labels.logout}</button></div>
       {message&&<p role="alert">{message}</p>}
       {cli?<DeveloperCLI key={user.nick} nick={user.nick}/>:developer?<Developer key={user.nick}/>:<Social key={user.nick} me={user.nick}/>}
     </div>:shop?<Companion key={user?.nick} nick={user?.nick} shop/>:<div className="identity">
     <section>
-      {user && <div className="account">@{user.nick}<button className="link" disabled={busy} onClick={()=>submit('logout')}>Sign out</button></div>}
+       {user && <div className="account">@{user.nick}<button className="link" disabled={busy} onClick={()=>submit('logout')}>{labels.logout}</button></div>}
       {user?.recovery ? <>
-        <h1>Save your recovery code</h1>
-        <p>This code is shown only once. Save it in your password manager to recover your account without email.</p>
+         <h1>{t('Save your recovery code','Збережіть код відновлення')}</h1>
+         <p>{t('This code is shown only once. Save it in your password manager to recover your account without email.','Цей код показується лише раз. Збережіть його в менеджері паролів, щоб відновити обліковий запис без електронної пошти.')}</p>
         <code>{user.recovery}</code>
-        <button onClick={()=>setUser({nick:user.nick})}>I saved the code</button>
+         <button onClick={()=>setUser({nick:user.nick})}>{t('I saved the code','Код збережено')}</button>
       </> : done ? <>
-        <h1>Code confirmed</h1>
-        <p>On your console, select Check, verify the username @{user?.nick}, and confirm the link.</p>
-        <button onClick={()=>change('approve')}>Link another console</button>
+         <h1>{t('Code confirmed','Код підтверджено')}</h1>
+         <p>{t(`On your console, select Check, verify the username @${user?.nick}, and confirm the link.`,`На консолі виберіть «Перевірити», звірте ім’я @${user?.nick} і підтвердьте прив’язку.`)}</p>
+         <button onClick={()=>change('approve')}>{t('Link another console','Прив’язати ще одну консоль')}</button>
       </> : <>
-         <h1>{user?'Link a console':mode==='login'?'Sign in to Arclet ID':labels[mode]}</h1>
-          {!user&&mode==='login'&&<p>{cli?'Sign in to Arclet ID to authorize the CLI.':developer?'Sign in to open the Developer Console.':social?'Sign in to see your profile, friends, and achievements.':'Sign in to link a console and manage games.'}</p>}
+          <h1>{user?t('Link a console','Прив’язати консоль'):mode==='login'?t('Sign in to Arclet ID','Увійти в Arclet ID'):labels[mode]}</h1>
+           {!user&&mode==='login'&&<p>{cli?t('Sign in to Arclet ID to authorize the CLI.','Увійдіть в Arclet ID, щоб авторизувати CLI.'):developer?t('Sign in to open the Developer Console.','Увійдіть, щоб відкрити кабінет розробника.'):social?t('Sign in to see your profile, friends, and achievements.','Увійдіть, щоб переглянути профіль, друзів і досягнення.'):t('Sign in to link a console and manage games.','Увійдіть, щоб прив’язати консоль і керувати іграми.')}</p>}
         <form key={mode} onSubmit={e=>submit(mode,e)}>
           {user ? <>
-            <p>Enter the code from Players → Arclet ID on your console. It expires after 5 minutes. Use only a code from your own console.</p>
-            <label>Console code<input name="code" autoComplete="one-time-code" pattern="[a-fA-F0-9]{8}" placeholder="xxxxxxxx" required maxLength={8}/></label>
+             <p>{t('Enter the code from Players → Arclet ID on your console. It expires after 5 minutes. Use only a code from your own console.','Введіть код із меню «Гравці → Arclet ID» на вашій консолі. Він діє 5 хвилин. Використовуйте лише код зі своєї консолі.')}</p>
+             <label>{t('Console code','Код консолі')}<input name="code" autoComplete="one-time-code" pattern="[a-fA-F0-9]{8}" placeholder="xxxxxxxx" required maxLength={8}/></label>
           </> : <>
-            <label>Username<input name="nick" required autoComplete="username" pattern="[a-zA-Z0-9_]{3,20}" placeholder="3–20 letters, digits, or underscores"/></label>
-            {mode==='register' && <label>Email (optional)<input name="email" type="email" maxLength={254} autoComplete="email"/></label>}
-            {mode==='recover' && <label>Recovery code<input name="recovery" type="password" required pattern="[a-fA-F0-9]{32}" autoComplete="off"/></label>}
-            <label>{mode==='recover'?'New password':'Password'}<input name="password" required type="password" minLength={10} maxLength={63} placeholder="At least 10 characters" autoComplete={mode==='login'?'current-password':'new-password'}/></label>
+             <label>{t('Username','Ім’я користувача')}<input name="nick" required autoComplete="username" pattern="[a-zA-Z0-9_]{3,20}" placeholder={t('3–20 letters, digits, or underscores','3–20 латинських літер, цифр або _')}/></label>
+             {mode==='register' && <label>{t('Email (optional)','Електронна пошта (необов’язково)')}<input name="email" type="email" maxLength={254} autoComplete="email"/></label>}
+             {mode==='recover' && <label>{t('Recovery code','Код відновлення')}<input name="recovery" type="password" required pattern="[a-fA-F0-9]{32}" autoComplete="off"/></label>}
+             <label>{mode==='recover'?t('New password','Новий пароль'):t('Password','Пароль')}<input name="password" required type="password" minLength={10} maxLength={63} placeholder={t('At least 10 characters','Щонайменше 10 символів')} autoComplete={mode==='login'?'current-password':'new-password'}/></label>
           </>}
-          <button disabled={busy}>{busy?'Please wait…':labels[mode]}</button>
+           <button disabled={busy}>{busy?t('Please wait…','Зачекайте…'):labels[mode]}</button>
         </form>
         {!user && <nav>{(['login','register','recover'] as const).filter(m=>m!==mode).map(m=>
           <button className="link" key={m} disabled={busy} onClick={()=>change(m)}>{labels[m]}</button>)}</nav>}
