@@ -145,12 +145,14 @@ Run python3 tests/usage.py against disposable local Compose only.
 
 ## Live SDK settings
 
-Migration 024 stores a per-project draft and revision. All five Services pages
+Migration 024 stores a per-project draft and revision. All four Services pages
 are visible even for empty projects. The owner can change a flag with an Arclet
 ID browser session or CLI login. Each POST to
 `/api/v1/developer/services/{game}` uses JSON. Send `{}` to read or
-`{"revision":0,"services":{"cloud":true}}` to patch. Refresh on HTTP 409.
-Only boolean matches, runtime, storage, cloud and awards are allowed.
+`{"revision":0,"services":{"storage":true}}` to patch. Refresh on HTTP 409.
+The boolean flags are matches, runtime, storage and awards. Old cloud hints
+are ignored. Console saves are reported under Storage and synchronized by
+Arclet OS for linked players.
 The SDK syncs these flags into game.json and generates arclet_services.h
 for the next compilation. A toggle cannot publish a module, change an
 installed game or disable cloud sync for players.

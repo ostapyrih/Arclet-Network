@@ -288,6 +288,9 @@ func action(ctx context.Context, tx *sql.Tx, op string, in request, out *result)
 					return authorizeSession(ctx, tx, uid, in, out)
 				}
 				if strings.HasPrefix(in.Action, "world") {
+					if !slot.Valid {
+						return errConflict
+					}
 					return worldAction(ctx, tx, uid, in, out)
 				}
 				return lobby(ctx, tx, uid, in, out)

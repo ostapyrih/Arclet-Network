@@ -19,7 +19,10 @@ type lobbyView struct {
 // searches, including when there is no matching room to lock yet.
 func lobby(ctx context.Context, tx *sql.Tx, uid int64, in request, out *result) error {
 	exec := func(query string, args ...any) error { _, err := tx.ExecContext(ctx, query, args...); return err }
-	// Profiles without a room are the common web poll. Avoid serializing these.
+	if in.Device == "" {
+		return errConflict
+	}
+	// Profiles without a room are the common poll. Avoid serializing these.
 	if in.Action == "current" {
 		var active bool
 		if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT FROM lobby_members WHERE player=$1)", uid).Scan(&active); err != nil || !active {
@@ -61,16 +64,6 @@ func lobby(ctx context.Context, tx *sql.Tx, uid int64, in request, out *result) 
 		if managed {
 			return errConflict
 		}
-		if in.Device == "" {
-			var installed bool
-			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM consoles c JOIN profile_links p USING(device)
- WHERE p.account_id=$1 AND c.games->>($2::text)=$3::int::text)`, uid, in.Game, *in.Version).Scan(&installed); err != nil {
-				return err
-			}
-			if !installed {
-				return errConflict
-			}
-		}
 		if in.Action != "create" {
 			if in.Action == "join" && len(in.Code) != 8 {
 				return errConflict
@@ -109,6 +102,9 @@ func lobby(ctx context.Context, tx *sql.Tx, uid int64, in request, out *result) 
 	var room lobbyView
 	if err := tx.QueryRowContext(ctx, `SELECT code,game,version,host=$2,public_room,started IS NOT NULL FROM lobbies WHERE code=$1`, code, uid).Scan(&room.Code, &room.Game, &room.Version, &room.Host, &room.Public, &room.Started); err != nil {
 		return err
+	}
+	if in.Game != "" && (in.Game != room.Game || in.Version == nil || *in.Version != room.Version) {
+		return errConflict
 	}
 	switch in.Action {
 	case "leave":

@@ -20,9 +20,11 @@ c,_ = account()
 d,_ = account()
 e,_ = account()
 web = send("login",alice)["cookie"]
+send("lobby",dict(action="worldCreate",game="pixel-yard",version=256,text="Web"),409,web)
 send("lobby",dict(action="create",game="snake",version=256),409,web)
 send("sync",a | dict(firmware="0.1.19",games=dict(snake=256)))
-room = send("lobby",dict(action="create",game="snake",version=256),cookie=web)["lobby"]
+send("lobby",dict(action="create",game="snake",version=256),409,web)
+room=lobby(a,"create")["lobby"]
 code = room["code"]
 assert room["host"] and not room["public"]
 assert lobby(a,"current")["lobby"] == room
@@ -51,14 +53,14 @@ lobby(c,"join",code,409)
 with ThreadPoolExecutor(5) as pool:
     rooms = list(pool.map(lambda p:lobby(p,"quick")["lobby"]["code"],[a,b,c,d,e]))
 assert sorted(rooms.count(k) for k in set(rooms)) == [1,4]
-for p,k in zip([a,b,c,d,e],rooms): lobby(p,"leave",k)
+for p,k in zip([a,b,c,d,e],rooms): lobby(p,"leave",k,game=match_game)
 send("social",a | dict(action="block",nick=bob["nick"]))
 code = lobby(a,"quick")["lobby"]["code"]
 lobby(b,"join",code,409,game=match_game)
 second = lobby(b,"quick")["lobby"]["code"]
 assert second!=code
-lobby(a,"leave",code)
-lobby(b,"leave",second)
+lobby(a,"leave",code,game=match_game)
+lobby(b,"leave",second,game=match_game)
 print("ok   private invite, version, readiness, resume, ticket, concurrent matchmaking and blocks")
 
 # Advance the expiry of a single generated test room without sleeping 90s.

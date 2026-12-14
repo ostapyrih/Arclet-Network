@@ -47,6 +47,8 @@ func serviceSettings(db *sql.DB) http.HandlerFunc {
 			http.Error(w, "invalid SDK manifest", 400)
 			return
 		}
+		// Older SDKs sent a cloud hint. Save sync is always handled by the OS.
+		delete(in.Services, "cloud")
 		var listing string
 		if in.Listing != nil {
 			if in.Revision == nil || !in.Listing.valid() {
@@ -57,7 +59,7 @@ func serviceSettings(db *sql.DB) http.HandlerFunc {
 			listing = string(data)
 		}
 		var out []byte
-		const result = `json_build_object('manifest',sdk_manifest,'services',services,'revision',services_revision,
+		const result = `json_build_object('manifest',sdk_manifest,'services',services-'cloud','revision',services_revision,
  'listing',json_build_object('name',json_build_object('en',title_en,'uk',title),
  'description',json_build_object('en',description_en,'uk',description),'assets',assets))`
 		var err error
@@ -66,7 +68,7 @@ func serviceSettings(db *sql.DB) http.HandlerFunc {
 		} else {
 			data, _ := json.Marshal(in.Services)
 			err = db.QueryRowContext(ctx, `WITH draft AS (SELECT nullif($6::text,'')::jsonb AS doc)
- UPDATE developer_projects SET services=services||$3::jsonb,
+ UPDATE developer_projects SET services=(services-'cloud')||$3::jsonb,
  sdk_manifest=coalesce(nullif($5::text,'')::jsonb,sdk_manifest),
  title=CASE WHEN doc IS NULL THEN title ELSE coalesce(doc->'name'->>'uk','') END,
  title_en=CASE WHEN doc IS NULL THEN title_en ELSE coalesce(doc->'name'->>'en','') END,

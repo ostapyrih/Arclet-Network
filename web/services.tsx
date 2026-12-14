@@ -67,7 +67,6 @@ export function Services({game,owner}:{game:string;owner:boolean}){
           {settings.config?.services[id]&&<span className="svc-on" aria-label={t('Enabled','Увімкнено')}> ●</span>}</a>)}</nav>
       <div className="svc-data">
       <ServiceHeader game={game} owner={owner} id={active} state={settings}/>
-      {active==='cloud'&&<Stats rows={[[t('Saves','Збереження'),cloud?.records||0],[t('Stored now','Збережено зараз'),size(cloud?.bytes||0)]]}/>}
       {active==='matches'&&<>
         <h3>{t('Match traffic','Трафік матчів')} · {period}</h3>
         <Stats rows={[[t('Player minutes','Гравець-хвилини'),u.Minutes],[t('Average CCU','Середній CCU'),u.AvgCCU],[t('Peak CCU','Піковий CCU'),u.Peak],
@@ -94,6 +93,9 @@ export function Services({game,owner}:{game:string;owner:boolean}){
         <Stats rows={[[t('Reads','Читання'),u.Reads],[t('Writes','Записи'),u.Writes]]}/>
         <h3>{t('Game data','Дані гри')} · {size(Math.max(0,u.Stored-(cloud?.bytes||0)))}</h3>
         {collections.filter(c=>c.kind!=='cloud').map(c=><div className="svc-line" key={c.kind+':'+c.collection}><strong>{c.collection||c.kind}</strong><span>{t('Records','Записів')} {num(c.records)}</span><b>{size(c.bytes)}</b></div>)}
+        <h3>{t('Console saves','Збереження консолі')}</h3>
+        <p>{t('Arclet OS syncs linked profiles automatically.','Arclet OS автоматично синхронізує збереження прив’язаних профілів.')}</p>
+        <Stats rows={[[t('Saves','Збереження'),cloud?.records||0],[t('Cloud size','Обсяг у хмарі'),size(cloud?.bytes||0)]]}/>
         <h3>{t('Highest record count per account','Найбільше записів на акаунт')}</h3>
         <progress value={s.maxRecords} max={512}/> {s.maxRecords} / 512
         {s.maxRecords>=512&&<p role="alert">{t('Record limit reached.','Досягнуто ліміту записів.')}</p>}

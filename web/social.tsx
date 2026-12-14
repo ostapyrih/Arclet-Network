@@ -1,4 +1,3 @@
-import {Lobby,type Invitation} from './lobby'
 import {useEffect,useRef,useState} from 'react'
 import {language,t} from './language'
 
@@ -51,7 +50,6 @@ async function thumbnail(file:File){
  return code
 }
 export function Social({me}:{me:string}){
- const [invite,join]=useState<Invitation>()
  const [peer,choose]=useState(me)
  const [contacts,setContacts]=useState<Page>()
  const [page,setPage]=useState(0)
@@ -76,9 +74,8 @@ export function Social({me}:{me:string}){
   catch(e){warn(String(e))}
   }
   return <div className="social">
-   <Profile join={join} key={peer} me={me} peer={peer} refresh={refresh} open={open} back={()=>choose(me)}/>
+   <Profile key={peer} me={me} peer={peer} refresh={refresh} open={open} back={()=>choose(me)}/>
    <section>
-    <Lobby me={me} peer={peer} invite={invite} onInvite={refresh}/>
     <h2>{labels.friend} {contacts?.unread?t(`· ${contacts.unread} new`,`· Нові: ${contacts.unread}`):''}</h2>
    <form onSubmit={e=>{e.preventDefault();open(String(new FormData(e.currentTarget).get('nick')).trim())}}>
     <input required name="nick" aria-label={t('Search by username','Пошук за іменем')} maxLength={20} placeholder={t('Exact username','Точне ім’я користувача')}/>
@@ -93,7 +90,7 @@ export function Social({me}:{me:string}){
   </section>
  </div>
 }
-function Profile({me,peer,refresh,open,back,join}:{join:(i:Invitation)=>void,me:string,peer:string,refresh:()=>void,open:(nick:string)=>void,back:()=>void}){
+function Profile({me,peer,refresh,open,back}:{me:string,peer:string,refresh:()=>void,open:(nick:string)=>void,back:()=>void}){
  const [p,set]=useState<Item>()
  const own=peer===me
  const [tab,view]=useState(own?'activity':'history')
@@ -157,8 +154,7 @@ function Profile({me,peer,refresh,open,back,join}:{join:(i:Invitation)=>void,me:
     {tab==='history'&&!own?<><div className="conversation">
      {data?.items.slice().reverse().map(m=><div key={m.id} className={m.nick===me?'bubble mine':'bubble'}>
       {m.game?`${t('🎮 Game invitation','🎮 Запрошення до гри')} · ${m.game}`:m.text}
-      {m.game&&m.text?.length===12&&<code> {m.text}</code>}
-      {m.game&&m.text?.length===8&&<button className="link" onClick={()=>join({game:m.game,code:m.text})}>{t('Lobby','Лобі')} {m.text}</button>}<small>{stamp(m.at)}</small></div>)}
+      {m.game&&m.text&&<code>{m.text}</code>}<small>{stamp(m.at)}</small></div>)}
     </div>
     <form onSubmit={e=>{e.preventDefault();act('send',draft)}}>
      <input aria-label={t('Message','Повідомлення')} placeholder={t('Write a message','Напишіть повідомлення')} required value={draft} onChange={e=>type(e.target.value)}/>
@@ -166,7 +162,7 @@ function Profile({me,peer,refresh,open,back,join}:{join:(i:Invitation)=>void,me:
      <small>{new TextEncoder().encode(draft).length}/144 {t('bytes','байтів')}</small>
      <button disabled={busy||!draft.trim()||new TextEncoder().encode(draft).length>144}>{t('Send','Надіслати')}</button>
     </form>
-    <button className="link" onClick={()=>join({game:'',code:''})}>{t('Invite to play','Запросити до гри')}</button></>:
+    </>:
      data?.items.map(i=>tab==='contacts'?<button className="link" key={i.id} onClick={()=>open(i.nick)}>@{i.nick}</button>:<p key={i.id}>{i.title||i.game} · {tab==='awards'?i.text:stamp(i.at)}</p>)}
      {tab==='awards'&&data?.items.length===0&&<p>{t('No achievements yet.','Досягнень ще немає.')}</p>}
      {tab==='activity'&&data?.items.length===0&&<p>{t('No game history yet.','Історії ігор ще немає.')}</p>}

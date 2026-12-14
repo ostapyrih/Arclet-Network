@@ -364,7 +364,15 @@ export function DeveloperProjects({game,analytics}:{game:string;analytics:ReactN
          hint={progress||t('One package up to 100 MiB','Один пакет до 100 МіБ')}/>}
        {sdk.config?.manifest&&<Capabilities data={sdk.config.manifest}/>}
        <details className="dev-help"><summary>{t('SDK and Studio commands','Команди SDK та Studio')}</summary>
-        {detail.owned&&<code>{`./arclet login${networkArg}\n./arclet upload games/${game}${networkArg}`}</code>}
+        {detail.owned&&<>
+          <h4>{t('Connect an existing project','Прив’язати наявний проєкт')}</h4>
+          <p>{t('Use this Game ID in game.json. Replace the sample folder with your project path.','Укажіть цей Game ID у game.json. Підставте шлях до папки свого проєкту.')}</p>
+          <code>{`"id": "${game}"`}</code>
+          <code>{`./arclet login${networkArg}\n./arclet services games/${game}${networkArg}`}</code>
+          <p>{t('Studio syncs while the game runs. For an external editor add --watch.','Studio синхронізує проєкт під час гри. Для зовнішнього редактора додайте --watch.')}</p>
+          <h4>{t('Upload a build','Завантажити збірку')}</h4>
+          <code>{`./arclet upload games/${game}${networkArg}`}</code>
+        </>}
         <code>{`./arclet run ${game}.arc --test-build`}</code>
       </details>
        {!detail.builds.length&&<p>{t('No builds yet.','Збірок ще немає.')}</p>}

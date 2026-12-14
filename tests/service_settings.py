@@ -58,7 +58,7 @@ def exercise(directory):
         page.goto(base+'/developer/games/'+game+'/?view=services')
         switch = page.get_by_role('switch')
         expect(switch).to_be_enabled()
-        for tab in ['matches','runtime','cloud','awards','storage']:
+        for tab in ['matches','runtime','awards','storage']:
             page.locator(f'a[href="#{tab}"]').click()
             expect(page.locator('.svc-switch h3')).to_have_text(page.locator(f'a[href="#{tab}"]').inner_text().strip())
             page.locator('.svc-data summary').click()
@@ -69,8 +69,8 @@ def exercise(directory):
                 page.screenshot(path='/tmp/services-'+tab+'.png',full_page=True)
         project.sync()
         expect(switch).to_be_checked(timeout=9000)
-        api(path,dict(revision=0,services={'cloud':True}),cookie,409)
-        page.locator('a[href="#cloud"]').click()
+        api(path,dict(revision=0,services={'matches':True}),cookie,409)
+        page.locator('a[href="#matches"]').click()
         switch.click()
         expect(switch).to_be_checked()
         data=json.loads(meta.read_text())
@@ -81,20 +81,20 @@ def exercise(directory):
         try:
             for _ in range(90):
                 time.sleep(.1)
-                if json.loads(meta.read_text())['services'].get('cloud'):
+                if json.loads(meta.read_text())['services'].get('matches'):
                     break
         finally:
             watcher.terminate()
             watcher.join()
         data=json.loads(meta.read_text())
-        assert data['services']==dict(storage=False,cloud=True) and data['name']=={'uk':'Сад','en':'Orbital Garden'}
+        assert data['services']==dict(storage=False,matches=True) and data['name']=={'uk':'Сад','en':'Orbital Garden'}
         assert api(path,{},cookie)['services']==data['services']
         header(data,directory)
-        assert 'ARCLET_SERVICE_CLOUD 1' in (directory/'arclet_services.h').read_text()
+        assert 'ARCLET_SERVICE_MATCHES 1' in (directory/'arclet_services.h').read_text()
         data.update(server="server/demo.cpp", achievements=[dict(id="five",goal=5,title="Five")])
         meta.write_text(json.dumps(data))
         project.sync()
-        assert api(path,{},cookie)['services']==dict(matches=True,runtime=True,awards=True,storage=False,cloud=True)
+        assert api(path,{},cookie)['services']==dict(matches=True,runtime=True,awards=True,storage=False)
         assert json.loads(meta.read_text())['server']=='server/demo.cpp'
         data=json.loads(meta.read_text())
         data.update(display=['mono','color'],requires=dict(buttons=['dpad','a'],axes=2),
@@ -160,7 +160,7 @@ def exercise(directory):
         project.sync()
         assert json.loads(meta.read_text())['screenshots']==['one.png'] and (directory/'two.png').exists()
     try:
-        merge({'cloud':True},{'cloud':False},{})
+        merge({'matches':True},{'matches':False},{})
     except ValueError:
         pass
     else:
@@ -170,4 +170,4 @@ def exercise(directory):
 if __name__=='__main__':
     with tempfile.TemporaryDirectory() as tmp:
         exercise(Path(tmp))
-    print('ok   empty project, five services, live SDK and browser sync, owner access, conflicts')
+    print('ok   empty project, four services, live SDK and browser sync, owner access, conflicts')

@@ -9,8 +9,6 @@ export const guides={
     '#include <arclet/services.h>\narc::Services client;\nclient.rpc("add", nonce, &delta, sizeof delta);'],
   storage:[t('Game storage','Сховище гри'),t('Configure Sessions. Store up to 128 bytes per record. Poll until the operation completes and use the returned revision for updates.','Налаштуйте Sessions. Зберігайте до 128 байтів у записі. Дочекайтеся завершення через poll() і передавайте отриману ревізію для оновлень.'),
     '#include <arclet/services.h>\narc::Services client;\nclient.read("inventory", "items");'],
-  cloud:['Cloud Save',t('Save locally. The console syncs linked profiles automatically. This build flag does not delete saves or disable system sync.','Зберігайте дані локально. Консоль автоматично синхронізує прив’язані профілі. Прапорець збірки не видаляє сейви й не вимикає системну синхронізацію.'),
-    '#include <arclet/arclet.h>\narc::store(0, progress);\narc::load(0, progress);'],
   awards:[t('Achievements','Досягнення'),t('Add an achievements array to game.json. Build the game to generate achievements.h. Report progress from the game.','Додайте масив achievements у game.json. Зберіть гру для генерації achievements.h. Передавайте прогрес із гри.'),
     '"achievements": [{"id":"five","title":"Five taps","goal":5}]\n\n#include "achievements.h"\nachievements::a_five.progress(taps);']
 }
