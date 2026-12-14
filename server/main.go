@@ -121,6 +121,7 @@ func main() {
 	handler.Handle("POST /api/v1/id/{op}", identity(db, matches))
 	builds := developerBuilds(db, make(chan struct{}, 1))
 	assets := developerAssets(db, make(chan struct{}, 6))
+	handler.Handle("POST /api/v1/developer/services/{game}", serviceSettings(db))
 	handler.Handle("POST /api/v1/developer/builds/{game}", builds)
 	handler.Handle("GET /api/v1/developer/builds/{game}/{hash}", builds)
 	handler.Handle("POST /api/v1/developer/assets/{game}/{key}", assets)

@@ -253,3 +253,11 @@ img.cover{aspect-ratio:2/1;object-fit:cover}
 .media-tile figcaption button+button{margin-left:4px}
 .developer .media-actions button:last-child{background:transparent;color:#ffafaa}
 @media(max-width:760px){.media-manager,.listing-editor .dev-fields{grid-template-columns:minmax(0,1fr)}}
+.svc-data{min-width:0}
+.svc-switch{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.svc-switch h3{margin:0}
+.svc-on{color:#bcfa75}
+.developer .svc-switch button[aria-checked=true]{background:#293927;color:#bcfa75}
+.svc-switch button:before{content:"";display:inline-block;width:10px;height:10px;border:2px solid currentColor;border-radius:50%;vertical-align:-2px;margin-right:8px}
+.svc-switch button[aria-checked=true]:before{background:currentColor}
+.svc-data code{overflow-wrap:anywhere}

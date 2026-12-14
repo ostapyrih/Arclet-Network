@@ -290,7 +290,7 @@ export function DeveloperProjects({game,analytics}:{game:string;analytics:ReactN
         </nav>}
       </header>
       {status}
-      {tab==='services'?<Services game={game}/>:tab==='analytics'?analytics:detail&&<div className="dev-panel">
+      {tab==='services'?<Services game={game} owner={!!entry?.owned}/>:tab==='analytics'?analytics:detail&&<div className="dev-panel">
       {tab==='listing'&&<>
        <h3>{t('Store listing','Сторінка в магазині')}</h3>
        <p>{t('These changes go live when the next build is reviewed and published.','Зміни з’являться після перевірки й публікації наступної збірки.')}</p>

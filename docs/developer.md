@@ -142,3 +142,17 @@ may lose unflushed data. Service metrics follow the units in
 The implementations and thresholds are independent.
 
 Run python3 tests/usage.py against disposable local Compose only.
+
+## Live SDK settings
+
+Migration 024 stores a per-project draft and revision. All five Services pages
+are visible even for empty projects. The owner can change a flag with an Arclet
+ID browser session or CLI login. Each POST to
+`/api/v1/developer/services/{game}` uses JSON. Send `{}` to read or
+`{"revision":0,"services":{"cloud":true}}` to patch. Refresh on HTTP 409.
+Only boolean matches, runtime, storage, cloud and awards are allowed.
+The SDK syncs these flags into game.json and generates arclet_services.h
+for the next compilation. A toggle cannot publish a module, change an
+installed game or disable cloud sync for players.
+Run `python3 tests/service_settings.py` against disposable Compose with a
+sibling Arclet checkout to exercise CLI and browser synchronization.
