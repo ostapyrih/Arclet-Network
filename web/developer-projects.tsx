@@ -1,4 +1,5 @@
 import {Capabilities} from './project-settings'
+import {consoleLabel} from './companion'
 import {useSettings} from './service-settings'
 import {Dropzone,ListingFields} from './dropzone'
 import {useEffect, useRef, useState} from 'react'
@@ -444,7 +445,7 @@ export function DeveloperProjects({game,analytics}:{game:string;analytics:ReactN
   </>
 }
 
-type Console={number:number;owner:boolean;online:boolean;free:number;queue:{id:number;state:string;detail:string}[]}
+type Console={number:number;name?:string;owner:boolean;online:boolean;free:number;queue:{id:number;state:string;detail:string}[]}
 
 function TestBuild({game,build,development=false}:{game:string;build:Build;development?:boolean}){
   const [devices,setDevices]=useState<Console[]>()
@@ -478,7 +479,7 @@ function TestBuild({game,build,development=false}:{game:string;build:Build;devel
     <code>./arclet run {game}.arc --test-build</code>
     <p>{t('Run once on your own console. Only run trusted native code. A test can access device memory.','Одноразовий запуск на власній консолі. Запускайте лише довірений нативний код, він має доступ до пам’яті пристрою.')}</p>
     {build.bytes>2097152?<p>{t('Console tests support up to 2 MiB.','Для консолі доступні збірки до 2 МіБ.')}</p>:devices?.map(d=>
-      <button key={d.number} disabled={busy} onClick={()=>send(d.number)}>{t('Send to','Надіслати на')} #{d.number} · {d.online?t('Online','У мережі'):t('Offline','Офлайн')}</button>)}
+      <button key={d.number} disabled={busy} onClick={()=>send(d.number)}>{t('Send to','Надіслати на')} {consoleLabel(d)} · {d.online?t('Online','У мережі'):t('Offline','Офлайн')}</button>)}
     {devices?.length===0&&<a href="/id/">{t('Link a console you own','Прив’язати власну консоль')}</a>}
     {development&&!!build.policy&&build.bytes<=2097152&&<button disabled={busy} onClick={()=>send()}>{t('Register version in Development','Зареєструвати версію в Development')}</button>}
     <button className="dev-secondary" disabled={busy} onClick={load}>{t('Refresh','Оновити')}</button>

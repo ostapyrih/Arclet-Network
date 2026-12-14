@@ -5,16 +5,19 @@ import (
 	"database/sql"
 	"encoding/json"
 	"regexp"
+	"strings"
+	"unicode"
 )
 
 var gameID = regexp.MustCompile(`^[a-zA-Z0-9_.-]{1,63}$`)
 
 const commandFields = `json_build_object('id',q.id,'game',game,'title',title,'operation',operation,'state',state,'detail',detail,'nick',a.nick)`
+const consoleLabel = `coalesce(nullif(name,''),'Arclet '||number)`
 
 func companion(ctx context.Context, tx *sql.Tx, uid int64, device []byte, op string, in request, out *result) error {
 	if op == "devices" && device == nil {
 		return tx.QueryRowContext(ctx, `SELECT coalesce(json_agg(json_build_object(
- 'number',number,'owner',owner_id=$1,'online',coalesce(seen>now()-interval '45 seconds',false),
+ 'number',number,'name',`+consoleLabel+`,'owner',owner_id=$1,'online',coalesce(seen>now()-interval '45 seconds',false),
  'firmware',firmware,'free',available,'games',games,'titles',game_titles,'queue',
  (SELECT coalesce(json_agg(item),'[]') FROM (SELECT `+commandFields+` item FROM commands q JOIN accounts a ON a.id=q.requester
  WHERE q.device=c.device AND (owner_id=$1 OR requester=$1)
@@ -29,7 +32,7 @@ func companion(ctx context.Context, tx *sql.Tx, uid int64, device []byte, op str
 			return err
 		}
 	} else {
-		if op != "package" && op != "sync" && op != "pending" && op != "accept" && op != "reject" {
+		if op != "package" && op != "sync" && op != "pending" && op != "accept" && op != "reject" && op != "console-name" {
 			return errDenied
 		}
 		if err := tx.QueryRowContext(ctx, "SELECT owner_id FROM consoles WHERE device=$1 FOR UPDATE", device).Scan(&owner); err != nil {
@@ -37,6 +40,24 @@ func companion(ctx context.Context, tx *sql.Tx, uid int64, device []byte, op str
 		}
 	}
 	switch op {
+	case "console-name":
+		out.Owner = uid == owner
+		switch in.Action {
+		case "get":
+			return tx.QueryRowContext(ctx, `SELECT `+consoleLabel+` FROM consoles WHERE device=$1`, device).Scan(&out.Value)
+		case "rename":
+			if !out.Owner {
+				return errDenied
+			}
+			name := strings.TrimSpace(in.Text)
+			if len(name) == 0 || len(name) > 48 || strings.ContainsRune(name, '\uFFFD') ||
+				strings.IndexFunc(name, func(c rune) bool { return !unicode.IsPrint(c) }) >= 0 {
+				return errConflict
+			}
+			return tx.QueryRowContext(ctx, `UPDATE consoles SET name=$2 WHERE device=$1 RETURNING name`, device, name).Scan(&out.Value)
+		default:
+			return errDenied
+		}
 	case "package":
 		if in.Operation == "test" {
 			return testPackage(ctx, tx, uid, device, in, out)
@@ -126,7 +147,8 @@ func companion(ctx context.Context, tx *sql.Tx, uid int64, device []byte, op str
 		}
 		return tx.QueryRowContext(ctx, `WITH picked AS (UPDATE commands SET state='running' WHERE id=(
  SELECT id FROM commands WHERE device=$1 AND ($2 OR operation<>'import') AND (operation<>'test' OR ($3 AND requester=$4 AND $4=$5)) AND (expires IS NULL OR expires>now()) AND state IN ('queued','running') ORDER BY (state='running') DESC,id LIMIT 1) RETURNING *)
- SELECT coalesce((SELECT `+commandFields+`::jsonb||json_build_object('hash',q.build_hash)::jsonb FROM picked q JOIN accounts a ON a.id=q.requester),'{}')`, device, in.java, in.PrivateTests && in.Action == "home", uid, owner).Scan(&out.Command)
+ SELECT coalesce((SELECT `+commandFields+`::jsonb||json_build_object('hash',q.build_hash)::jsonb FROM picked q JOIN accounts a ON a.id=q.requester),'{}'),
+ `+consoleLabel+` FROM consoles WHERE device=$1`, device, in.java, in.PrivateTests && in.Action == "home", uid, owner).Scan(&out.Command, &out.Value)
 	}
 	return errDenied
 }

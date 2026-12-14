@@ -5,7 +5,7 @@ import {localized,t} from './language'
 import {mediaURL,screenshotURLs,storeBase as base} from './store-media'
 
 type Job={id:number,operation:string,state:string,game:string,title?:string,nick:string,detail:string}
-type Device={number:number,owner:boolean,online:boolean,firmware:string,free:number,games:Record<string,number>,titles?:Record<string,string>,queue:Job[]}
+type Device={number:number,name?:string,owner:boolean,online:boolean,firmware:string,free:number,games:Record<string,number>,titles?:Record<string,string>,queue:Job[]}
 type Game={
  id:string,name:{uk:string,en:string},description:{uk:string,en:string},genre:string,author:string,version:string,size:number,
  kind?:string,cover?:string,screenshots?:string[],publisher?:string,license?:string,source_url?:string,min_system?:string,
@@ -17,7 +17,8 @@ function gameCover(g:Game){
 }
 const labels:Record<string,string>={test:t('Private test','Приватний тест'),import:t('Import Java ME','Імпорт Java ME'),pending:t('Awaiting owner approval','Очікує підтвердження власника'),queued:t('Queued','У черзі'),running:t('In progress','Виконується'),install:t('Install','Встановити'),remove:t('Uninstall','Видалити'),update:t('Update','Оновити')}
 const size=(n:number)=>Math.ceil(n/1024)+' KiB'
-const consoleName=(d:Device)=>`#${d.number} · ${d.owner?t('Owner','Власник'):t('Player','Гравець')}`
+export const consoleLabel=(d:{number:number,name?:string})=>d.name||`Arclet ${d.number}`
+const consoleName=(d:Device)=>`${consoleLabel(d)} · ${d.owner?t('Owner','Власник'):t('Player','Гравець')}`
 const consoleStatus=(d:Device)=>`${d.online?t('Online','Онлайн'):t('Offline','Офлайн')} · ${d.firmware?`OS ${d.firmware} · ${size(d.free)} ${t('free','вільно')}`:t('Waiting for console data','Очікуємо дані з консолі')}`
 const category=(g:Game)=>({arcade:t('Arcade','Аркада'),rpg:t('Role-playing','Рольова гра')} as Record<string,string>)[g.genre]||g.genre
 const capabilityNames:Record<string,string>={
@@ -41,8 +42,27 @@ function installOperation(d:Device,g:Game){
 }
 async function api(op:string,body:object={}){
  const r=await fetch('/api/v1/id/'+op,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
- if(!r.ok)throw Error(r.status===409?t('This game already has an active job.','Для цієї гри вже є активне завдання.'):t('Check your session and the job queue.','Перевірте сеанс і чергу завдань.'))
+ if(!r.ok)throw Error(op==='console-name'
+   ?t('Could not rename the console. Check the name and your session.','Не вдалося перейменувати консоль. Перевірте назву й сеанс.')
+   :r.status===409?t('This game already has an active job.','Для цієї гри вже є активне завдання.'):t('Check your session and the job queue.','Перевірте сеанс і чергу завдань.'))
  return r.json()
+}
+function ConsoleSettings({device,busy,rename}:{device:Device,busy:boolean,rename:(name:string)=>Promise<boolean>}){
+ const [draft,setDraft]=useState<string>()
+ const name=(draft??consoleLabel(device)).trim()
+ const valid=name.length>0&&new TextEncoder().encode(name).length<=48
+ return <details className="console-settings">
+  <summary>{t('Console settings','Налаштування консолі')}</summary>
+  <form onSubmit={async event=>{
+   event.preventDefault()
+   if(!busy&&valid&&name!==consoleLabel(device)&&await rename(name))setDraft(undefined)
+  }}>
+   <label>{t('Console name','Назва консолі')}
+    <input value={draft??consoleLabel(device)} maxLength={48} onChange={event=>setDraft(event.target.value)} required disabled={busy}/>
+   </label>
+   <button disabled={busy||!valid||name===consoleLabel(device)}>{t('Save name','Зберегти назву')}</button>
+  </form>
+ </details>
 }
 function ProductDetails({game:g}:{game:Game}){
  const screenshots=screenshotURLs(g.screenshots)
@@ -116,17 +136,17 @@ export function Companion({nick,shop=false}:{nick?:string,shop?:boolean}){
   return ()=>clearInterval(timer)
  },[nick,shop])
  async function send(op:string,body:object){
-  if(!d||busy)return
+  if(!d||busy)return false
   setBusy(true);setError('')
-  try{await api(op,{console:d.number,...body});await refresh()}
-  catch(e){setError(e instanceof Error?e.message:t('Connection unavailable','Немає з’єднання'))}
+  try{await api(op,{console:d.number,...body});await refresh();return true}
+  catch(e){setError(e instanceof Error?e.message:t('Connection unavailable','Немає з’єднання'));return false}
   finally{setBusy(false)}
  }
  function removeGame(destination:Device,game:string){
   const active=hasJob(destination,game)
   return <button disabled={busy||active} onClick={()=>{
     const title=destination.titles?.[game]||game
-    if(confirm(t(`Uninstall ${title} from console #${destination.number}? Save data will be kept.`,`Видалити ${title} з консолі #${destination.number}? Збереження залишаться.`)))send('enqueue',{game,operation:'remove'})
+    if(confirm(t(`Uninstall ${title} from ${consoleLabel(destination)}? Save data will be kept.`,`Видалити ${title} з консолі «${consoleLabel(destination)}»? Збереження залишаться.`)))send('enqueue',{game,operation:'remove'})
    }}>{active?labels.queued:destination.owner?labels.remove:t('Request uninstall','Запит на видалення')}</button>
  }
  const picker=<>
@@ -138,6 +158,7 @@ export function Companion({nick,shop=false}:{nick?:string,shop?:boolean}){
  if(!shop)return <section className="store">
   <h1>{t('My consoles','Мої консолі')}</h1>
  {picker}
+ {d?.owner&&<ConsoleSettings key={d.number} device={d} busy={busy} rename={text=>send('console-name',{action:'rename',text})}/>}
   {d?<><h2>{t('Queue','Черга')}{queue.length>0&&` (${queue.length})`}</h2>
   {!queue.length&&<p>{t('No active jobs.','Немає активних завдань.')}</p>}
  {queue.map(j=><article key={j.id}><b>{labels[j.operation]} · {j.title||d.titles?.[j.game]||j.game}</b> @{j.nick}
@@ -163,7 +184,7 @@ export function Companion({nick,shop=false}:{nick?:string,shop?:boolean}){
   setBusy(true)
   try{
    await api('enqueue',{console:destination.number,game:g.id,operation})
-   setFeedback({game:g.id,text:destination.owner?t(`Added to the queue for console #${destination.number}.`,`Додано до черги консолі #${destination.number}.`):t(`Request sent to the owner of console #${destination.number}.`,`Запит надіслано власнику консолі #${destination.number}.`)})
+   setFeedback({game:g.id,text:destination.owner?t(`Added to the queue for ${consoleLabel(destination)}.`,`Додано до черги консолі «${consoleLabel(destination)}».`):t(`Request sent to the owner of ${consoleLabel(destination)}.`,`Запит надіслано власнику консолі «${consoleLabel(destination)}».`)})
   }catch(e){
    setFeedback({game:g.id,error:true,text:e instanceof Error?e.message:t('Connection unavailable','Немає з’єднання')})
   }finally{
@@ -221,7 +242,7 @@ export function Companion({nick,shop=false}:{nick?:string,shop?:boolean}){
       const active=hasJob(device,target.id)
       return <li key={device.number}>
        <div><strong>{consoleName(device)}</strong><small>{consoleStatus(device)}</small></div>
-        <button disabled={busy||active||!operation} aria-label={`${active?labels.queued:operation?labels[operation]:t('Installed','Встановлено')} · ${t('Console','Консоль')} #${device.number}`} onClick={()=>queueInstall(target,device)}>
+        <button disabled={busy||active||!operation} aria-label={`${active?labels.queued:operation?labels[operation]:t('Installed','Встановлено')} · ${consoleLabel(device)}`} onClick={()=>queueInstall(target,device)}>
          {active?labels.queued:operation?(device.owner?'':t('Request · ','Запит · '))+labels[operation]:`${t('Installed','Встановлено')} ✓`}
        </button>
       </li>

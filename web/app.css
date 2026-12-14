@@ -32,6 +32,8 @@ select{display:block;width:100%;margin:10px 0;padding:12px;background:#101319;co
 article{border-top:1px solid #394251;margin-top:16px;padding-top:16px}
 article button{margin-top:8px}
 summary{font-weight:700;cursor:pointer}
+.console-settings form{margin-top:12px;max-width:380px}
+.console-settings button{width:auto}
 a{color:#bcfa75}
 img{max-width:100%}
 @media(min-width:940px){

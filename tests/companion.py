@@ -22,6 +22,21 @@ def view(cookie=owner):
 
 number = view()["number"]
 assert view()["owner"] and not view(guest)["owner"]
+sync = console | dict(firmware="0.1.12", free=42, games={})
+default = f"Arclet {number}"
+assert view()["name"] == view(guest)["name"] == send("sync", sync)["value"] == default
+rename = dict(console=number, action="rename", text="  Моя консоль  ")
+send("console-name", rename, 401, stranger)
+send("console-name", rename, 401, guest)
+send("console-name", second | rename, 401)
+assert send("console-name", rename, cookie=owner)["value"] == "Моя консоль"
+assert send("console-name", console | dict(action="get"))["owner"]
+assert not send("console-name", second | dict(action="get"))["owner"]
+assert send("sync", sync)["value"] == "Моя консоль"
+assert send("console-name", console | dict(action="rename", text="Pocket Arclet"))["value"] == "Pocket Arclet"
+for bad in (" ", "ї"*25, "bad\nname"):
+    send("console-name", console | dict(action="rename", text=bad), 409)
+assert view()["name"] == view(guest)["name"] == "Pocket Arclet"
 request = dict(console=number, game="snake", operation="install")
 send("enqueue", request, 401, stranger)
 send("enqueue", request, cookie=guest)
@@ -37,7 +52,6 @@ assert view(guest)["queue"][0]["state"] == "rejected"
 send("enqueue", request, cookie=guest)
 cmd["job"] = view()["queue"][0]["id"]
 send("accept", cmd, cookie=owner)
-sync = console | dict(firmware="0.1.12", free=42, games={})
 task = send("sync", sync)["command"]
 assert task["id"] == cmd["job"] and task["state"] == "running"
 assert send("sync", sync)["command"] == task
