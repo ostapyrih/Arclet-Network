@@ -1,4 +1,5 @@
 import {useRef,useState} from 'react'
+import type {ReactNode} from 'react'
 import {t} from './language'
 
 type Props={
@@ -7,10 +8,11 @@ type Props={
   busy:boolean
   build?:boolean
   multiple?:boolean
+  icon?:ReactNode
   onFiles:(files:File[])=>void
 }
 
-export function Dropzone({title,hint,busy,build,multiple,onFiles}:Props){
+export function Dropzone({title,hint,busy,build,multiple,icon,onFiles}:Props){
   const picker=useRef<HTMLInputElement>(null)
   const [over,setOver]=useState(false)
   function receive(files:FileList|null){
@@ -23,6 +25,7 @@ export function Dropzone({title,hint,busy,build,multiple,onFiles}:Props){
         event.currentTarget.value=''
       }}/>
     <button type="button" className={'file-drop'+(over?' over':'')+(hint?'':' compact')}
+      aria-label={icon?title:undefined} title={icon?title:undefined}
       disabled={busy} onClick={()=>picker.current?.click()}
        onDragOver={event=>{if(event.dataTransfer.types.includes('Files')){event.preventDefault();event.stopPropagation();if(!busy)setOver(true)}}}
       onDragLeave={()=>setOver(false)}
@@ -30,7 +33,7 @@ export function Dropzone({title,hint,busy,build,multiple,onFiles}:Props){
       {hint&&<svg aria-hidden="true" width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
         <path d="M12 15V3m-5 5 5-5 5 5M4 14v4q0 3 3 3h10q3 0 3-3v-4"/>
       </svg>}
-      <span>{title}</span>
+      {icon||<span>{title}</span>}
       {hint&&<><small>{hint}</small><strong>{multiple?t('Choose files','Вибрати файли'):t('Choose file','Вибрати файл')}</strong></>}
     </button>
   </>

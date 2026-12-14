@@ -9,8 +9,8 @@ key = secrets.token_hex(5)
 game = 'demo-' + key
 cookie = send('register', dict(nick='D'+key, password=secrets.token_hex(12)))['cookie']
 send('developer', dict(action='create', game=game, titleEN='Orbital Garden'), cookie=cookie)
-a, b = ('a'*128+'.png', 'b'*128+'.png')
-sql(f"""UPDATE developer_projects SET assets='{{"screen1":"{a}","screen3":"{b}"}}'
+a, b, cover = ('a'*128+'.png', 'b'*128+'.png', 'd'*128+'.png')
+sql(f"""UPDATE developer_projects SET assets='{{"cover":"{cover}","screen1":"{a}","screen3":"{b}"}}'
         WHERE game='{game}'""")
 with sync_playwright() as pw:
     browser = pw.chromium.launch(executable_path=os.getenv('CHROMIUM','/usr/bin/chromium'))
@@ -48,7 +48,13 @@ with sync_playwright() as pw:
             assert uploads == [game]
     body = page.locator('[name=description_en]')
     body.fill('Unsaved text')
-    page.locator('.media-grid figcaption button').nth(1).click()
+    banner = page.locator('.media-cover img')
+    expect(banner).to_have_attribute('src',f'/api/v1/developer/assets/{game}/{cover}')
+    first = page.locator('.media-grid .media-preview').first
+    assert banner.bounding_box()['y'] < first.bounding_box()['y']
+    expect(page.locator('.media-grid .media-actions button')).to_have_count(4)
+    assert not page.locator('.media-grid figcaption, .media-grid .media-grip').count()
+    first.press('Alt+ArrowRight')
     expect(page.locator('.media-grid img').first).to_have_attribute('src',f'/api/v1/developer/assets/{game}/{b}')
     page.locator('input[multiple]').set_input_files([
         dict(name=x+'.png',mimeType='image/png',buffer=b'fixture') for x in 'xy'])

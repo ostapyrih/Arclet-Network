@@ -214,7 +214,9 @@ export function DeveloperProjects({game,analytics}:{game:string;analytics:ReactN
   function tile(slot:string,index:number){
     const cover=slot==='cover'
     const label=cover?assetSlots.cover:t('Screenshot ','Скріншот ')+(index+1)
-    return <figure className={'media-tile'+(dropTarget===slot?' media-over':'')} key={slot}
+    const replaceLabel=t('Replace','Замінити')+' · '+label
+    const removeLabel=t('Remove','Видалити')+' · '+label
+    return <figure className={'media-tile'+(cover?' media-banner':'')+(dropTarget===slot?' media-over':'')} key={slot}
       onDragOver={event=>allowImageDrop(event,slot)}
       onDragLeave={event=>{
         if(!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget))setDropTarget('')
@@ -230,25 +232,28 @@ export function DeveloperProjects({game,analytics}:{game:string;analytics:ReactN
         else moveScreen(source,slot)
       }}>
       <div className={cover?'media-preview':'media-preview movable'} draggable={!busy&&!cover}
+        role={cover?undefined:'group'} aria-label={cover?undefined:label}
+        aria-keyshortcuts={cover?undefined:'Alt+ArrowLeft Alt+ArrowRight'}
+        tabIndex={cover?undefined:0}
+        onKeyDown={event=>{
+          if(cover||busy||!event.altKey||!['ArrowLeft','ArrowRight'].includes(event.key))return
+          event.preventDefault()
+          const target=filled[index+(event.key==='ArrowLeft'?-1:1)]
+          if(target)moveScreen(slot,target)
+        }}
         onDragStart={event=>{
           dragging.current=slot
           event.dataTransfer.effectAllowed='move'
           event.dataTransfer.setData('application/x-arclet-screenshot',slot)
         }} onDragEnd={finishDrag}>
         <img src={assetURL(game,detail!.assets[slot])} alt={label} draggable={false}/>
-        {!cover&&<span className="media-grip" aria-hidden="true">⠿</span>}
       </div>
-      <figcaption>{label}
-        {!cover&&<div>
-          <button type="button" disabled={busy||!index} aria-label={t('Move earlier','Раніше')+' · '+label} onClick={()=>moveScreen(slot,filled[index-1])}>←</button>
-          <button type="button" disabled={busy||index===filled.length-1} aria-label={t('Move later','Пізніше')+' · '+label} onClick={()=>moveScreen(slot,filled[index+1])}>→</button>
-        </div>}
-      </figcaption>
       <div className="media-actions">
-        <Dropzone busy={busy} title={t('Replace','Замінити')} onFiles={files=>uploadImages(files,[slot])}/>
-        <button type="button" disabled={busy} onClick={()=>{
+        <Dropzone busy={busy} title={replaceLabel} onFiles={files=>uploadImages(files,[slot])}
+          icon={<svg aria-hidden="true" viewBox="0 0 24 24"><path d="m14 6 4 4M4 20l4-1 12-12a2.8 2.8 0 0 0-4-4L4 15l-1 5z"/></svg>}/>
+        <button type="button" disabled={busy} aria-label={removeLabel} title={removeLabel} onClick={()=>{
           if(confirm(t('Remove this image?','Видалити це зображення?')))changeImages(async()=>{await project('removeAsset',{game,code:slot})})
-        }}>{t('Remove','Видалити')}</button>
+        }}><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
       </div>
     </figure>
   }
@@ -340,14 +345,14 @@ export function DeveloperProjects({game,analytics}:{game:string;analytics:ReactN
         <h3>{t('Listing media','Медіа лістингу')}</h3>
         <small>PNG / JPEG · 2048 × 2048 px · 1 {t('MiB','МіБ')}</small>
       </div>
-      <p>{t('Add 2–6 different screenshots. Drag to reorder, or use the arrows. Drop a file on an image to replace it.','Додайте 2–6 різних скріншотів. Перетягуйте їх або змінюйте порядок стрілками. Щоб замінити зображення, перетягніть на нього файл.')}</p>
       {progress&&<p role="status">{progress}</p>}
       <div className="media-manager">
-        <section><h4>{assetSlots.cover}</h4>
+        <section className="media-cover"><h4>{assetSlots.cover}</h4>
           {detail.assets.cover?tile('cover',0):<Dropzone busy={busy} title={t('Drop cover here','Перетягніть обкладинку')}
             hint={t('One image','Одне зображення')} onFiles={files=>uploadImages(files,['cover'])}/>}
         </section>
         <section><h4>{t('Screenshots','Скріншоти')} · {filled.length}/6</h4>
+          <p>{t('Add 2–6 different screenshots. Drag to reorder. Drop a file on an image to replace it.','Додайте 2–6 різних скріншотів. Перетягуйте їх, щоб змінити порядок. Щоб замінити зображення, перетягніть на нього файл.')}</p>
           <div className="media-grid">
             {filled.map(tile)}
             {empty.length>0&&<Dropzone busy={busy} multiple title={t('Drop screenshots here','Перетягніть скріншоти')}
