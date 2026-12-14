@@ -39,22 +39,36 @@ export function Dropzone({title,hint,busy,build,multiple,icon,onFiles}:Props){
   </>
 }
 
-export function ListingFields({uk,title,description}:{uk?:boolean;title:string;description:string}){
-  const [name,setName]=useState(title)
-  const [body,setBody]=useState(description)
+type ListingLanguage='en'|'uk'
+type ListingText={title:string;description:string}
+
+export function ListingFields({en,uk,locale,select}:{en:ListingText;uk:ListingText;locale:ListingLanguage;select:(locale:ListingLanguage)=>void}){
+  const [draft,setDraft]=useState({en,uk})
+  const translated=locale==='uk'
+  const other=translated?'en':'uk'
+  const {title,description}=draft[locale]
+  function edit(field:keyof ListingText,value:string){
+    setDraft(current=>({...current,[locale]:{...current[locale],[field]:value}}))
+  }
   const count=(value:string,max:number)=>{
     const n=new TextEncoder().encode(value.trim()).length
     return <small className={n>max?'excess':''}>{n} / {max} {t('bytes','Б')}</small>
   }
   return <section className="listing-fields">
-    <h4>{uk?'Українська':'English'} <small>{uk?t('Optional','Необов’язково'):t('Default','Основна')}</small></h4>
-    <label>{t('Game title','Назва гри')}{count(name,uk?47:31)}
-      <input name={uk?'title':'title_en'} lang={uk?'uk':'en'} value={name} onChange={e=>setName(e.target.value)}
-        placeholder={uk?'Назва гри':'Game title'} required={!uk} maxLength={96}/>
+    <div className="listing-language" role="group" aria-label={t('Listing language','Мова лістингу')}>
+      <button type="button" lang="en" aria-pressed={!translated} onClick={()=>select('en')}>English</button>
+      <button type="button" lang="uk" aria-pressed={translated} onClick={()=>select('uk')}>Українська</button>
+      <small>{translated?t('Optional','Необов’язково'):t('Default','Основна')}</small>
+    </div>
+    <input type="hidden" name={translated?'title_en':'title'} value={draft[other].title}/>
+    <input type="hidden" name={translated?'description_en':'description'} value={draft[other].description}/>
+    <label>{t('Game title','Назва гри')}{count(title,translated?47:31)}
+      <input name={translated?'title':'title_en'} lang={locale} value={title} onChange={e=>edit('title',e.target.value)}
+        placeholder={translated?'Назва гри':'Game title'} required={!translated} maxLength={96}/>
     </label>
-    <label>{t('Description','Опис')}{count(body,4000)}
-      <textarea name={uk?'description':'description_en'} lang={uk?'uk':'en'} value={body} onChange={e=>setBody(e.target.value)}
-        placeholder={uk?'Про що гра і як у неї грати?':'What is the game about? How do you play?'} maxLength={4000}/>
+    <label>{t('Description','Опис')}{count(description,4000)}
+      <textarea name={translated?'description':'description_en'} lang={locale} value={description} onChange={e=>edit('description',e.target.value)}
+        placeholder={translated?'Про що гра і як у неї грати?':'What is the game about? How do you play?'} maxLength={4000}/>
     </label>
   </section>
 }

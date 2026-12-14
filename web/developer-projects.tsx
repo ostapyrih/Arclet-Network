@@ -62,6 +62,7 @@ export function DeveloperProjects({game,analytics}:{game:string;analytics:ReactN
   const view=requestedView==='usage'?'analytics':requestedView
   const sdk=useSettings(game,!!detail?.owned&&(view==='listing'||!view||view==='builds'))
   const [editingText,editText]=useState<string>()
+  const [listingLanguage,selectListingLanguage]=useState<'en'|'uk'>('en')
   const latest=sdk.config?.listing
   const listingKey=latest?JSON.stringify([latest.name,latest.description]):''
   const staleText=editingText!==undefined&&editingText!==listingKey
@@ -130,6 +131,10 @@ export function DeveloperProjects({game,analytics}:{game:string;analytics:ReactN
         throw Error(t('Shorten the title or description.','Скоротіть назву або опис.'))
       }
       if(editing){
+        if(!values.titleEN.trim()){
+          selectListingLanguage('en')
+          throw Error(t('Enter the English game title.','Введіть назву гри англійською.'))
+        }
         if(bytes.encode(values.titleEN.trim()).length>31||bytes.encode(values.text.trim()).length>47)
           throw Error(t('SDK title limits are 31 bytes in English and 47 in Ukrainian.','Ліміти SDK для назв — 31 байт англійською та 47 українською.'))
         if(!sdk.config||staleText||!await sdk.update(sdk.config.revision,{},undefined,{
@@ -334,13 +339,12 @@ export function DeveloperProjects({game,analytics}:{game:string;analytics:ReactN
        <h3>{t('Store listing','Сторінка в магазині')}</h3>
        <p>{t('These changes go live when the next build is reviewed and published.','Зміни з’являться після перевірки й публікації наступної збірки.')}</p>
       {staleText&&<p role="alert">{t('SDK text changed. Copy your edits before reloading.','SDK змінив текст. Скопіюйте свої правки перед оновленням.')}</p>}
-      {sdk.error&&<p role="alert">{sdk.error}</p>}
-      <form key={editingText??listingKey} onChange={()=>editText(editingText??listingKey)} className="listing-editor" onSubmit={event=>save(event,true)}>
-        <div className="dev-fields">
-          <ListingFields title={latest?latest.name.en||latest.name.uk:detail.title_en||detail.title} description={latest?.description.en??detail.description_en??''}/>
-          <ListingFields uk title={latest?.name.uk??detail.title??''} description={latest?.description.uk??detail.description??''}/>
-        </div>
-        <button disabled={busy||staleText||!sdk.config}>{t('Save text','Зберегти тексти')}</button>
+       {sdk.error&&<p role="alert">{sdk.error}</p>}
+       <form key={editingText??listingKey} onChange={()=>editText(editingText??listingKey)} className="listing-editor" onSubmit={event=>save(event,true)}>
+         <ListingFields locale={listingLanguage} select={selectListingLanguage}
+           en={{title:latest?latest.name.en||latest.name.uk:detail.title_en||detail.title,description:latest?.description.en??detail.description_en??''}}
+           uk={{title:latest?.name.uk??detail.title??'',description:latest?.description.uk??detail.description??''}}/>
+         <button type="submit" disabled={busy||staleText||!sdk.config}>{t('Save text','Зберегти тексти')}</button>
       </form>
       <div className="media-heading">
         <h3>{t('Listing media','Медіа лістингу')}</h3>
