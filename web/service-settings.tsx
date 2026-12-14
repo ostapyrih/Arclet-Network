@@ -1,3 +1,4 @@
+import {MatchSettings,type Manifest} from './project-settings'
 import {useEffect,useState} from 'react'
 import {t} from './language'
 
@@ -14,7 +15,8 @@ export const guides={
     '"achievements": [{"id":"five","title":"Five taps","goal":5}]\n\n#include "achievements.h"\nachievements::a_five.progress(taps);']
 }
 export type Key=keyof typeof guides
-type Config={revision:number;services:Partial<Record<Key,boolean>>}
+type Draft={name:Record<string,string>;description:Record<string,string>;assets:Record<string,string>}
+type Config={revision:number;manifest:Manifest;listing:Draft;services:Partial<Record<Key,boolean>>}
 
 export function useSettings(game:string,owner:boolean){
   const [config,set]=useState<Config>()
@@ -37,20 +39,30 @@ export function useSettings(game:string,owner:boolean){
     const timer=setInterval(()=>{if(!document.hidden)void read()},4000)
     return ()=>{disposed=true;clearInterval(timer);controller.abort()}
   },[game,owner])
-  async function toggle(key:Key){
-    if(!config||busy)return
+  async function update(revision:number,services:Config["services"],manifest?:Manifest,listing?:Draft){
+    if(!config||busy)return false
     lock(true)
     try{
       const r=await fetch('/api/v1/developer/services/'+game,{method:'POST',headers:{'Content-Type':'application/json'},
-        body:JSON.stringify({revision:config.revision,services:{[key]:!config.services[key]}})})
+        body:JSON.stringify({revision,services,manifest,listing})})
       if(!r.ok)throw Error()
       const next:Config=await r.json()
       set(old=>!old||next.revision>=old.revision?next:old)
       warn('')
-    }catch{warn(t('Change not saved. Check the latest settings and retry.','Зміну не збережено. Перевірте актуальні налаштування й повторіть.'))}
+      return true
+    }catch{warn(t('Change not saved. Check the latest settings and retry.','Зміну не збережено. Перевірте актуальні налаштування й повторіть.'));return false}
     finally{lock(false)}
   }
-  return {config,busy,error,toggle}
+  function toggle(key:Key){
+    if(config)return update(config.revision,{[key]:!config.services[key]})
+  }
+  async function reload(){
+    const response=await fetch('/api/v1/developer/services/'+game,{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'})
+    if(!response.ok)throw Error(t('Refresh the draft.','Оновіть чернетку.'))
+    const next:Config=await response.json()
+    set(old=>!old||next.revision>=old.revision?next:old)
+  }
+  return {config,busy,error,toggle,update,reload}
 }
 
 export function ServiceHeader({game,id,state,owner}:{game:string;id:Key;state:ReturnType<typeof useSettings>;owner:boolean}){
@@ -65,6 +77,10 @@ export function ServiceHeader({game,id,state,owner}:{game:string;id:Key;state:Re
     </div>
     {error&&<p role="alert">{error}</p>}
     {owner&&<p>{t('SDK settings for the next build. Published versions stay unchanged.','Налаштування SDK для наступної збірки. Опубліковані версії залишаються без змін.')}</p>}
+    {config?.manifest&&id==='matches'&&<MatchSettings data={config.manifest} revision={config.revision} busy={busy}
+      save={(manifest,rev)=>state.update(rev,{matches:true},manifest)}/>}
+    {config?.manifest?.server&&id==='runtime'&&<p>WASM · {config.manifest.server}</p>}
+    {id==='awards'&&config?.manifest?.achievements?.map(a=><div className="svc-line" key={a.id}><strong>{a.title}</strong><span>{a.id}</span><b>{t('Goal','Ціль')} · {a.goal??1}</b></div>)}
     <details className="dev-help" key={id}><summary>{t('Connect via SDK','Як підключити через SDK')}</summary>
       <p>{t('Sign in, then run Studio or watch the source folder.','Увійдіть і запустіть Studio або відстеження папки з кодом.')}</p>
       <code>{'./arclet login'+network+'\n./arclet services games/'+game+' --watch'+network}</code>

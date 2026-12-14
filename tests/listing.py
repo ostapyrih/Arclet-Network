@@ -55,13 +55,18 @@ with sync_playwright() as pw:
     expect(page.locator(".file-drop").first).to_be_enabled()
     assert uploads == [game,'screen2','screen4']
     expect(body).to_have_value('Unsaved text')
+    page.locator('.listing-editor button').click()
+    expect(page.locator('.dev-notice[role=status]')).to_be_visible()
     page.reload()
+    expect(body).to_have_value('Unsaved text')
     expect(page.locator('.media-grid img').first).to_have_attribute('src',f'/api/v1/developer/assets/{game}/{b}')
     c = 'c'*128+'.png'
     sql(f"""UPDATE developer_projects SET assets=assets||'{{"screen5":"{c}"}}' WHERE game='{game}'""")
     page.reload()
     cards = page.locator('.media-grid .media-preview')
     expect(cards).to_have_count(3)
+    # Keep both targets in the narrow viewport before pressing the mouse.
+    cards.first.evaluate("el => el.scrollIntoView({block: 'start'})")
     cards.nth(0).drag_to(cards.nth(2))
     images = page.locator('.media-grid img')
     expect(images.nth(0)).to_have_attribute('src',f'/api/v1/developer/assets/{game}/{a}')

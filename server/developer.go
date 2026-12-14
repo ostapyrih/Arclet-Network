@@ -80,7 +80,7 @@ func developerProject(ctx context.Context, tx *sql.Tx, uid int64, in request, ou
 		}
 	case "edit":
 		var game string
-		err = tx.QueryRowContext(ctx, `UPDATE developer_projects SET title=$3,description=$4,title_en=$5,description_en=$6,updated_at=now()
+		err = tx.QueryRowContext(ctx, `UPDATE developer_projects SET services_revision=services_revision+1,title=$3,description=$4,title_en=$5,description_en=$6,updated_at=now()
 		 WHERE game=$1 AND owner_id=$2 RETURNING game`, in.Game, uid, title, description, titleEN, descriptionEN).Scan(&game)
 	case "invite", "uninvite":
 		if !nickRE.MatchString(in.Text) {
@@ -104,7 +104,7 @@ func developerProject(ctx context.Context, tx *sql.Tx, uid int64, in request, ou
 			return errConflict
 		}
 		var game string
-		err = tx.QueryRowContext(ctx, `UPDATE developer_projects SET assets=assets ||
+		err = tx.QueryRowContext(ctx, `UPDATE developer_projects SET services_revision=services_revision+1,assets=assets ||
 		 jsonb_build_object($3::text,assets->($4::text),$4::text,assets->($3::text)),updated_at=now()
 		 WHERE game=$1 AND owner_id=$2 AND assets ? $3 AND assets ? $4 RETURNING game`,
 			in.Game, uid, in.Code, in.Text).Scan(&game)
@@ -146,14 +146,14 @@ func developerProject(ctx context.Context, tx *sql.Tx, uid int64, in request, ou
 		if err != nil {
 			return err
 		}
-		_, err = tx.ExecContext(ctx, `UPDATE developer_projects SET assets=assets || $2::jsonb,updated_at=now() WHERE game=$1`, in.Game, reordered)
+		_, err = tx.ExecContext(ctx, `UPDATE developer_projects SET services_revision=services_revision+1,assets=assets || $2::jsonb,updated_at=now() WHERE game=$1`, in.Game, reordered)
 		return err
 	case "removeAsset":
 		if !assetSlot.MatchString(in.Code) {
 			return errConflict
 		}
 		var game string
-		err = tx.QueryRowContext(ctx, `UPDATE developer_projects SET assets=CASE WHEN $3='cover' THEN assets-$3::text ELSE
+		err = tx.QueryRowContext(ctx, `UPDATE developer_projects SET services_revision=services_revision+1,assets=CASE WHEN $3='cover' THEN assets-$3::text ELSE
 		 (assets-ARRAY['screen1','screen2','screen3','screen4','screen5','screen6']) ||
 		 coalesce((SELECT jsonb_object_agg('screen'||position,value) FROM (
 		  SELECT row_number() OVER (ORDER BY key) AS position,value FROM jsonb_each(assets)

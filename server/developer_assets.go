@@ -20,7 +20,8 @@ var assetName = regexp.MustCompile(`^[a-f0-9]{128}\.(png|jpeg)$`)
 func developerAssets(db *sql.DB, slots chan struct{}) http.Handler {
 	store := privateBuildStore()
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		uid, ok := developerAccount(w, r, db)
+		uid, ok := sdkAccount(w, r, db)
+		cli := r.Header.Get("Authorization") != ""
 		if !ok {
 			return
 		}
@@ -42,12 +43,12 @@ func developerAssets(db *sql.DB, slots chan struct{}) http.Handler {
 				game, uid).Scan(&allowed)
 		} else {
 			err = db.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM developer_projects p WHERE p.game=$1 AND
-			 ((p.owner_id=$2 OR EXISTS(SELECT FROM developer_testers WHERE project=p.game AND account_id=$2))
+			 (NOT $4 OR p.owner_id=$2) AND (((p.owner_id=$2 OR EXISTS(SELECT FROM developer_testers WHERE project=p.game AND account_id=$2))
 			  AND EXISTS(SELECT FROM jsonb_each_text(p.assets) WHERE value=$3)
 			 OR (p.owner_id=$2 OR EXISTS(SELECT FROM developer_reviewers WHERE account_id=$2))
 			  AND EXISTS(SELECT FROM developer_submissions s, jsonb_each_text(s.assets)
-			   WHERE s.project=p.game AND value=$3 AND (p.owner_id=$2 OR s.status IN ('review','approved')))))`,
-				game, uid, key).Scan(&allowed)
+			   WHERE s.project=p.game AND value=$3 AND (p.owner_id=$2 OR s.status IN ('review','approved'))))))`,
+				game, uid, key, cli).Scan(&allowed)
 		}
 		if err != nil {
 			http.Error(w, "unavailable", http.StatusServiceUnavailable)
@@ -100,7 +101,16 @@ func developerAssets(db *sql.DB, slots chan struct{}) http.Handler {
 			http.Error(w, "GitHub could not store the image; retry shortly", http.StatusBadGateway)
 			return
 		}
-		if _, err = db.ExecContext(ctx, `UPDATE developer_projects SET assets=jsonb_set(assets,ARRAY[$3::text],to_jsonb($4::text))
+		if cli {
+			if _, err = db.ExecContext(ctx, "INSERT INTO developer_sdk_images VALUES($1,$2) ON CONFLICT DO NOTHING", game, name); err != nil {
+				http.Error(w, "cannot stage image", 503)
+				return
+			}
+			w.WriteHeader(http.StatusCreated)
+			w.Write([]byte(name))
+			return
+		}
+		if _, err = db.ExecContext(ctx, `UPDATE developer_projects SET services_revision=services_revision+1,assets=jsonb_set(assets,ARRAY[$3::text],to_jsonb($4::text))
 		 WHERE game=$1 AND owner_id=$2`, game, uid, key, name); err != nil {
 			http.Error(w, "could not record the image; retry shortly", http.StatusServiceUnavailable)
 			return

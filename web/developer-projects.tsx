@@ -1,3 +1,5 @@
+import {Capabilities} from './project-settings'
+import {useSettings} from './service-settings'
 import {Dropzone,ListingFields} from './dropzone'
 import {useEffect, useRef, useState} from 'react'
 import type {DragEvent, FormEvent, ReactNode} from 'react'
@@ -57,6 +59,15 @@ export function DeveloperProjects({game,analytics}:{game:string;analytics:ReactN
   const creating=path==='/developer/new/'
   const requestedView=new URLSearchParams(location.search).get('view')
   const view=requestedView==='usage'?'analytics':requestedView
+  const sdk=useSettings(game,!!detail?.owned&&(view==='listing'||!view||view==='builds'))
+  const [editingText,editText]=useState<string>()
+  const latest=sdk.config?.listing
+  const listingKey=latest?JSON.stringify([latest.name,latest.description]):''
+  const staleText=editingText!==undefined&&editingText!==listingKey
+  useEffect(()=>{
+    if(!latest||busy||view!=='listing')return
+    setDetail(d=>d&&({...d,title:latest.name.uk,title_en:latest.name.en,description:latest.description.uk,description_en:latest.description.en,assets:latest.assets}))
+  },[latest,view])
   const screenshotCount=new Set(Object.entries(detail?.assets||{})
     .filter(([slot])=>/^screen[1-6]$/.test(slot)).map(([,image])=>image)).size
 
@@ -117,8 +128,18 @@ export function DeveloperProjects({game,analytics}:{game:string;analytics:ReactN
         bytes.encode(values.detail.trim()).length>4000||bytes.encode(values.descriptionEN.trim()).length>4000){
         throw Error(t('Shorten the title or description.','Скоротіть назву або опис.'))
       }
-      await project(editing?'edit':'create',{game:id,...values})
-      if(!editing)location.assign(projectURL(id))
+      if(editing){
+        if(bytes.encode(values.titleEN.trim()).length>31||bytes.encode(values.text.trim()).length>47)
+          throw Error(t('SDK title limits are 31 bytes in English and 47 in Ukrainian.','Ліміти SDK для назв — 31 байт англійською та 47 українською.'))
+        if(!sdk.config||staleText||!await sdk.update(sdk.config.revision,{},undefined,{
+          name:{en:values.titleEN.trim(),uk:values.text.trim()},
+          description:{en:values.descriptionEN.trim(),uk:values.detail.trim()},assets:sdk.config.listing.assets
+        }))throw Error(t('Draft changed. Review before retrying.','Чернетка змінилася. Перевірте перед повторною спробою.'))
+        editText(undefined)
+      }else{
+        await project('create',{game:id,...values})
+        location.assign(projectURL(id))
+      }
     })
   }
 
@@ -146,6 +167,7 @@ export function DeveloperProjects({game,analytics}:{game:string;analytics:ReactN
       finally{
         setProgress('')
         const result=await project<ProjectDetail>('get',{game})
+        await sdk.reload()
         if(result.developer)setDetail(result.developer)
       }
     },t('Images saved.','Зображення збережено.'))
@@ -293,7 +315,7 @@ export function DeveloperProjects({game,analytics}:{game:string;analytics:ReactN
     return <>
       <header className="dev-panel dev-project-heading">
         {home}
-        <h2>{entry?.title||game}</h2>
+        <h2>{latest?.name.en||latest?.name.uk||entry?.title||game}</h2>
         {entry&&<p className="dev-id">{game} · {entry.owned?t('Project owner','Власник проєкту'):t('Tester','Тестувальник')}</p>}
         {(entry||!detail)&&<nav className="dev-nav" aria-label={t('Project sections','Розділи проєкту')}>
           {tabs.map(([id,label])=><a key={id} href={projectURL(game)+(id==='builds'?'':`?view=${id}`)}
@@ -305,12 +327,14 @@ export function DeveloperProjects({game,analytics}:{game:string;analytics:ReactN
       {tab==='listing'&&<>
        <h3>{t('Store listing','Сторінка в магазині')}</h3>
        <p>{t('These changes go live when the next build is reviewed and published.','Зміни з’являться після перевірки й публікації наступної збірки.')}</p>
-      <form className="listing-editor" onSubmit={event=>save(event,true)}>
+      {staleText&&<p role="alert">{t('SDK text changed. Copy your edits before reloading.','SDK змінив текст. Скопіюйте свої правки перед оновленням.')}</p>}
+      {sdk.error&&<p role="alert">{sdk.error}</p>}
+      <form key={editingText??listingKey} onChange={()=>editText(editingText??listingKey)} className="listing-editor" onSubmit={event=>save(event,true)}>
         <div className="dev-fields">
-          <ListingFields title={detail.title_en||detail.title} description={detail.description_en||''}/>
-          <ListingFields uk title={detail.title||''} description={detail.description||''}/>
+          <ListingFields title={latest?latest.name.en||latest.name.uk:detail.title_en||detail.title} description={latest?.description.en??detail.description_en??''}/>
+          <ListingFields uk title={latest?.name.uk??detail.title??''} description={latest?.description.uk??detail.description??''}/>
         </div>
-        <button disabled={busy}>{t('Save text','Зберегти тексти')}</button>
+        <button disabled={busy||staleText||!sdk.config}>{t('Save text','Зберегти тексти')}</button>
       </form>
       <div className="media-heading">
         <h3>{t('Listing media','Медіа лістингу')}</h3>
@@ -338,6 +362,7 @@ export function DeveloperProjects({game,analytics}:{game:string;analytics:ReactN
        {detail.owned&&<Dropzone build busy={busy} onFiles={upload}
          title={progress?t('Uploading…','Завантаження…'):t('Drop your .arc build here','Перетягніть збірку .arc сюди')}
          hint={progress||t('One package up to 100 MiB','Один пакет до 100 МіБ')}/>}
+       {sdk.config?.manifest&&<Capabilities data={sdk.config.manifest}/>}
        <details className="dev-help"><summary>{t('SDK and Studio commands','Команди SDK та Studio')}</summary>
         {detail.owned&&<code>{`./arclet login${networkArg}\n./arclet upload games/${game}${networkArg}`}</code>}
         <code>{`./arclet run ${game}.arc --test-build`}</code>

@@ -1,5 +1,8 @@
 """Disposable Compose and a sibling Arclet SDK. Exercise real CLI and web credentials."""
 import json
+from unittest.mock import patch
+from services import sql
+import base64
 import os
 from pathlib import Path
 import secrets
@@ -13,6 +16,7 @@ from identity import PORT, send
 from playwright.sync_api import sync_playwright, expect
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]/'Arclet/sdk/tools'))
+from project_sync import Images, image_key
 from service_sync import Project, header, merge
 
 base = 'http://127.0.0.1:' + str(PORT)
@@ -83,7 +87,7 @@ def exercise(directory):
             watcher.terminate()
             watcher.join()
         data=json.loads(meta.read_text())
-        assert data['services']==dict(storage=False,cloud=True) and data['name']=={'uk':'Сад'}
+        assert data['services']==dict(storage=False,cloud=True) and data['name']=={'uk':'Сад','en':'Orbital Garden'}
         assert api(path,{},cookie)['services']==data['services']
         header(data,directory)
         assert 'ARCLET_SERVICE_CLOUD 1' in (directory/'arclet_services.h').read_text()
@@ -92,7 +96,69 @@ def exercise(directory):
         project.sync()
         assert api(path,{},cookie)['services']==dict(matches=True,runtime=True,awards=True,storage=False,cloud=True)
         assert json.loads(meta.read_text())['server']=='server/demo.cpp'
+        data=json.loads(meta.read_text())
+        data.update(display=['mono','color'],requires=dict(buttons=['dpad','a'],axes=2),
+                    uses=dict(features=['audio']),description=dict(en='A garden in space.'),
+                    sessions=dict(max_players=8,player_create=True,relay=True,wasm=True,save=False))
+        meta.write_text(json.dumps(data))
+        project.sync()
+        page.goto(base+'/developer/games/'+game+'/?view=services#matches')
+        page.reload()
+        expect(page.locator('[name=max_players]')).to_have_value('8')
+        page.locator('[name=max_players]').fill('12')
+        page.locator('[name=player_create]').uncheck()
+        page.locator('.match-options button').first.click()
+        expect(page.locator('.match-options [role=status]')).to_be_visible()
+        data['sessions']['save']=True
+        meta.write_text(json.dumps(data))
+        project.sync()
+        data=json.loads(meta.read_text())
+        assert data['sessions']==dict(max_players=12,player_create=False,relay=True,wasm=True,save=True)
+        page.goto(base+'/developer/games/'+game+'/?view=builds')
+        expect(page.locator('.sdk-summary')).to_contain_text('DPAD')
+        page.goto(base+'/developer/games/'+game+'/?view=listing')
+        expect(page.locator('.listing-editor button')).to_be_enabled()
+        expect(page.locator('[name=description_en]')).to_have_value('A garden in space.')
+        page.locator('[name=description]').fill('Орбітальний сад')
+        page.locator('.listing-editor button').click()
+        expect(page.locator('.dev-notice[role=status]')).to_be_visible()
+        project.sync()
+        assert json.loads(meta.read_text())['description']['uk']=='Орбітальний сад'
         browser.close()
+
+    # Simulate private GitHub bytes only. The real server checks ownership, stage and revision.
+    blobs={}
+    def transfer(self,slot,blob=None):
+        if blob is None:
+            return blobs[slot]
+        digest=image_key(blob)
+        blobs[digest]=blob
+        sql(f"INSERT INTO developer_sdk_images VALUES('{game}','{digest}') ON CONFLICT DO NOTHING")
+        return digest.encode()
+    with patch.object(Images,'transfer',transfer):
+        png=base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=')
+        data=json.loads(meta.read_text())
+        (directory/'one.png').write_bytes(png)
+        (directory/'two.png').write_bytes(png+b'2')
+        data.update(cover='one.png',screenshots=['one.png','two.png'])
+        meta.write_text(json.dumps(data))
+        project.sync()
+        draft=api(path,{},cookie)['listing']
+        assert draft['assets']['cover']==draft['assets']['screen1']==image_key(png)
+        send('developer',dict(game=game,action='swapScreens',code='screen1',text='screen2'),cookie=cookie)
+        project.sync()
+        assert json.loads(meta.read_text())['screenshots']==['two.png','one.png']
+        clone=directory/'clone'
+        clone.mkdir()
+        (clone/'game.json').write_text(json.dumps(dict(id=game)))
+        second=Project(clone,base,start['ticket'])
+        second.state=clone/'state'
+        second.sync()
+        fresh=json.loads((clone/'game.json').read_text())
+        assert (clone/fresh['screenshots'][0]).read_bytes()==png+b'2'
+        send('developer',dict(game=game,action='removeAsset',code='screen1'),cookie=cookie)
+        project.sync()
+        assert json.loads(meta.read_text())['screenshots']==['one.png'] and (directory/'two.png').exists()
     try:
         merge({'cloud':True},{'cloud':False},{})
     except ValueError:

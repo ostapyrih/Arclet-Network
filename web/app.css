@@ -266,3 +266,12 @@ img.cover{aspect-ratio:2/1;object-fit:cover}
 .svc-switch button:before{content:"";display:inline-block;width:10px;height:10px;border:2px solid currentColor;border-radius:50%;vertical-align:-2px;margin-right:8px}
 .svc-switch button[aria-checked=true]:before{background:currentColor}
 .svc-data code{overflow-wrap:anywhere}
+.match-options,.sdk-summary{background:#121720;border:1px solid #364253;padding:16px;border-radius:12px;margin:16px 0}
+.match-options h4,.sdk-summary h4{margin:0 0 12px}
+.match-options fieldset{margin:0;padding:0;border:0;min-width:0}
+.match-options label,.sdk-caps{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:0 0 12px}
+.match-options input{width:auto;margin:0;accent-color:#bcfa75}
+.match-options input[type=number]{padding:7px 10px;width:78px;margin-left:auto}
+.match-options input[type=checkbox]{width:17px;height:17px}
+.match-options button+button,.match-options small{margin-left:8px}
+.sdk-caps span{font:13px monospace;padding:4px 8px;border-radius:6px;color:#c6eaaa;background:#24332a}

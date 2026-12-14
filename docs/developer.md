@@ -156,3 +156,12 @@ for the next compilation. A toggle cannot publish a module, change an
 installed game or disable cloud sync for players.
 Run `python3 tests/service_settings.py` against disposable Compose with a
 sibling Arclet checkout to exercise CLI and browser synchronization.
+
+Migrations 025 and 026 extend this endpoint with an SDK manifest and Store
+draft. Owner updates compare the revision across both. The SDK can stage
+validated PNG/JPEG assets through the existing project asset endpoint with a
+CLI token. Only hashes staged for the same project or in its current gallery
+may be assigned. The listing and ordered gallery commit with the manifest,
+leaving existing submissions and published games unchanged. Keep GitHub
+private storage configured to transfer images. See sdk/docs/en/api.md in
+Arclet for fields and conflict handling.

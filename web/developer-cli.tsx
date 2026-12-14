@@ -53,7 +53,7 @@ export function DeveloperCLI({nick}:{nick:string}) {
     <a href="/developer/">← {t('Projects','Проєкти')}</a>
     <h2>{t('CLI sign-in','Вхід у CLI')}</h2>
     <p>{t('Confirm sign-in as','Підтвердьте вхід як')} <strong>@{nick}</strong>. {t('Use the code shown after running','Використайте код, який з’явився після запуску')} <code>./arclet login</code> {t('in your terminal.','у вашому терміналі.')}</p>
-    <p>{t('CLI access lasts 30 days and lets you upload private builds and sync game.json service settings for your projects.','Доступ до CLI діє 30 днів і дозволяє завантажувати приватні збірки й синхронізувати сервіси game.json ваших проєктів.')}</p>
+    <p>{t('CLI access lasts 30 days and lets you upload private builds and sync SDK settings, draft listing text and images for your projects.','Доступ до CLI діє 30 днів і дозволяє завантажувати приватні збірки й синхронізувати налаштування SDK, тексти й зображення чернеток ваших ігор.')}</p>
     <form onSubmit={approve}>
       <label>{t('Code from your terminal','Код із термінала')} <input name="code" required pattern="[a-fA-F0-9]{8}" maxLength={8} autoComplete="off" spellCheck={false}/></label>
       <button disabled={busy}>{t('Confirm sign-in','Підтвердити вхід')}</button>

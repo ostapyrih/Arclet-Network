@@ -45,7 +45,7 @@ export function ListingFields({uk,title,description}:{uk?:boolean;title:string;d
   }
   return <section className="listing-fields">
     <h4>{uk?'Українська':'English'} <small>{uk?t('Optional','Необов’язково'):t('Default','Основна')}</small></h4>
-    <label>{t('Game title','Назва гри')}{count(name,96)}
+    <label>{t('Game title','Назва гри')}{count(name,uk?47:31)}
       <input name={uk?'title':'title_en'} lang={uk?'uk':'en'} value={name} onChange={e=>setName(e.target.value)}
         placeholder={uk?'Назва гри':'Game title'} required={!uk} maxLength={96}/>
     </label>
