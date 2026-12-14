@@ -1,0 +1,61 @@
+"""Run against disposable local Compose. Intercept GitHub-bound uploads."""
+import os
+import secrets
+from identity import PORT, send
+from services import sql
+from playwright.sync_api import sync_playwright, expect
+
+key = secrets.token_hex(5)
+game = 'demo-' + key
+cookie = send('register', dict(nick='D'+key, password=secrets.token_hex(12)))['cookie']
+send('developer', dict(action='create', game=game, titleEN='Orbital Garden'), cookie=cookie)
+a, b = ('a'*128+'.png', 'b'*128+'.png')
+sql(f"""UPDATE developer_projects SET assets='{{"screen1":"{a}","screen3":"{b}"}}'
+        WHERE game='{game}'""")
+with sync_playwright() as pw:
+    browser = pw.chromium.launch(executable_path=os.getenv('CHROMIUM','/usr/bin/chromium'))
+    page = browser.new_page()
+    page.set_default_timeout(6000)
+    page.add_init_script("localStorage.setItem('arclet-language','uk')")
+    name, value = cookie.split('=',1)
+    page.context.add_cookies([dict(name=name,value=value,domain='127.0.0.1',path='/',secure=True)])
+    uploads = []
+    def fixture(route):
+        if route.request.method == 'POST':
+            uploads.append(route.request.url.split('/')[-1])
+            route.fulfill(status=204)
+        else:
+            route.fulfill(content_type='image/svg+xml',body='<svg xmlns="http://www.w3.org/2000/svg" width="160" height="120"><rect width="160" height="120" fill="#334455"/></svg>')
+    page.route('**/api/v1/developer/assets/**',fixture)
+    page.route('**/api/v1/developer/builds/**',fixture)
+    url = f'http://127.0.0.1:{PORT}/developer/games/{game}/'
+    for view in ['builds','listing']:
+        page.goto(url+'?view='+view)
+        page.locator('.file-drop').first.wait_for()
+        assert not page.locator('input[type=file]:visible, .dev-panel select').count()
+        for width in [1280,360]:
+            page.set_viewport_size(dict(width=width,height=920))
+            assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+            if os.getenv('ARCLET_SCREENSHOTS'):
+                page.screenshot(path=f'/tmp/editor-{view}{width}.png',full_page=True)
+        if view=='builds':
+            page.locator('.file-drop').evaluate("""button=>{
+              const dt=new DataTransfer()
+              dt.items.add(new File(['build'],'demo.arc'))
+              button.dispatchEvent(new DragEvent('drop',{dataTransfer:dt,bubbles:true}))
+            }""")
+            page.locator('[role=status]').wait_for()
+            assert uploads == [game]
+    body = page.locator('[name=description_en]')
+    body.fill('Unsaved text')
+    page.locator('.media-grid figcaption button').nth(1).click()
+    expect(page.locator('.media-grid img').first).to_have_attribute('src',f'/api/v1/developer/assets/{game}/{b}')
+    page.locator('input[multiple]').set_input_files([
+        dict(name=x+'.png',mimeType='image/png',buffer=b'fixture') for x in 'xy'])
+    expect(page.locator(".file-drop").first).to_be_enabled()
+    assert uploads == [game,'screen2','screen4']
+    expect(body).to_have_value('Unsaved text')
+    page.reload()
+    expect(page.locator('.media-grid img').first).to_have_attribute('src',f'/api/v1/developer/assets/{game}/{b}')
+    browser.close()
+print('ok   drop, multi-select, draft text, persistent screenshot order, responsive layout')

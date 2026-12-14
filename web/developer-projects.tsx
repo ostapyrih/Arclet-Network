@@ -1,3 +1,4 @@
+import {Dropzone,ListingFields} from './dropzone'
 import {useEffect, useState} from 'react'
 import type {FormEvent, ReactNode} from 'react'
 import {Services,PolicyLabel} from './services'
@@ -119,37 +120,73 @@ export function DeveloperProjects({game,analytics}:{game:string;analytics:ReactN
     })
   }
 
-  function upload(event:FormEvent<HTMLFormElement>){
-    event.preventDefault()
-    const form=event.currentTarget
-    const file=new FormData(form).get('build')
-    if(!(file instanceof File)||!file.size){
-      setError(t('Choose a nonempty .arc file.','Виберіть непорожній файл .arc.'))
-      return
-    }
+  const screens=Object.keys(assetSlots).filter(key=>key!=='cover')
+  const filled=screens.filter(key=>detail?.assets[key])
+  const empty=screens.filter(key=>!detail?.assets[key])
+  const [progress,setProgress]=useState('')
+
+  function upload(files:File[]){
     void perform(async()=>{
-      const response=await fetch(buildURL(game),{method:'POST',headers:{'Content-Type':'application/octet-stream'},body:file})
-      if(!response.ok)throw Error((await response.text()).trim())
-      form.reset()
+      const file=files[0]
+      if(files.length!==1||!file.size||file.size>100*1024*1024||!file.name.toLowerCase().endsWith('.arc'))
+        throw Error(t('Choose one .arc file up to 100 MiB.','Виберіть один файл .arc до 100 МіБ.'))
+      setProgress(file.name)
+      try{
+        const response=await fetch(buildURL(game),{method:'POST',headers:{'Content-Type':'application/octet-stream'},body:file})
+        if(!response.ok)throw Error((await response.text()).trim())
+      }finally{setProgress('')}
     },t('Build uploaded.','Збірку завантажено.'))
   }
 
-  function uploadAsset(event:FormEvent<HTMLFormElement>){
-    event.preventDefault()
-    const form=event.currentTarget
-    const fields=new FormData(form)
-    const file=fields.get('image')
-    if(!(file instanceof File)||!file.size||file.size>1024*1024){
-      setError(t('Choose a PNG or JPEG file up to 1 MiB.','Виберіть файл PNG або JPEG до 1 МіБ.'))
-      return
-    }
+  function changeImages(action:()=>Promise<void>){
     void perform(async()=>{
-      const response=await fetch(assetURL(game,String(fields.get('slot'))),{
-        method:'POST',headers:{'Content-Type':'application/octet-stream'},body:file
-      })
-      if(!response.ok)throw Error((await response.text()).trim())
-      form.reset()
-    },t('Image saved.','Зображення збережено.'))
+      try{await action()}
+      finally{
+        setProgress('')
+        const result=await project<ProjectDetail>('get',{game})
+        if(result.developer)setDetail(result.developer)
+      }
+    },t('Images saved.','Зображення збережено.'))
+  }
+
+  function uploadImages(files:File[],slots:string[]){
+    changeImages(async()=>{
+      if(files.length>slots.length)throw Error(t('Available spaces','Вільних місць')+' — '+slots.length)
+      for(const file of files){
+        if(!file.size||file.size>1024*1024||!['image/png','image/jpeg'].includes(file.type))
+          throw Error(file.name+' — '+t('Choose PNG or JPEG up to 1 MiB.','Виберіть PNG або JPEG до 1 МіБ.'))
+      }
+      for(const [i,file] of files.entries()){
+        setProgress((i+1)+' / '+files.length+' · '+file.name)
+        const response=await fetch(assetURL(game,slots[i]),{
+          method:'POST',headers:{'Content-Type':'application/octet-stream'},body:file
+        })
+        if(!response.ok)throw Error(file.name+' — '+(await response.text()).trim())
+      }
+    })
+  }
+
+  function tile(slot:string,index:number){
+    const cover=slot==='cover'
+    const label=cover?assetSlots.cover:t('Screenshot ','Скріншот ')+(index+1)
+    const move=(other:number)=>changeImages(async()=>{
+      await project('swapScreens',{game,code:slot,text:filled[other]})
+    })
+    return <figure className="media-tile" key={slot}>
+      <img src={assetURL(game,detail!.assets[slot])} alt={label}/>
+      <figcaption>{label}
+        {!cover&&<div>
+          <button type="button" disabled={busy||!index} aria-label={t('Move left','Ліворуч')+' · '+label} onClick={()=>move(index-1)}>←</button>
+          <button type="button" disabled={busy||index===filled.length-1} aria-label={t('Move right','Праворуч')+' · '+label} onClick={()=>move(index+1)}>→</button>
+        </div>}
+      </figcaption>
+      <div className="media-actions">
+        <Dropzone busy={busy} title={t('Replace','Замінити')} onFiles={files=>uploadImages(files,[slot])}/>
+        <button type="button" disabled={busy} onClick={()=>{
+          if(confirm(t('Remove this image?','Видалити це зображення?')))changeImages(async()=>{await project('removeAsset',{game,code:slot})})
+        }}>{t('Remove','Видалити')}</button>
+      </div>
+    </figure>
   }
 
   const status=<>{error&&<p className="dev-notice" role="alert">{error}</p>}{info&&<p className="dev-notice" role="status">{info}</p>}</>
@@ -226,40 +263,37 @@ export function DeveloperProjects({game,analytics}:{game:string;analytics:ReactN
       {tab==='listing'&&<>
        <h3>{t('Store listing','Сторінка в магазині')}</h3>
        <p>{t('These changes go live when the next build is reviewed and published.','Зміни з’являться після перевірки й публікації наступної збірки.')}</p>
-      <form className="dev-form" onSubmit={event=>save(event,true)}>
-        <div className="dev-fields"><div>
-        <label>{t('English title','Назва англійською')} <input name="title_en" lang="en" defaultValue={detail.title_en||detail.title} required maxLength={96}/></label>
-        <label>{t('English description','Опис англійською')} <textarea name="description_en" lang="en" defaultValue={detail.description_en} maxLength={4000}/></label>
-        </div><div>
-        <label>{t('Ukrainian title (optional)','Назва українською (необов’язково)')} <input name="title" lang="uk" defaultValue={detail.title} maxLength={96}/></label>
-        <label>{t('Ukrainian description (optional)','Опис українською (необов’язково)')} <textarea name="description" lang="uk" defaultValue={detail.description} maxLength={4000}/></label>
-        </div></div>
-        <button disabled={busy}>{t('Save listing','Зберегти сторінку')}</button>
+      <form className="listing-editor" onSubmit={event=>save(event,true)}>
+        <div className="dev-fields">
+          <ListingFields title={detail.title_en||detail.title} description={detail.description_en||''}/>
+          <ListingFields uk title={detail.title||''} description={detail.description||''}/>
+        </div>
+        <button disabled={busy}>{t('Save text','Зберегти тексти')}</button>
       </form>
-       <h3>{t('Images','Зображення')}</h3>
-       <p>{t('Add 2–6 different screenshots for the gallery. The cover is separate.','Додайте 2–6 різних скріншотів для галереї. Обкладинка завантажується окремо.')} ({screenshotCount}/6)</p>
-      <div className="developer-images">
-        {Object.entries(assetSlots).map(([slot,label])=>detail.assets[slot]&&<figure key={slot}>
-          <img src={assetURL(game,detail.assets[slot])} alt={label}/>
-          <figcaption>{label}</figcaption>
-          {detail.owned&&<button disabled={busy} onClick={()=>void perform(async()=>{
-            await project('removeAsset',{game,code:slot})
-          })}>{t('Remove','Видалити')}</button>}
-        </figure>)}
+      <div className="media-heading">
+        <h3>{t('Images','Зображення')}</h3>
+        <small>PNG / JPEG · 2048 × 2048 px · 1 {t('MiB','МіБ')}</small>
       </div>
-      <form className="dev-form" onSubmit={uploadAsset}>
-        <label>{t('Image slot','Місце для зображення')} <select name="slot">{Object.entries(assetSlots).map(([slot,label])=>
-          <option key={slot} value={slot}>{label}</option>)}</select></label>
-        <label>{t('PNG or JPEG','PNG або JPEG')} <input type="file" name="image" accept="image/png,image/jpeg" required/></label>
-        <button disabled={busy}>{t('Upload image','Завантажити зображення')}</button>
-      </form>
+      <p>{t('Images save automatically. Add 2–6 different screenshots.','Зображення зберігаються автоматично. Додайте 2–6 різних скріншотів.')}</p>
+      {progress&&<p role="status">{progress}</p>}
+      <div className="media-manager">
+        <section><h4>{assetSlots.cover}</h4>
+          {detail.assets.cover?tile('cover',0):<Dropzone busy={busy} title={t('Drop cover here','Перетягніть обкладинку')}
+            hint={t('One image','Одне зображення')} onFiles={files=>uploadImages(files,['cover'])}/>}
+        </section>
+        <section><h4>{t('Screenshots','Скріншоти')} · {filled.length}/6</h4>
+          {empty.length>0&&<Dropzone busy={busy} multiple title={t('Drop screenshots here','Перетягніть скріншоти')}
+            hint={t('Available spaces','Вільних місць')+' — '+empty.length} onFiles={files=>uploadImages(files,empty)}/>}
+          <div className="media-grid">{filled.map(tile)}</div>
+          {screenshotCount<filled.length&&<p role="alert">{t('Replace duplicate screenshots.','Замініть однакові скріншоти.')}</p>}
+        </section>
+      </div>
       </>}
       {tab==='builds'&&<>
        <h3>{t('Builds','Збірки')}</h3>
-      {detail.owned&&<form className="dev-form" onSubmit={upload}>
-         <label>{t('.arc file','Файл .arc')} <input type="file" name="build" accept=".arc" required/></label>
-         <button disabled={busy}>{t('Upload build','Завантажити збірку')}</button>
-      </form>}
+       {detail.owned&&<Dropzone build busy={busy} onFiles={upload}
+         title={progress?t('Uploading…','Завантаження…'):t('Drop your .arc build here','Перетягніть збірку .arc сюди')}
+         hint={progress||t('One package up to 100 MiB','Один пакет до 100 МіБ')}/>}
        <details className="dev-help"><summary>{t('SDK and Studio commands','Команди SDK та Studio')}</summary>
         {detail.owned&&<code>{`./arclet login${networkArg}\n./arclet upload games/${game}${networkArg}`}</code>}
         <code>{`./arclet run ${game}.arc --test-build`}</code>

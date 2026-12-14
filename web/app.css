@@ -218,3 +218,38 @@ img.cover{aspect-ratio:2/1;object-fit:cover}
 @media(max-width:390px){
   .site-header:has(a[href="/developer/"][aria-current]) .site-nav{grid-template-columns:1fr 1fr}
 }
+
+/* Developer uploads and Store listing */
+.developer input[type=file][hidden]{display:none}
+.developer button.file-drop:not(.compact){
+  display:grid;width:100%;justify-items:center;align-content:center;gap:7px;min-height:188px;
+  padding:20px 12px;border:1px dashed #66768e;border-radius:14px;background:#121720;color:#eef3fb;
+  font-size:16px;transition:background .15s,border-color .15s
+}
+.file-drop>*{pointer-events:none}
+.file-drop svg{color:#bcfa75}
+.file-drop strong{margin-top:5px;padding:8px 16px;font-size:14px;border-radius:9px;color:#182510;background:#bcfa75}
+.developer button.file-drop:is(:hover,.over,:focus-visible){background:#203127;border-color:#bcfa75}
+.file-drop small,.media-heading small,.listing-fields small{font-size:13px;font-weight:400;color:#acb9cb}
+.listing-editor{margin:22px 0;padding-bottom:22px;border-bottom:1px solid #394251}
+.listing-fields,.media-tile{background:#141922;border:1px solid #343e4e;border-radius:14px;min-width:0;margin:0;padding:16px}
+.listing-fields h4,.media-manager h4{margin:0 0 16px;font-size:16px}
+.listing-fields small{float:right}
+.listing-fields .excess{color:#ffacaa}
+.listing-fields label:last-child{margin:0}
+.developer .listing-fields textarea{min-height:145px;font-size:16px;font-weight:400;line-height:1.45;padding:12px}
+.listing-fields :is(input,textarea):focus{outline:2px solid #bcfa75;outline-offset:1px}
+.listing-editor>button{margin-top:14px}
+.media-heading,.media-tile figcaption,.media-actions{display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap}
+.media-heading h3{margin:0}
+.media-manager{display:grid;grid-template-columns:minmax(230px,1fr) minmax(0,2fr);gap:20px;margin-top:22px}
+.media-manager section{min-width:0}
+.media-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,218px),1fr));gap:12px;margin-top:12px}
+.media-tile{padding:10px}
+.media-tile img{display:block;width:100%;aspect-ratio:4/3;object-fit:contain;background:#0b0e13;border-radius:8px}
+.media-tile figcaption{font-size:14px;font-weight:600;margin:8px 0}
+.developer .media-tile button:not(.link){padding:8px 9px;background:#27303e;color:#eef3fb;font-size:13px}
+.developer .media-tile button:disabled{opacity:.35}
+.media-tile figcaption button+button{margin-left:4px}
+.developer .media-actions button:last-child{background:transparent;color:#ffafaa}
+@media(max-width:760px){.media-manager,.listing-editor .dev-fields{grid-template-columns:minmax(0,1fr)}}

@@ -97,6 +97,16 @@ func developerProject(ctx context.Context, tx *sql.Tx, uid int64, in request, ou
 		} else {
 			_, err = tx.ExecContext(ctx, `DELETE FROM developer_testers WHERE project=$1 AND account_id=$2`, in.Game, tester)
 		}
+	case "swapScreens":
+		if !assetSlot.MatchString(in.Code) || !assetSlot.MatchString(in.Text) ||
+			in.Code == "cover" || in.Text == "cover" || in.Code == in.Text {
+			return errConflict
+		}
+		var game string
+		err = tx.QueryRowContext(ctx, `UPDATE developer_projects SET assets=assets ||
+		 jsonb_build_object($3::text,assets->($4::text),$4::text,assets->($3::text)),updated_at=now()
+		 WHERE game=$1 AND owner_id=$2 AND assets ? $3 AND assets ? $4 RETURNING game`,
+			in.Game, uid, in.Code, in.Text).Scan(&game)
 	case "removeAsset":
 		if !assetSlot.MatchString(in.Code) {
 			return errConflict
