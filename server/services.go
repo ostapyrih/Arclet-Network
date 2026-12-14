@@ -92,7 +92,7 @@ func services(ctx context.Context, tx *sql.Tx, g *gameUsage) error {
  'collections',(SELECT json_agg(c ORDER BY c.bytes DESC) FROM (
  SELECT 'record' AS kind,collection,count(*) AS records,sum(octet_length(value)) AS bytes FROM game_records WHERE game=$1 GROUP BY collection
  UNION ALL SELECT 'shared','',count(*),sum(octet_length(value)) FROM shared_rpc WHERE game=$1 HAVING count(*)>0
- UNION ALL SELECT 'cloud','',count(*),sum(octet_length(value)) FROM cloud_saves WHERE game=$1 HAVING count(*)>0
+  UNION ALL SELECT 'cloud','',count(*),sum(size_bytes) FROM cloud_saves WHERE game=$1 HAVING count(*)>0
  UNION ALL SELECT 'session','',count(*),sum(octet_length(state)) FROM session_saves WHERE game=$1 HAVING count(*)>0
  UNION ALL SELECT 'world','',count(*),sum(octet_length(state)) FROM worlds WHERE game=$1 HAVING count(*)>0) c),
  'achievements',(SELECT count(*) FROM achievements WHERE game=$1 AND progress=goal),

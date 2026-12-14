@@ -176,7 +176,7 @@ func usageReport(ctx context.Context, tx *sql.Tx, uid int64, in request, out *re
  coalesce(sum(u.reads),0),coalesce(sum(u.writes),0),
  (SELECT coalesce(sum(octet_length(w.state)),0) FROM worlds w WHERE w.game=d.game)+(SELECT coalesce(sum(octet_length(s.state)),0) FROM session_saves s WHERE s.game=d.game)+(SELECT coalesce(sum(octet_length(value)),0) FROM game_records WHERE game=d.game) +
  (SELECT coalesce(sum(octet_length(value)),0) FROM shared_rpc WHERE game=d.game) +
- (SELECT coalesce(sum(octet_length(value)),0) FROM cloud_saves WHERE game=d.game)
+ (SELECT coalesce(sum(size_bytes),0) FROM cloud_saves WHERE game=d.game)
  FROM (SELECT game FROM game_developers WHERE account_id=$1
        UNION SELECT game FROM developer_projects WHERE owner_id=$1) d
  LEFT JOIN service_usage u ON u.game=d.game AND u.month=$2

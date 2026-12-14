@@ -1,18 +1,23 @@
 package main
 
-import "testing"
+import (
+	"bytes"
+	"testing"
+)
 
 func TestCloudFormat(t *testing.T) {
 	good := []byte("ARCS\x01\x01\x03rms\x02\x00hi")
-	if !validSave(good) || validSave(append(good, 1)) {
+	valid := func(b []byte) bool { return readSave(bytes.NewReader(b)) }
+	if !valid(good) || valid(append(good, 1)) {
 		t.Fatal("ARCS framing")
 	}
 	for i := range good {
-		if validSave(good[:i]) {
+		if valid(good[:i]) {
 			t.Fatal("partial save", i)
 		}
 	}
-	if validSave(append([]byte("ARCS\x01\x01\x01x\x01\x10"), make([]byte, 4097)...)) {
-		t.Fatal("quota")
+	large := append([]byte("ARCS\x02\x01\x00\x00\x00\x01x\x01\x00\x01\x00"), make([]byte, 65537)...)
+	if !valid(large) || valid(large[:len(large)-1]) {
+		t.Fatal("large record or interrupted transfer")
 	}
 }

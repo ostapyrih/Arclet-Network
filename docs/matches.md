@@ -152,10 +152,13 @@ rules in the handler. Retries reuse the result for 24 hours, with at most
 
 Cloud is independent of Store membership and matches. cloudHead returns
 next (revision), value (SHA-512) and code (short device fingerprint and UTC
-time). cloudPart reads up to 512 bytes from cursor for revision job.
-cloudPut validates ARCS v1, the 4096-byte payload quota and SHA-512 in text,
-then atomically writes operation (hex) against job. A stale revision yields
-409. Profile deletion leaves account data intact.
+time). `cloudPart` reads up to 4096 bytes from an aligned `cursor` for
+revision `job`. `cloudBegin` takes the base revision in `job`, archive size
+in `cursor` and SHA-512 in `text`, and returns an upload revision in `next`.
+Send each chunk with `cloudPush` using the upload revision as `job`, its byte
+offset as `cursor` and hex data as `operation`. `cloudCommit` validates the
+archive and its checksum before publishing the revision. A stale revision
+yields 409. Profile deletion leaves account data intact.
 
 For local integration use the signed catalog recipe above, adding
 `sdk/examples/session-lab=build/games/session-lab.arc` and Pixel Yard.
