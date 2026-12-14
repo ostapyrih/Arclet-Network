@@ -38,7 +38,7 @@ type request struct {
 	verifiedInvite                             bool
 	Version                                    *int
 	Award                                      *award
-	Pull                                       bool
+	Pull, PrivateTests                         bool
 	Action, Text                               string
 	TitleEN, DescriptionEN                     string
 	Cursor                                     int64
@@ -59,6 +59,8 @@ type request struct {
 	Token                                      string
 }
 type result struct {
+	private        bool
+	Environment    string `json:"environment,omitempty"`
 	Value          string `json:"value,omitempty"`
 	cost           consumption
 	config         *sessionConfig
@@ -273,6 +275,9 @@ func action(ctx context.Context, tx *sql.Tx, op string, in request, out *result)
 		}
 		if op != "me" && op != "logout" && op != "approve" {
 			if op == "lobby" {
+				if err = checkDevelopment(ctx, tx, uid, in); err != nil {
+					return err
+				}
 				if strings.HasPrefix(in.Action, "cloud") {
 					return cloud(ctx, tx, uid, in, out)
 				}
@@ -406,6 +411,7 @@ func identity(db *sql.DB, matches *hub) http.Handler {
 			}
 		}
 		in.java = r.URL.Query().Get("java") == "1"
+		in.PrivateTests = r.URL.Query().Get("tests") == "1"
 		if op == "lobby" && in.Action == "gameRPC" && !calls.allow() {
 			fail(429, "busy")
 			return
@@ -459,6 +465,9 @@ func identity(db *sql.DB, matches *hub) http.Handler {
 			}
 			return
 		}
+		if op == "usage" && in.Game != "" && len(out.Usage) == 1 {
+			matches.liveServices(&out.Usage[0])
+		}
 		if out.cost != (consumption{}) {
 			matches.usage.record(in.Game, 0, out.cost)
 		}
@@ -509,6 +518,13 @@ func identity(db *sql.DB, matches *hub) http.Handler {
 			out.Token = ""
 		}
 		if op == "package" {
+			if out.private {
+				out.payload, err = fetchTest(r.Context(), in.Game, in.Code)
+				if err != nil {
+					fail(503, "private build unavailable")
+					return
+				}
+			}
 			w.Header().Set("Content-Type", "application/octet-stream")
 			w.Header().Set("Content-Length", strconv.Itoa(len(out.payload)))
 			w.Write(out.payload)

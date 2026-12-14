@@ -153,3 +153,68 @@ img.cover{aspect-ratio:2/1;object-fit:cover}
 .developer-images{display:flex;flex-wrap:wrap;gap:12px}
 .developer-images figure{margin:0}
 .developer-images img{display:block;max-width:min(220px,100%);max-height:160px;object-fit:contain}
+
+/* Developer workspace */
+.developer .dev-nav{flex-wrap:wrap}
+.developer .dev-cards a{position:relative;padding:20px;gap:6px;border-top:3px solid #536576}
+.developer .dev-cards a:hover{border-color:#bcfa75}
+.dev-cards strong{font-size:18px}
+.dev-cards small{margin-top:12px}
+.developer .dev-policy{flex-basis:100%;color:#bad7fc;font-family:ui-monospace,monospace}
+.developer .dev-build{background:#141a22;border-radius:12px;gap:10px 18px}
+.dev-build strong{font:700 17px ui-monospace,monospace}
+.dev-build code{color:#c3ccda;font-size:12px}
+.developer a:focus-visible,.developer button:focus-visible{outline:2px solid #bcfa75;outline-offset:3px}
+.services .env{color:#b4d7ff;border:1px solid #395170;background:#1f3043;padding:3px 10px;border-radius:30px;margin-right:auto}
+.services label{display:flex;align-items:center;gap:10px;color:#a6b3c6;font-size:13px}
+.services input{width:auto;margin:0;color-scheme:dark;max-width:100%}
+.svc-layout{display:grid;grid-template-columns:185px minmax(0,1fr);gap:24px;padding-top:20px;border-top:1px solid #37414f}
+.svc-layout nav{align-self:start;display:grid;gap:4px;margin:0;justify-content:stretch}
+.svc-layout nav a{padding:10px 12px;text-decoration:none;color:#c3ccda;font-weight:600;font-size:14px;border-radius:8px}
+.svc-layout nav a:hover{background:#252d39}
+.svc-layout nav a[aria-current]{background:#293927;color:#bcfa75}
+.svc-data h3{margin:22px 0 10px;font-size:17px}
+.svc-data h3:first-child{margin-top:0}
+.svc-data progress{accent-color:#bcfa75;max-width:65%;margin-right:8px}
+.svc-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,145px),1fr));gap:10px;margin:0 0 16px}
+.svc-stats>div{background:#121820;border:1px solid #354050;border-radius:12px;padding:14px}
+.svc-stats dt,.svc-line span,.svc-line time{font-size:13px;color:#bdc9da}
+.svc-stats dd{font:650 21px/1.3 system-ui;margin:6px 0 0;font-variant-numeric:tabular-nums}
+.svc-line{display:flex;align-items:center;flex-wrap:wrap;gap:8px 18px;font-size:14px;padding:12px 0;border-bottom:1px solid #354050;font-variant-numeric:tabular-nums}
+.svc-line strong{margin-right:auto}
+.svc-line b{color:#bcfa75}
+.developer [role=alert]{color:#ffb48a}
+@media(max-width:760px){
+.svc-layout{grid-template-columns:minmax(0,1fr);gap:16px}
+.svc-layout nav{display:flex;flex-wrap:wrap;justify-content:start}
+.svc-stats{grid-template-columns:repeat(2,minmax(0,1fr))}
+.svc-stats dd{font-size:18px}
+.svc-stats>div{padding:10px}
+.services .dev-heading label{flex-wrap:wrap;max-width:100%}
+.dev-build button{flex-basis:100%}
+}
+.dev-test{flex-basis:100%;border-top:1px solid #354050;padding-top:12px}
+.dev-test summary{color:#bcfa75;font-size:14px;font-weight:650;cursor:pointer}
+.dev-test button{margin:4px 8px 4px 0}
+.dev-test a{margin-right:12px}
+.dev-test code{display:block;color:#cedff8;background:#101319;padding:10px;border-radius:8px;white-space:pre-wrap}
+.dev-build>code{width:auto;margin:0;padding:4px 8px;letter-spacing:.02em}
+.developer .dev-test code{margin:8px 0 14px}
+.services .dev-heading label{margin-bottom:0}
+.developer .usage-tools{margin-bottom:16px}
+.developer .dev-project-heading{padding-block:18px}
+.dev-project-heading .dev-id{margin:4px 0}
+.dev-project-heading .dev-back{margin-bottom:6px}
+.dev-project-heading h2{margin-bottom:0}
+@media(max-width:720px){
+  .site-header:has(a[href="/developer/"][aria-current]){gap:8px;display:grid;grid-template-columns:1fr auto;padding-block:10px;margin-bottom:16px}
+  .site-header:has(a[href="/developer/"][aria-current]) .site-nav{grid-row:2;grid-column:1/-1;display:grid;grid-template-columns:repeat(4,auto);justify-content:space-between}
+  .site-header:has(a[href="/developer/"][aria-current]) .site-nav a{text-align:center;font-size:13px;padding:7px 4px}
+  .developer .dev-nav a{padding:7px 9px;font-size:13px}
+  .developer .dev-nav{gap:3px}
+  .developer .dev-build{padding:14px}
+  .developer .dev-policy{line-height:1.55}
+}
+@media(max-width:390px){
+  .site-header:has(a[href="/developer/"][aria-current]) .site-nav{grid-template-columns:1fr 1fr}
+}

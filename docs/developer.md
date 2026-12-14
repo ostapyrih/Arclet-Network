@@ -17,12 +17,40 @@ Access is scoped to an account and exact game ID, across all versions.
 Grants include historical aggregates. Revocation takes effect on the next
 request. Project owners also see analytics for their own projects.
 
-**Analytics** shows confirmed web Store installs and updates in the last 30 UTC
-calendar days, counted from the rollout of Store analytics. Active players are
-unique Arclet IDs with a reported launch in the last 7 or 30 UTC calendar days,
-including today. Direct console installs and offline or hidden launches are
-outside this report. The service usage API and collection remain available
-for future service-specific dashboards.
+**Analytics** groups confirmed Store installs and updates from Companion and
+supported console firmware by version over 30 UTC calendar days. Active players
+are unique Arclet IDs with reported launches over 7 or 30 days including today.
+Hidden launches and launches without a connection are omitted. Average duration
+uses completed reports only. A lost connection or reset may leave a launch
+without duration. Console reports are client supplied.
+
+**Services** separates UTC monthly usage from current rooms, available session
+policies, public waiting lobbies, collection sizes and unlocked achievement
+counts. Diagnostics show up to 12 recent error categories for a game from a
+process-local buffer of 256 events. Restarting clears it. The API omits save
+contents, messages, credentials and player identifiers. Set
+`STORAGE_WARNING_BYTES` to a positive per-game threshold for a visual warning.
+Zero disables this warning. It does not impose a storage limit.
+
+## One-time tests and Development
+
+Apply migrations 021 and 022 before updating console firmware. Rebuild Sessions
+packages with the new SDK so the reviewed digest covers their policy.
+A project owner, invited tester or eligible reviewer can send a private game
+up to 2 MiB to a console they own. The job expires in 30 minutes. Confirm on
+the console after comparing the digest prefix. The loader checks the entire
+SHA-512 digest and Game ID, runs offline with temporary saves and leaves the
+installed version in place. Only test trusted code. Native games execute with
+device privileges and temporary saves are not a security sandbox.
+
+Run a separate Compose project with its own PostgreSQL volume, credentials,
+build repository, origin and ports. Set `ARCLET_ENV=development` only there.
+Do not reuse a Production database or publishing token. Development disables
+public Store reconciliation and publishing. The owner can activate a private
+Sessions build from Builds for network testing against this deployment.
+Use a new version for each activation. Production accepts catalog registrations
+through the signed Store workflow. Run `python3 tests/services.py` only on a
+disposable local instance with Playwright and Chromium installed.
 
 ## Projects and reviews
 

@@ -3,15 +3,17 @@ package main
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"time"
 )
 
 type storeMetrics struct {
-	Game     string `json:"game"`
-	Installs int64  `json:"installs"`
-	Updates  int64  `json:"updates"`
-	Active7  int64  `json:"active7"`
-	Active30 int64  `json:"active30"`
+	Versions json.RawMessage `json:"versions,omitempty"`
+	Game     string          `json:"game"`
+	Installs int64           `json:"installs"`
+	Updates  int64           `json:"updates"`
+	Active7  int64           `json:"active7"`
+	Active30 int64           `json:"active30"`
 }
 
 func storeAnalytics(ctx context.Context, tx *sql.Tx, uid int64, in request, out *result) error {
@@ -43,5 +45,17 @@ func storeAnalytics(ctx context.Context, tx *sql.Tx, uid int64, in request, out 
 		}
 		out.StoreAnalytics = append(out.StoreAnalytics, g)
 	}
-	return rows.Err()
+	if err = rows.Err(); err != nil {
+		return err
+	}
+	if in.Game != "" && len(out.StoreAnalytics) == 1 {
+		var b []byte
+		err = tx.QueryRowContext(ctx, `SELECT coalesce(json_agg(t ORDER BY t.version DESC),'[]') FROM (
+ SELECT coalesce(a.version,d.version) version,coalesce(plays,0) plays,coalesce(completed,0) completed,avg_seconds,
+ coalesce(installs,0) installs,coalesce(updates,0) updates FROM
+ (SELECT version,count(*) plays,count(seconds) completed,round(avg(seconds)) avg_seconds FROM activity WHERE game=$1 AND created>=$2 AND version IS NOT NULL GROUP BY version) a
+ FULL JOIN (SELECT version,sum(installs) installs,sum(updates) updates FROM console_downloads WHERE game=$1 AND day>=$3::text::date GROUP BY version) d USING(version)) t`, in.Game, start30, start30.Format("2006-01-02")).Scan(&b)
+		out.StoreAnalytics[0].Versions = b
+	}
+	return err
 }

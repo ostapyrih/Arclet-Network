@@ -438,6 +438,7 @@ func (h *hub) run(r *match) {
 		if err != nil {
 			r.closed = true
 			if r.machine != nil && (r.machine.module.IsClosed() || err == invalidModule) {
+				reportFailure(r.room.Game, r.room.Version, "match")
 				log.Printf("game %s stopped: %v", r.room.Game, err)
 			}
 			if r.machine != nil {

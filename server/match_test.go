@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha512"
@@ -175,5 +176,75 @@ func TestPublisherPolicy(t *testing.T) {
 	in.Action = "worldList"
 	if err = worldAction(t.Context(), tx, 1, in, &out); err != nil || out.Capacity != 12 || out.CanCreate {
 		t.Fatal("wrong policy", err)
+	}
+}
+
+func TestDevelopmentBuild(t *testing.T) {
+	if os.Getenv("ARCLET_TEST_STORE") != "1" {
+		t.Skip("requires disposable Compose DB")
+	}
+	blob, err := os.ReadFile("/site/games/session-lab-0.4.0.arc")
+	if os.IsNotExist(err) {
+		t.Skip("build session-lab first")
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	game := "private-lab"
+	clear(blob[76:104])
+	copy(blob[76:], game)
+	pkg, err := inspectDeveloperPackage(game, blob)
+	if err != nil || pkg.policy != 0x5301080f {
+		t.Fatal(pkg, err)
+	}
+	db, err := sql.Open("postgres", "sslmode=disable")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	tx, err := db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	var owner int64
+	if err = tx.QueryRow("SELECT id FROM accounts ORDER BY id LIMIT 1").Scan(&owner); err == sql.ErrNoRows {
+		t.Skip("no local users")
+	} else if err != nil {
+		t.Fatal(err)
+	}
+	hash := sha512.Sum512(blob)
+	req := request{Game: game, Code: hex.EncodeToString(hash[:]), Version: &pkg.version}
+	if _, err = tx.Exec("INSERT INTO developer_projects(game,owner_id,title) VALUES($1,$2,'test')", game, owner); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = tx.Exec("INSERT INTO developer_builds(project,version,bytes,architectures,sha512,policy) VALUES($1,$2,$3,$4,$5,$6)", game, pkg.version, len(blob), pkg.arches, req.Code, pkg.policy); err != nil {
+		t.Fatal(err)
+	}
+	fetch := func(context.Context, string, string) ([]byte, error) { return blob, nil }
+	t.Setenv("ARCLET_ENV", "production")
+	if activateTest(t.Context(), tx, owner, req, fetch) != errDenied {
+		t.Fatal("production accepted private build")
+	}
+	t.Setenv("ARCLET_ENV", "development")
+	if err = activateTest(t.Context(), tx, owner, req, fetch); err != nil {
+		t.Fatal(err)
+	}
+	if checkDevelopment(t.Context(), tx, owner+1, req) != errDenied {
+		t.Fatal("outsider allowed")
+	}
+	if err = checkDevelopment(t.Context(), tx, owner, req); err != nil {
+		t.Fatal(err)
+	}
+	req.Action = "sessionCreate"
+	req.Device = "test"
+	req.Limit = 8
+	req.Operation = "wasm"
+	if err = authorizeSession(t.Context(), tx, owner, req, &result{}); err != nil {
+		t.Fatal(err)
+	}
+	req.Limit = 9
+	if authorizeSession(t.Context(), tx, owner, req, &result{}) != errConflict {
+		t.Fatal("capacity ignored")
 	}
 }

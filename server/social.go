@@ -75,13 +75,30 @@ func social(ctx context.Context, tx *sql.Tx, uid int64, in request, out *result)
 		}
 		_, err := tx.ExecContext(ctx, "UPDATE accounts SET avatar=$2 WHERE id=$1", uid, value)
 		return err
+	case "playEnd":
+		if in.Device == "" || in.Job <= 0 || in.Cursor < 0 || in.Cursor > 86400 {
+			return errDenied
+		}
+		_, err := tx.ExecContext(ctx, "UPDATE activity SET seconds=$3 WHERE id=$1 AND player=$2 AND seconds IS NULL AND created>now()-interval '2 days'", in.Job, uid, in.Cursor)
+		return err
+	case "consoleInstall", "consoleUpdate":
+		if in.Device == "" || !gameID.MatchString(value) || in.Version == nil || *in.Version < 0 || *in.Version > 16777215 {
+			return errDenied
+		}
+		_, err := tx.ExecContext(ctx, `INSERT INTO console_downloads(game,version,installs,updates)
+ VALUES($1,$2,($3::boolean)::int,(NOT $3::boolean)::int)
+ ON CONFLICT(game,version,day) DO UPDATE SET installs=console_downloads.installs+excluded.installs,updates=console_downloads.updates+excluded.updates`, value, *in.Version, in.Action == "consoleInstall")
+		return err
 	case "play":
 		if in.Device == "" || !gameID.MatchString(value) {
 			return errDenied
 		}
-		_, err := tx.ExecContext(ctx, `WITH playing_now AS (UPDATE accounts SET playing=$2,started=now() WHERE id=$1
+		err := tx.QueryRowContext(ctx, `WITH playing_now AS (UPDATE accounts SET playing=$2,started=now() WHERE id=$1
   AND presence NOT IN ('invisible','offline') RETURNING id)
-  INSERT INTO activity(player,game) SELECT id,$2 FROM playing_now`, uid, value)
+  INSERT INTO activity(player,game,version) SELECT id,$2,$3 FROM playing_now RETURNING id`, uid, value, in.Version).Scan(&out.Next)
+		if err == sql.ErrNoRows {
+			return nil
+		}
 		return err
 	}
 	target := uid

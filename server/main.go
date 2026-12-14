@@ -112,8 +112,10 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	go watchStore(db)
-	go reconcileDeveloperReleases(db)
+	if os.Getenv("ARCLET_ENV") != "development" {
+		go watchStore(db)
+		go reconcileDeveloperReleases(db)
+	}
 	go expirePackages(db)
 	handler := http.NewServeMux()
 	handler.Handle("POST /api/v1/id/{op}", identity(db, matches))

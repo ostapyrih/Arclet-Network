@@ -250,8 +250,8 @@ func developerBuilds(db *sql.DB, slots chan struct{}) http.Handler {
 			http.Error(w, "GitHub could not store the build; retry shortly", http.StatusBadGateway)
 			return
 		}
-		_, err = db.ExecContext(ctx, `INSERT INTO developer_builds(project,sha512,version,bytes,architectures)
-		 VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING`, game, hash, pkg.version, len(blob), pkg.arches)
+		_, err = db.ExecContext(ctx, `INSERT INTO developer_builds(project,sha512,version,bytes,architectures,policy)
+		 VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING`, game, hash, pkg.version, len(blob), pkg.arches, pkg.policy)
 		if err != nil {
 			http.Error(w, "could not record build; retry shortly", http.StatusServiceUnavailable)
 			return

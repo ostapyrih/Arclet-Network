@@ -24,7 +24,7 @@ function gameCover(g:Game){
  const src=mediaURL(g.cover)
  return <Cover key={src} src={src}/>
 }
-const labels:Record<string,string>={import:t('Import Java ME','Імпорт Java ME'),pending:t('Awaiting owner approval','Очікує підтвердження власника'),queued:t('Queued','У черзі'),running:t('In progress','Виконується'),install:t('Install','Встановити'),remove:t('Uninstall','Видалити'),update:t('Update','Оновити')}
+const labels:Record<string,string>={test:t('Private test','Приватний тест'),import:t('Import Java ME','Імпорт Java ME'),pending:t('Awaiting owner approval','Очікує підтвердження власника'),queued:t('Queued','У черзі'),running:t('In progress','Виконується'),install:t('Install','Встановити'),remove:t('Uninstall','Видалити'),update:t('Update','Оновити')}
 const size=(n:number)=>Math.ceil(n/1024)+' KiB'
 const consoleName=(d:Device)=>`#${d.number} · ${d.owner?t('Owner','Власник'):t('Player','Гравець')}`
 const consoleStatus=(d:Device)=>`${d.online?t('Online','Онлайн'):t('Offline','Офлайн')} · ${d.firmware?`OS ${d.firmware} · ${size(d.free)} ${t('free','вільно')}`:t('Waiting for console data','Очікуємо дані з консолі')}`

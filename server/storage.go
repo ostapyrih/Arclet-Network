@@ -178,6 +178,7 @@ func rpc(ctx context.Context, tx *sql.Tx, uid int64, in request, data []byte, ou
 	}
 	result, cost, err := execute(context.Background(), f)
 	if err != nil || len(result) != 1 || result[0] > 128 {
+		reportFailure(in.Game, *in.Version, "rpc")
 		log.Printf("RPC failed game=%s version=%d function=%s", in.Game, *in.Version, in.Text)
 		return errConflict
 	}

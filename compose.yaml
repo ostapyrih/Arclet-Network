@@ -34,6 +34,8 @@ services:
     restart: unless-stopped
     environment:
       <<: *db
+      ARCLET_ENV: ${ARCLET_ENV:-production}
+      STORAGE_WARNING_BYTES: ${STORAGE_WARNING_BYTES:-0}
       MATCH_HOST: ${MATCH_HOST:-}
       DEVELOPER_BUILD_REPO: ${DEVELOPER_BUILD_REPO:-}
       DEVELOPER_BUILD_TOKEN: ${DEVELOPER_BUILD_TOKEN:-}

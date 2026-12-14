@@ -89,7 +89,7 @@ func suite(p []byte) string {
 func expirePackages(db *sql.DB) {
 	for {
 		if _, err := db.Exec(`UPDATE commands SET state='failed',detail='expired'
-   WHERE package IS NOT NULL AND expires<=now()`); err != nil {
+   WHERE (package IS NOT NULL OR operation='test' AND state IN ('queued','running')) AND expires<=now()`); err != nil {
 			log.Print("Java ME cleanup failed")
 		}
 		time.Sleep(time.Minute)

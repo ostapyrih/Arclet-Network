@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"log"
 	"sync"
 	"time"
@@ -145,6 +146,11 @@ func (h *hub) collect() {
 }
 
 type gameUsage struct {
+	Environment                                         string
+	Services                                            json.RawMessage `json:",omitempty"`
+	Rooms                                               []liveRoom
+	Errors                                              []serviceIncident
+	StorageBudget                                       int64
 	Game                                                string
 	Minutes, AvgCCU, ComputeSeconds                     float64
 	Peak, Ingress, Egress, Calls, Reads, Writes, Stored int64
@@ -190,5 +196,11 @@ func usageReport(ctx context.Context, tx *sql.Tx, uid int64, in request, out *re
 		g.ComputeSeconds = cpu / 1e9
 		out.Usage = append(out.Usage, g)
 	}
-	return rows.Err()
+	if err = rows.Err(); err != nil {
+		return err
+	}
+	if in.Game != "" && len(out.Usage) == 1 {
+		return services(ctx, tx, &out.Usage[0])
+	}
+	return nil
 }

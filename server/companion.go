@@ -38,11 +38,14 @@ func companion(ctx context.Context, tx *sql.Tx, uid int64, device []byte, op str
 	}
 	switch op {
 	case "package":
+		if in.Operation == "test" {
+			return testPackage(ctx, tx, uid, device, in, out)
+		}
 		if in.Device == "" {
 			return errDenied
 		}
 		return tx.QueryRowContext(ctx, `SELECT package FROM commands WHERE device=$1 AND id=$2 AND state='running'
-  AND package IS NOT NULL AND expires>now()`, device, in.Job).Scan(&out.payload)
+  AND operation='import' AND package IS NOT NULL AND expires>now()`, device, in.Job).Scan(&out.payload)
 	case "import":
 		game := suite(in.payload)
 		if game == "" {
@@ -122,8 +125,8 @@ func companion(ctx context.Context, tx *sql.Tx, uid int64, device []byte, op str
 			}
 		}
 		return tx.QueryRowContext(ctx, `WITH picked AS (UPDATE commands SET state='running' WHERE id=(
- SELECT id FROM commands WHERE device=$1 AND ($2 OR operation<>'import') AND (expires IS NULL OR expires>now()) AND state IN ('queued','running') ORDER BY (state='running') DESC,id LIMIT 1) RETURNING *)
- SELECT coalesce((SELECT `+commandFields+` FROM picked q JOIN accounts a ON a.id=q.requester),'{}')`, device, in.java).Scan(&out.Command)
+ SELECT id FROM commands WHERE device=$1 AND ($2 OR operation<>'import') AND (operation<>'test' OR ($3 AND requester=$4 AND $4=$5)) AND (expires IS NULL OR expires>now()) AND state IN ('queued','running') ORDER BY (state='running') DESC,id LIMIT 1) RETURNING *)
+ SELECT coalesce((SELECT `+commandFields+`::jsonb||json_build_object('hash',q.build_hash)::jsonb FROM picked q JOIN accounts a ON a.id=q.requester),'{}')`, device, in.java, in.PrivateTests && in.Action == "home", uid, owner).Scan(&out.Command)
 	}
 	return errDenied
 }

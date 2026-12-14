@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"os"
 	"regexp"
 	"strings"
 )
@@ -13,7 +14,14 @@ var projectID = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,26}$`)
 var buildHash = regexp.MustCompile(`^[a-f0-9]{128}$`)
 
 func developerProject(ctx context.Context, tx *sql.Tx, uid int64, in request, out *result) error {
+	if os.Getenv("ARCLET_ENV") == "development" {
+		out.Environment = "development"
+	}
 	switch in.Action {
+	case "testConsole":
+		return queueTest(ctx, tx, uid, in, out)
+	case "activateTest":
+		return activateTest(ctx, tx, uid, in, fetchTest)
 	case "cliApprove", "cliTokens", "cliRevoke":
 		return cliBrowser(ctx, tx, uid, in, out)
 	}
@@ -46,7 +54,7 @@ func developerProject(ctx context.Context, tx *sql.Tx, uid int64, in request, ou
 		 'testers',CASE WHEN owner_id=$2 THEN COALESCE((SELECT json_agg(a.nick ORDER BY a.nick)
 		   FROM developer_testers t JOIN accounts a ON a.id=t.account_id WHERE t.project=p.game),'[]') ELSE '[]' END,
 		 'builds',COALESCE((SELECT json_agg(b ORDER BY b.created_at DESC) FROM
-		   (SELECT sha512,version,bytes,architectures,created_at,original_release
+		   (SELECT sha512,version,bytes,architectures,policy,created_at,original_release
 		    FROM developer_builds WHERE project=$1) b),'[]'),
 		 'submissions',CASE WHEN owner_id=$2 THEN COALESCE((SELECT json_agg(s ORDER BY s.id DESC) FROM
 		   (SELECT s.id,s.sha512,s.status,s.comment,s.workflow_run,s.workflow_failed,CASE WHEN strpos(b.architectures,'WASM')>0 THEN
@@ -119,7 +127,7 @@ func developerProject(ctx context.Context, tx *sql.Tx, uid int64, in request, ou
 		}
 		err = tx.QueryRowContext(ctx, `SELECT COALESCE(json_agg(s ORDER BY s.id),'[]') FROM
 		 (SELECT s.id,s.project,s.sha512,s.title,s.description,s.title_en,s.description_en,s.assets,s.status,s.dispatch_at,s.workflow_run,s.workflow_failed,
-		  b.version,b.bytes,b.architectures,a.nick
+		  b.version,b.bytes,b.architectures,b.policy,a.nick
 		  FROM developer_submissions s JOIN developer_projects p ON p.game=s.project
 		  JOIN developer_builds b ON b.project=s.project AND b.sha512=s.sha512
 		  JOIN accounts a ON a.id=p.owner_id WHERE s.status IN ('review','approved')) s`).Scan(&data)
@@ -127,7 +135,7 @@ func developerProject(ctx context.Context, tx *sql.Tx, uid int64, in request, ou
 		if !out.Reviewer {
 			return errDenied
 		}
-		if !storePublishingConfigured() {
+		if os.Getenv("ARCLET_ENV") == "development" || !storePublishingConfigured() {
 			return errPublishUnavailable
 		}
 		err = tx.QueryRowContext(ctx, `UPDATE developer_submissions SET status='approved',reviewer_id=$2,
@@ -179,6 +187,7 @@ func legacyVersion(game string) int {
 }
 
 type developerPackage struct {
+	policy  uint32
 	version int
 	arches  string
 }
@@ -189,7 +198,7 @@ func inspectDeveloperPackage(game string, blob []byte) (developerPackage, error)
 	var p developerPackage
 	const header, manifest, segment = 28, 256, 32
 	if len(blob) < header || string(blob[:4]) != "ACL0" ||
-		le.Uint16(blob[4:]) != 0 || int(le.Uint16(blob[6:])) != header || le.Uint32(blob[24:]) != 0 {
+		le.Uint16(blob[4:]) != 0 || int(le.Uint16(blob[6:])) != header {
 		return p, errConflict
 	}
 	offset, size := int(le.Uint32(blob[8:])), int(le.Uint32(blob[12:]))
@@ -251,6 +260,15 @@ func inspectDeveloperPackage(game string, blob []byte) (developerPackage, error)
 		if end > len(blob) {
 			return p, errConflict
 		}
+	}
+	flags := le.Uint32(blob[24:])
+	sessions := le.Uint32(meta[24:])&256 != 0
+	if flags != 0 || sessions {
+		capacity := byte(flags >> 8)
+		if !sessions || flags&0xffff00f0 != 0x53010000 || capacity < 1 || capacity > 32 || flags&6 == 0 || (flags&4 != 0) != seen[128] || flags&8 != 0 && !seen[128] {
+			return p, errConflict
+		}
+		p.policy = flags
 	}
 	trailer := blob[end:]
 	if len(arches) == 0 || !(len(trailer) == 0 ||
