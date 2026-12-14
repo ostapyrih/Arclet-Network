@@ -78,5 +78,15 @@ with sync_playwright() as pw:
     expect(images.nth(0)).to_have_attribute('src',f'/api/v1/developer/assets/{game}/{a}')
     expect(images.nth(1)).to_have_attribute('src',f'/api/v1/developer/assets/{game}/{c}')
     expect(images.nth(2)).to_have_attribute('src',f'/api/v1/developer/assets/{game}/{b}')
+    with page.expect_file_chooser() as picker:
+        page.get_by_role('button', name='Замінити · Обкладинка').click()
+    picker.value.set_files(dict(name='cover.png',mimeType='image/png',buffer=b'fixture'))
+    expect(page.get_by_role('button', name='Замінити · Обкладинка')).to_be_enabled()
+    assert uploads[-1]=='cover'
+    page.once('dialog',lambda dialog:dialog.accept())
+    page.get_by_role('button',name='Видалити · Скріншот 2').click()
+    expect(images).to_have_count(2)
+    expect(images.nth(1)).to_have_attribute('src',f'/api/v1/developer/assets/{game}/{b}')
+    expect(banner).to_be_visible()
     browser.close()
 print('ok   drop, multi-select, draft text, persistent screenshot order, responsive layout')
