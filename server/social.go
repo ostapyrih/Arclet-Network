@@ -17,6 +17,7 @@ type socialItem struct {
 	Status string `json:"status,omitempty"`
 	Avatar string `json:"avatar,omitempty"`
 	Game   string `json:"game,omitempty"`
+	Title  string `json:"title,omitempty"`
 	Text   string `json:"text,omitempty"`
 	At     string `json:"at,omitempty"`
 	Unread int    `json:"unread,omitempty"`
@@ -95,7 +96,9 @@ func social(ctx context.Context, tx *sql.Tx, uid int64, in request, out *result)
 		}
 		err := tx.QueryRowContext(ctx, `WITH playing_now AS (UPDATE accounts SET playing=$2,started=now() WHERE id=$1
   AND presence NOT IN ('invisible','offline') RETURNING id)
-  INSERT INTO activity(player,game,version) SELECT id,$2,$3 FROM playing_now RETURNING id`, uid, value, in.Version).Scan(&out.Next)
+  INSERT INTO activity(player,game,version,title)
+  SELECT id,$2,$3,coalesce((SELECT game_titles->>$2 FROM consoles WHERE device=$4),'')
+  FROM playing_now RETURNING id`, uid, value, in.Version, digest(in.Device)).Scan(&out.Next)
 		if err == sql.ErrNoRows {
 			return nil
 		}
@@ -191,7 +194,7 @@ func social(ctx context.Context, tx *sql.Tx, uid int64, in request, out *result)
 		if state != "friend" && state != "self" {
 			return errDenied
 		}
-		rows, err = tx.QueryContext(ctx, `SELECT id,game,`+stamp+` FROM activity WHERE player=$1 AND ($2::bigint=0 OR id<$2) ORDER BY id DESC LIMIT 5`, target, in.Cursor)
+		rows, err = tx.QueryContext(ctx, `SELECT id,game,title,`+stamp+` FROM activity WHERE player=$1 AND ($2::bigint=0 OR id<$2) ORDER BY id DESC LIMIT 5`, target, in.Cursor)
 	default:
 		if state != "friend" {
 			return errDenied
@@ -245,7 +248,7 @@ func social(ctx context.Context, tx *sql.Tx, uid int64, in request, out *result)
 		case "contacts":
 			err = rows.Scan(&i.ID, &i.Nick, &i.State, &i.Status, &i.Unread)
 		case "activity":
-			err = rows.Scan(&i.ID, &i.Game, &i.At)
+			err = rows.Scan(&i.ID, &i.Game, &i.Title, &i.At)
 		}
 		if err != nil {
 			return err

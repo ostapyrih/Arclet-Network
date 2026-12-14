@@ -2,7 +2,7 @@ import {Lobby,type Invitation} from './lobby'
 import {useEffect,useRef,useState} from 'react'
 import {language,t} from './language'
 
-type Item={id:number,nick:string,avatar:string,status:string,state:string,at:string,text:string,game:string,unread:number}
+type Item={id:number,nick:string,avatar:string,status:string,state:string,at:string,text:string,game:string,title?:string,unread:number}
 type Page={items:Item[],next:number,unread:number}
 const labels:Record<string,string>={
  online:t('Online','Онлайн'),offline:t('Offline','Офлайн'),dnd:t('Do not disturb','Не турбувати'),away:t('Away','Відсутній'),
@@ -167,7 +167,7 @@ function Profile({me,peer,refresh,open,back,join}:{join:(i:Invitation)=>void,me:
      <button disabled={busy||!draft.trim()||new TextEncoder().encode(draft).length>144}>{t('Send','Надіслати')}</button>
     </form>
     <button className="link" onClick={()=>join({game:'',code:''})}>{t('Invite to play','Запросити до гри')}</button></>:
-    data?.items.map(i=>tab==='contacts'?<button className="link" key={i.id} onClick={()=>open(i.nick)}>@{i.nick}</button>:<p key={i.id}>{i.game} · {tab==='awards'?i.text:stamp(i.at)}</p>)}
+     data?.items.map(i=>tab==='contacts'?<button className="link" key={i.id} onClick={()=>open(i.nick)}>@{i.nick}</button>:<p key={i.id}>{i.title||i.game} · {tab==='awards'?i.text:stamp(i.at)}</p>)}
      {tab==='awards'&&data?.items.length===0&&<p>{t('No achievements yet.','Досягнень ще немає.')}</p>}
      {tab==='activity'&&data?.items.length===0&&<p>{t('No game history yet.','Історії ігор ще немає.')}</p>}
     {cursor>0&&<button onClick={()=>page(0)}>{t('First page','Перша сторінка')}</button>}

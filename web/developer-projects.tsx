@@ -3,6 +3,7 @@ import {useEffect, useState} from 'react'
 import type {FormEvent, ReactNode} from 'react'
 import {Services,PolicyLabel} from './services'
 import {t} from './language'
+import {screenshotURLs,storeBase} from './store-media'
 
 type Project = {game:string; title:string; description:string; owned:boolean}
 type Build = {policy:number; sha512:string; version:number; bytes:number; architectures:string; original_release?:boolean}
@@ -35,6 +36,36 @@ async function project<T>(action:string, fields:Fields={}, signal?:AbortSignal):
   if(action==='publish'&&response.status===502) throw Error(t('GitHub did not confirm the run. Check Actions; you can retry in 5 minutes.','GitHub не підтвердив запуск. Перевірте Actions; повторити можна за 5 хвилин.'))
   if(!response.ok) throw Error(t('The Developer Console is temporarily unavailable.','Кабінет розробника тимчасово недоступний.'))
   return response.json()
+}
+
+function PublishedScreenshots({game}:{game:string}){
+  const [screenshots,setScreenshots]=useState<string[]>([])
+  const [unavailable,setUnavailable]=useState(false)
+  useEffect(()=>{
+    const ctrl=new AbortController()
+    async function load(){
+      try{
+        const response=await fetch(storeBase+'catalog.json',{credentials:'omit',signal:ctrl.signal})
+        if(!response.ok)throw Error('Catalog unavailable')
+        const {games}=await response.json() as {games:{id:string;screenshots?:string[]}[]}
+        if(!ctrl.signal.aborted)setScreenshots(screenshotURLs(games.find(entry=>entry.id===game)?.screenshots))
+      }catch{
+        if(!ctrl.signal.aborted)setUnavailable(true)
+      }
+    }
+    void load()
+    return ()=>ctrl.abort()
+  },[game])
+  if(unavailable)return <p>{t('Published screenshots could not be loaded.','Не вдалося завантажити опубліковані скріншоти.')}</p>
+  if(!screenshots.length)return null
+  return <section>
+    <h3>{t('Published screenshots','Опубліковані скріншоти')}</h3>
+    <p>{t('These are live in the Store. The draft images below are submitted with the next build.','Ці скріншоти вже в магазині. Зображення чернетки нижче подаються з наступною збіркою.')}</p>
+    <ul className="screenshot-gallery">{screenshots.map((src,i)=><li key={src}>
+      <a href={src} target="_blank" rel="noopener"><img src={src} loading="lazy"
+        alt={`${t('Published screenshot','Опублікований скріншот')} ${i+1}`}/></a>
+    </li>)}</ul>
+  </section>
 }
 
 export function DeveloperProjects({game,analytics}:{game:string;analytics:ReactNode}) {
@@ -270,8 +301,9 @@ export function DeveloperProjects({game,analytics}:{game:string;analytics:ReactN
         </div>
         <button disabled={busy}>{t('Save text','Зберегти тексти')}</button>
       </form>
+      <PublishedScreenshots key={game} game={game}/>
       <div className="media-heading">
-        <h3>{t('Images','Зображення')}</h3>
+        <h3>{t('Draft images','Зображення чернетки')}</h3>
         <small>PNG / JPEG · 2048 × 2048 px · 1 {t('MiB','МіБ')}</small>
       </div>
       <p>{t('Images save automatically. Add 2–6 different screenshots.','Зображення зберігаються автоматично. Додайте 2–6 різних скріншотів.')}</p>

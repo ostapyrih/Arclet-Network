@@ -36,6 +36,12 @@ call(A,'accept',b)
 assert profile(B,a)['game']=='snake'
 assert call(webB,'activity',a)['items'][0]['game']=='snake'
 assert call(webB,'contacts',a)['items'][0]['nick']==b
+java_game='java-78db176235bd6f73'
+send('sync?java=1',A|dict(action='home',games={java_game:0},titles={java_game:'Bounce'}))
+call(A,'play',text=java_game)
+send('sync?java=1',A|dict(action='home',games={}))
+played=call(webB,'activity',a)['items'][0]
+assert played['game']==java_game and played['title']=='Bounce'
 call(A,'status',text='invisible')
 assert profile(B,a)['status']=='offline' and 'game' not in profile(B,a)
 call(A,'status',text='online')

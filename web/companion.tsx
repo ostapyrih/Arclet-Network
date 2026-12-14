@@ -2,6 +2,7 @@ import {JavaImport} from './java-import'
 import {Cover} from './cover'
 import {useEffect,useState,useRef} from 'react'
 import {localized,t} from './language'
+import {mediaURL,screenshotURLs,storeBase as base} from './store-media'
 
 type Job={id:number,operation:string,state:string,game:string,title?:string,nick:string,detail:string}
 type Device={number:number,owner:boolean,online:boolean,firmware:string,free:number,games:Record<string,number>,titles?:Record<string,string>,queue:Job[]}
@@ -9,16 +10,6 @@ type Game={
  id:string,name:{uk:string,en:string},description:{uk:string,en:string},genre:string,author:string,version:string,size:number,
  kind?:string,cover?:string,screenshots?:string[],publisher?:string,license?:string,source_url?:string,min_system?:string,
  display?:string[],requires?:{axes?:number,features?:string[]},uses?:{features?:string[]},match?:string
-}
-const base='https://ostapyrih.github.io/Arclet-Store/'
-function mediaURL(path?:string){
- if(!path)return undefined
- try{
-  const url=new URL(path,base)
-  if(url.href.startsWith(base))return url.href
- }catch{
-  // Ignore malformed catalog paths.
- }
 }
 function gameCover(g:Game){
  const src=mediaURL(g.cover)
@@ -54,7 +45,7 @@ async function api(op:string,body:object={}){
  return r.json()
 }
 function ProductDetails({game:g}:{game:Game}){
- const screenshots=Array.from(new Set(g.screenshots?.map(mediaURL).filter((url):url is string=>!!url))).slice(0,6)
+ const screenshots=screenshotURLs(g.screenshots)
  const facts=[
   [t('Author','Автор'),g.author],
   [t('Publisher','Видавець'),g.publisher],
