@@ -24,9 +24,9 @@ export function Dropzone({title,hint,busy,build,multiple,onFiles}:Props){
       }}/>
     <button type="button" className={'file-drop'+(over?' over':'')+(hint?'':' compact')}
       disabled={busy} onClick={()=>picker.current?.click()}
-      onDragOver={event=>{event.preventDefault();if(!busy)setOver(true)}}
+       onDragOver={event=>{if(event.dataTransfer.types.includes('Files')){event.preventDefault();event.stopPropagation();if(!busy)setOver(true)}}}
       onDragLeave={()=>setOver(false)}
-      onDrop={event=>{event.preventDefault();setOver(false);receive(event.dataTransfer.files)}}>
+       onDrop={event=>{if(event.dataTransfer.files.length){event.preventDefault();event.stopPropagation();setOver(false);receive(event.dataTransfer.files)}}}>
       {hint&&<svg aria-hidden="true" width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
         <path d="M12 15V3m-5 5 5-5 5 5M4 14v4q0 3 3 3h10q3 0 3-3v-4"/>
       </svg>}

@@ -1,9 +1,8 @@
 import {Dropzone,ListingFields} from './dropzone'
-import {useEffect, useState} from 'react'
-import type {FormEvent, ReactNode} from 'react'
+import {useEffect, useRef, useState} from 'react'
+import type {DragEvent, FormEvent, ReactNode} from 'react'
 import {Services,PolicyLabel} from './services'
 import {t} from './language'
-import {screenshotURLs,storeBase} from './store-media'
 
 type Project = {game:string; title:string; description:string; owned:boolean}
 type Build = {policy:number; sha512:string; version:number; bytes:number; architectures:string; original_release?:boolean}
@@ -38,36 +37,6 @@ async function project<T>(action:string, fields:Fields={}, signal?:AbortSignal):
   return response.json()
 }
 
-function PublishedScreenshots({game}:{game:string}){
-  const [screenshots,setScreenshots]=useState<string[]>([])
-  const [unavailable,setUnavailable]=useState(false)
-  useEffect(()=>{
-    const ctrl=new AbortController()
-    async function load(){
-      try{
-        const response=await fetch(storeBase+'catalog.json',{credentials:'omit',signal:ctrl.signal})
-        if(!response.ok)throw Error('Catalog unavailable')
-        const {games}=await response.json() as {games:{id:string;screenshots?:string[]}[]}
-        if(!ctrl.signal.aborted)setScreenshots(screenshotURLs(games.find(entry=>entry.id===game)?.screenshots))
-      }catch{
-        if(!ctrl.signal.aborted)setUnavailable(true)
-      }
-    }
-    void load()
-    return ()=>ctrl.abort()
-  },[game])
-  if(unavailable)return <p>{t('Published screenshots could not be loaded.','Не вдалося завантажити опубліковані скріншоти.')}</p>
-  if(!screenshots.length)return null
-  return <section>
-    <h3>{t('Published screenshots','Опубліковані скріншоти')}</h3>
-    <p>{t('These are live in the Store. The draft images below are submitted with the next build.','Ці скріншоти вже в магазині. Зображення чернетки нижче подаються з наступною збіркою.')}</p>
-    <ul className="screenshot-gallery">{screenshots.map((src,i)=><li key={src}>
-      <a href={src} target="_blank" rel="noopener"><img src={src} loading="lazy"
-        alt={`${t('Published screenshot','Опублікований скріншот')} ${i+1}`}/></a>
-    </li>)}</ul>
-  </section>
-}
-
 export function DeveloperProjects({game,analytics}:{game:string;analytics:ReactNode}) {
   const [dev,setDev]=useState(false)
   const [detail,setDetail]=useState<ProjectDetail>()
@@ -79,6 +48,8 @@ export function DeveloperProjects({game,analytics}:{game:string;analytics:ReactN
   const [revision,setRevision]=useState(0)
   const [info,setInfo]=useState('')
   const [loaded,setLoaded]=useState(false)
+  const dragging=useRef('')
+  const [dropTarget,setDropTarget]=useState('')
   const networkArg=location.origin==='https://arclet.ostapyrih.com'?'':' --network '+location.origin
   const path=location.pathname
   const review=path==='/developer/review/'
@@ -197,18 +168,58 @@ export function DeveloperProjects({game,analytics}:{game:string;analytics:ReactN
     })
   }
 
+  function finishDrag(){
+    dragging.current=''
+    setDropTarget('')
+  }
+
+  function moveScreen(from:string,to:string){
+    if(from!==to)changeImages(async()=>{await project('moveScreen',{game,code:from,text:to})})
+  }
+
+  function allowImageDrop(event:DragEvent,slot:string){
+    const files=event.dataTransfer.types.includes('Files')
+    if (files || dragging.current && slot!=='cover'){
+      event.preventDefault()
+      event.stopPropagation()
+      if (!busy) {
+        event.dataTransfer.dropEffect=files?'copy':'move'
+        setDropTarget(slot)
+      }
+    }
+  }
+
   function tile(slot:string,index:number){
     const cover=slot==='cover'
     const label=cover?assetSlots.cover:t('Screenshot ','Скріншот ')+(index+1)
-    const move=(other:number)=>changeImages(async()=>{
-      await project('swapScreens',{game,code:slot,text:filled[other]})
-    })
-    return <figure className="media-tile" key={slot}>
-      <img src={assetURL(game,detail!.assets[slot])} alt={label}/>
+    return <figure className={'media-tile'+(dropTarget===slot?' media-over':'')} key={slot}
+      onDragOver={event=>allowImageDrop(event,slot)}
+      onDragLeave={event=>{
+        if(!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget))setDropTarget('')
+      }}
+      onDrop={event=>{
+        if(!event.dataTransfer.files.length && (!dragging.current || cover))return
+        event.preventDefault()
+        event.stopPropagation()
+        const source=dragging.current
+        finishDrag()
+        if(busy)return
+        if(event.dataTransfer.files.length)uploadImages(Array.from(event.dataTransfer.files),[slot])
+        else moveScreen(source,slot)
+      }}>
+      <div className={cover?'media-preview':'media-preview movable'} draggable={!busy&&!cover}
+        onDragStart={event=>{
+          dragging.current=slot
+          event.dataTransfer.effectAllowed='move'
+          event.dataTransfer.setData('application/x-arclet-screenshot',slot)
+        }} onDragEnd={finishDrag}>
+        <img src={assetURL(game,detail!.assets[slot])} alt={label} draggable={false}/>
+        {!cover&&<span className="media-grip" aria-hidden="true">⠿</span>}
+      </div>
       <figcaption>{label}
         {!cover&&<div>
-          <button type="button" disabled={busy||!index} aria-label={t('Move left','Ліворуч')+' · '+label} onClick={()=>move(index-1)}>←</button>
-          <button type="button" disabled={busy||index===filled.length-1} aria-label={t('Move right','Праворуч')+' · '+label} onClick={()=>move(index+1)}>→</button>
+          <button type="button" disabled={busy||!index} aria-label={t('Move earlier','Раніше')+' · '+label} onClick={()=>moveScreen(slot,filled[index-1])}>←</button>
+          <button type="button" disabled={busy||index===filled.length-1} aria-label={t('Move later','Пізніше')+' · '+label} onClick={()=>moveScreen(slot,filled[index+1])}>→</button>
         </div>}
       </figcaption>
       <div className="media-actions">
@@ -301,12 +312,11 @@ export function DeveloperProjects({game,analytics}:{game:string;analytics:ReactN
         </div>
         <button disabled={busy}>{t('Save text','Зберегти тексти')}</button>
       </form>
-      <PublishedScreenshots key={game} game={game}/>
       <div className="media-heading">
-        <h3>{t('Draft images','Зображення чернетки')}</h3>
+        <h3>{t('Listing media','Медіа лістингу')}</h3>
         <small>PNG / JPEG · 2048 × 2048 px · 1 {t('MiB','МіБ')}</small>
       </div>
-      <p>{t('Images save automatically. Add 2–6 different screenshots.','Зображення зберігаються автоматично. Додайте 2–6 різних скріншотів.')}</p>
+      <p>{t('Add 2–6 different screenshots. Drag to reorder, or use the arrows. Drop a file on an image to replace it.','Додайте 2–6 різних скріншотів. Перетягуйте їх або змінюйте порядок стрілками. Щоб замінити зображення, перетягніть на нього файл.')}</p>
       {progress&&<p role="status">{progress}</p>}
       <div className="media-manager">
         <section><h4>{assetSlots.cover}</h4>
@@ -314,9 +324,11 @@ export function DeveloperProjects({game,analytics}:{game:string;analytics:ReactN
             hint={t('One image','Одне зображення')} onFiles={files=>uploadImages(files,['cover'])}/>}
         </section>
         <section><h4>{t('Screenshots','Скріншоти')} · {filled.length}/6</h4>
-          {empty.length>0&&<Dropzone busy={busy} multiple title={t('Drop screenshots here','Перетягніть скріншоти')}
-            hint={t('Available spaces','Вільних місць')+' — '+empty.length} onFiles={files=>uploadImages(files,empty)}/>}
-          <div className="media-grid">{filled.map(tile)}</div>
+          <div className="media-grid">
+            {filled.map(tile)}
+            {empty.length>0&&<Dropzone busy={busy} multiple title={t('Drop screenshots here','Перетягніть скріншоти')}
+              hint={t('Available spaces','Вільних місць')+' — '+empty.length} onFiles={files=>uploadImages(files,empty)}/>}
+          </div>
           {screenshotCount<filled.length&&<p role="alert">{t('Replace duplicate screenshots.','Замініть однакові скріншоти.')}</p>}
         </section>
       </div>

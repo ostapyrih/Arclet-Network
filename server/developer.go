@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"os"
 	"regexp"
+	"sort"
 	"strings"
 )
 
@@ -107,12 +108,57 @@ func developerProject(ctx context.Context, tx *sql.Tx, uid int64, in request, ou
 		 jsonb_build_object($3::text,assets->($4::text),$4::text,assets->($3::text)),updated_at=now()
 		 WHERE game=$1 AND owner_id=$2 AND assets ? $3 AND assets ? $4 RETURNING game`,
 			in.Game, uid, in.Code, in.Text).Scan(&game)
+	case "moveScreen":
+		if !assetSlot.MatchString(in.Code) || !assetSlot.MatchString(in.Text) ||
+			in.Code == "cover" || in.Text == "cover" || in.Code == in.Text {
+			return errConflict
+		}
+		var raw []byte
+		if err := tx.QueryRowContext(ctx, `SELECT assets FROM developer_projects
+		 WHERE game=$1 AND owner_id=$2 AND assets ? $3 AND assets ? $4 FOR UPDATE`,
+			in.Game, uid, in.Code, in.Text).Scan(&raw); err != nil {
+			return err
+		}
+		var assets map[string]string
+		if err := json.Unmarshal(raw, &assets); err != nil {
+			return err
+		}
+		slots := make([]string, 0, 6)
+		for slot := range assets {
+			if slot != "cover" && assetSlot.MatchString(slot) {
+				slots = append(slots, slot)
+			}
+		}
+		sort.Strings(slots)
+		ordered := append([]string(nil), slots...)
+		from, to := sort.SearchStrings(slots, in.Code), sort.SearchStrings(slots, in.Text)
+		if from < to {
+			copy(ordered[from:to], ordered[from+1:to+1])
+		} else {
+			copy(ordered[to+1:from+1], ordered[to:from])
+		}
+		ordered[to] = in.Code
+		next := make(map[string]string, len(slots))
+		for i, source := range ordered {
+			next[slots[i]] = assets[source]
+		}
+		reordered, err := json.Marshal(next)
+		if err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, `UPDATE developer_projects SET assets=assets || $2::jsonb,updated_at=now() WHERE game=$1`, in.Game, reordered)
+		return err
 	case "removeAsset":
 		if !assetSlot.MatchString(in.Code) {
 			return errConflict
 		}
 		var game string
-		err = tx.QueryRowContext(ctx, `UPDATE developer_projects SET assets=assets-$3::text
+		err = tx.QueryRowContext(ctx, `UPDATE developer_projects SET assets=CASE WHEN $3='cover' THEN assets-$3::text ELSE
+		 (assets-ARRAY['screen1','screen2','screen3','screen4','screen5','screen6']) ||
+		 coalesce((SELECT jsonb_object_agg('screen'||position,value) FROM (
+		  SELECT row_number() OVER (ORDER BY key) AS position,value FROM jsonb_each(assets)
+		   WHERE key ~ '^screen[1-6]$' AND key<>$3
+		 ) remaining),'{}'::jsonb) END
 		 WHERE game=$1 AND owner_id=$2 RETURNING game`, in.Game, uid, in.Code).Scan(&game)
 	case "submit":
 		if !buildHash.MatchString(in.Code) {
