@@ -38,9 +38,13 @@ export function JavaImport({number,owner,refresh}:{number:number,owner:boolean,r
   <p>{t('JAR files are converted in your browser. The private J2P package is kept until installation or for up to 24 hours.','Файли JAR перетворюються у вашому браузері. Приватний пакет J2P зберігається до встановлення або до 24 годин.')}</p>
   <label>{t('JAR or J2P game file','Файл гри JAR або J2P')}<input type="file" accept=".jar,.j2p" required disabled={busy}
    onChange={e=>{setFile(e.target.files?.[0]);setScreen('');setMessage('')}}/></label>
-  {jar&&<label>{t('Phone screen (width × height)','Екран телефона (ширина × висота)')}
-   <input placeholder={t('Auto','Авто')} value={screen} disabled={busy} pattern="[0-9]{1,4}[xX][0-9]{1,4}" title={t('For example, 128x128','Наприклад, 128x128')}
-    onChange={e=>setScreen(e.target.value)}/></label>}
+   {jar&&<label>{t('Game screen','Екран гри')}
+    <select value={screen} disabled={busy} onChange={e=>setScreen(e.target.value)}>
+     <option value="">{t('Auto','Авто')}</option>
+     <option value="128x128">{t('Square','Квадратний')} (128 × 128)</option>
+     <option value="320x240">{t('Widescreen','Широкий')} (320 × 240)</option>
+     <option value="240x320">{t('Portrait','Вертикальний')} (240 × 320)</option>
+    </select></label>}
   {file&&!jar&&<p>{t('The screen size from the package will be kept.','Розмір екрана буде взято з пакета.')}</p>}
   <button disabled={!file||busy}>{owner?t('Add game','Додати гру'):t('Request installation','Запит на встановлення')}</button>
   <p role="status">{message}</p>

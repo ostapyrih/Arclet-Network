@@ -282,7 +282,12 @@ export function DeveloperProjects({game,analytics}:{game:string;analytics:ReactN
     {status}
     {!loaded&&!error&&<p>{t('Loading…','Завантаження…')}</p>}
     {loaded&&!queue.length&&!error&&<p>{t('No submissions to review.','Немає заявок на перевірку.')}</p>}
-    {queue.map(item=><article className="dev-review" key={item.id}>
+    {queue.map(item=>{
+      const approved=item.status==='approved'
+      const retry=approved&&(item.workflow_failed||(
+        item.workflow_run===null&&item.dispatch_at!==null&&Date.now()-Date.parse(item.dispatch_at)>=300_000
+      ))
+      return <article className="dev-review" key={item.id}>
       <h3>{item.title_en||item.title} · {version(item.version)}</h3>
       <p>{item.project} · {item.nick} · {item.architectures}</p>
       <PolicyLabel flags={item.policy}/>
@@ -304,15 +309,17 @@ export function DeveloperProjects({game,analytics}:{game:string;analytics:ReactN
         <label>{t('Review feedback','Коментар до перевірки')} <textarea name="comment" maxLength={500} required/></label>
         <button disabled={busy}>{t('Request changes','Запросити зміни')}</button>
       </form>}
-      {item.status==='approved'&&<p><a href={actionsURL(item.workflow_run)}>
-        {item.workflow_failed?t('Publish failed — see GitHub Actions logs','Не вдалося опублікувати — перегляньте журнали GitHub Actions'):t('View status in GitHub Actions','Переглянути стан у GitHub Actions')}
-      </a></p>}
-      <button disabled={dev||busy||(item.status==='approved'&&!item.workflow_failed&&
-        (item.workflow_run!==null||!!item.dispatch_at&&Date.now()-Date.parse(item.dispatch_at)<300_000))}
-        onClick={()=>void perform(async()=>{await project('publish',{job:item.id})},t('Release sent to GitHub Actions.','Випуск надіслано в GitHub Actions.'))}>
-        {dev?t('Publish in Production','Публікація лише в Production'):item.status==='review'?t('Publish to Store','Опублікувати в магазині'):t('Retry publishing','Повторити публікацію')}
-      </button>
-    </article>)}
+       {approved&&<p>
+         {item.workflow_failed?t('Publication failed.','Не вдалося опублікувати.')
+           :retry?t('GitHub did not confirm the run.','GitHub не підтвердив запуск.')
+           :submissionStatus.approved}{' '}
+         <a href={actionsURL(item.workflow_run)}>{t('View GitHub Actions','Переглянути GitHub Actions')}</a>
+       </p>}
+       {(!approved||retry)&&<button disabled={dev||busy}
+         onClick={()=>void perform(async()=>{await project('publish',{job:item.id})},t('Release sent to GitHub Actions.','Випуск надіслано в GitHub Actions.'))}>
+         {dev?t('Publish in Production','Публікація лише в Production'):retry?t('Retry publishing','Повторити публікацію'):t('Publish to Store','Опублікувати в магазині')}
+       </button>}
+     </article>})}
   </div>
   if(game){
     if(!loaded)return <div className="dev-panel">{home}{status}{!error&&<p>{t('Loading project…','Завантаження проєкту…')}</p>}</div>
