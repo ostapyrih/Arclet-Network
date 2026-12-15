@@ -1,5 +1,7 @@
+import {Dropdown} from './dropdown'
 import {JavaImport} from './java-import'
 import {Cover,GameIcon} from './cover'
+import {ScreenshotGallery} from './screenshot-gallery'
 import {useEffect,useState,useRef} from 'react'
 import {localized,t} from './language'
 import {iconURL,mediaURL,screenshotURLs,storeBase as base} from './store-media'
@@ -80,14 +82,7 @@ function ProductDetails({game:g}:{game:Game}){
  ]
  const source=/^https:\/\//i.test(g.source_url||'')?g.source_url:undefined
  return <div className="product-details">
-  {screenshots.length>=2&&<section aria-labelledby="screenshots-title">
-   <h2 id="screenshots-title">{t('Screenshots','Скріншоти')}</h2>
-   <ul className="screenshot-gallery">{screenshots.map((src,i)=><li key={src}>
-    <a href={src} target="_blank" rel="noopener">
-     <img src={src} loading="lazy" alt={`${localized(g.name)} · ${t('Screenshot','Скріншот')} ${i+1}`}/>
-    </a>
-   </li>)}</ul>
-  </section>}
+  {screenshots.length>0&&<ScreenshotGallery key={g.id} name={localized(g.name)} images={screenshots}/>}
   <section aria-labelledby="product-info-title">
    <h2 id="product-info-title">{t('Game information','Інформація про гру')}</h2>
    <dl>{facts.filter(([,value])=>value).map(([label,value])=><div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
@@ -152,7 +147,8 @@ export function Companion({nick,shop=false}:{nick?:string,shop?:boolean}){
  }
  const picker=<>
  {error&&<p role="alert">{error}</p>}
-  {d&&<><label>{t('Console','Консоль')}<select value={d.number} onChange={e=>{select(Number(e.target.value));sessionStorage.setItem(storageKey,e.target.value)}}>{devices?.map(x=><option key={x.number} value={x.number}>{consoleName(x)}</option>)}</select></label>
+  {d&&<><label>{t('Console','Консоль')}<Dropdown label={t('Console','Консоль')} value={String(d.number)}
+   onChange={v=>{select(Number(v));sessionStorage.setItem(storageKey,v)}} options={(devices||[]).map(x=>({value:String(x.number),label:consoleName(x)}))}/></label>
  <p>{consoleStatus(d)}</p>
  </>}
  </>
@@ -267,10 +263,9 @@ export function Companion({nick,shop=false}:{nick?:string,shop?:boolean}){
     <div className="filters">
      <h2>{t('All games','Усі ігри')}</h2>
      <input type="search" aria-label={t('Search games','Пошук ігор')} placeholder={t('Title, author or publisher','Назва, автор або видавець')} value={query} onChange={e=>search(e.target.value)}/>
-     <select aria-label={t('Category','Категорія')} value={genre} onChange={e=>filter(e.target.value)}>
-      <option value="">{t('All categories','Усі категорії')}</option>
-      {Array.from(new Map(games.map(g=>[g.genre,category(g)]))).map(([value,label])=><option key={value} value={value}>{label}</option>)}
-     </select>
+     <Dropdown className="store-category" label={t('Category','Категорія')} value={genre} onChange={filter}
+      options={[{value:'',label:t('All categories','Усі категорії')},
+       ...Array.from(new Map(games.map(g=>[g.genre,category(g)]))).filter(([value])=>value).map(([value,label])=>({value,label}))]}/>
     </div>
     {!visible.length&&<p>{t('No games found.','Ігор не знайдено.')}</p>}
     <div className="shelf">{visible.map(g=>

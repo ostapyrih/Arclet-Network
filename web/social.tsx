@@ -1,3 +1,5 @@
+import {Dropzone} from './dropzone'
+import {Dropdown} from './dropdown'
 import {useEffect,useRef,useState} from 'react'
 import {language,t} from './language'
 
@@ -99,6 +101,9 @@ function Profile({me,peer,refresh,open,back}:{me:string,peer:string,refresh:()=>
  const [draft,type]=useState('')
  const [error,warn]=useState('')
  const [busy,lock]=useState(false)
+ const [avatarLoading,setAvatarLoading]=useState(false)
+ const [avatarNote,setAvatarNote]=useState('')
+ const avatarInFlight=useRef(false)
  const [revision,update]=useState(0)
  useEffect(()=>{
   let live=true
@@ -122,16 +127,31 @@ function Profile({me,peer,refresh,open,back}:{me:string,peer:string,refresh:()=>
   return ()=>{live=false;clearInterval(timer)}
  },[revision,cursor,tab,peer])
  async function act(action:string,text=''){
-  if(busy)return
-  if(['remove','block'].includes(action)&&!confirm(labels[action]+' @'+peer+'?'))return
+  if(busy)return false
+  if(['remove','block'].includes(action)&&!confirm(labels[action]+' @'+peer+'?'))return false
   lock(true);warn('')
   try{
    await api(action,peer,text)
    if(action==='send'){type('');page(0)}
    if(action==='report')warn(t('Report sent.','Скаргу надіслано.'))
    update(x=>x+1);refresh()
-  }catch(e){warn(String(e))}
+   return true
+  }catch(e){warn(String(e));return false}
   finally{lock(false)}
+ }
+ async function uploadAvatar(files:File[]){
+  if(busy||avatarInFlight.current)return
+  if(files.length!==1){
+   warn(t('Choose one image.','Виберіть одне зображення.'));setAvatarNote('');return
+  }
+  avatarInFlight.current=true
+  setAvatarLoading(true);warn('');setAvatarNote(t('Preparing avatar…','Готуємо аватар…'))
+  try{
+   const code=await thumbnail(files[0])
+   setAvatarNote(t('Saving avatar…','Зберігаємо аватар…'))
+   setAvatarNote(await act('avatar',code)?t('Avatar updated.','Аватар оновлено.'):'')
+  }catch(e){warn(e instanceof Error?e.message:String(e));setAvatarNote('')}
+  finally{avatarInFlight.current=false;setAvatarLoading(false)}
  }
  const actions:Record<string,string[]>={incoming:['accept','reject'],outgoing:['cancel'],none:['request'],blocked:['unblock'],friend:['remove']}
   return <section>
@@ -139,14 +159,18 @@ function Profile({me,peer,refresh,open,back}:{me:string,peer:string,refresh:()=>
   {error&&<p role="alert">{error}</p>}
   {p&&<>
    <div className="person"><Avatar code={p.avatar}/><div><h2>@{p.nick}</h2>{labels[p.status||p.state]} {p.game}</div></div>
-   {own?<><label>{t('Status','Статус')}<select value={p.status} onChange={e=>act('status',e.target.value)}>
-    {['online','away','dnd','invisible','offline'].map(k=><option key={k} value={k}>{labels[k]}</option>)}
-   </select></label>
-   <div className="portraits">{[0,1,2,3,4,5].map(i=><button key={i} aria-label={`${t('Avatar','Аватар')} ${i+1}`} onClick={()=>act('avatar',String(i))}><Avatar code={String(i)}/></button>)}</div>
-   <label>{t('Custom avatar','Власний аватар')}<input type="file" accept="image/png,image/jpeg,image/webp" onChange={async e=>{
-    const f=e.target.files?.[0];if(f)try{await act('avatar',await thumbnail(f))}catch(e){warn(String(e))}
-   }}/></label></>:<>
-    {actions[p.state]?.map(a=><button key={a} className={a==='remove'?'link':''} disabled={busy} onClick={()=>act(a)}>{labels[a]}</button>)}
+   {own?<><label>{t('Status','Статус')}<Dropdown label={t('Status','Статус')} value={p.status} disabled={busy||avatarLoading} onChange={v=>void act('status',v)}
+    options={['online','away','dnd','invisible','offline'].map(value=>({value,label:labels[value]}))}/></label>
+   <div className="portraits">{[0,1,2,3,4,5].map(i=><button key={i} disabled={busy||avatarLoading} aria-label={`${t('Avatar','Аватар')} ${i+1}`} onClick={()=>act('avatar',String(i))}><Avatar code={String(i)}/></button>)}</div>
+   <div className="avatar-upload">
+    <h3>{t('Custom avatar','Власний аватар')}</h3>
+    <Dropzone className="account-drop" title={t('Drop an avatar here','Перетягніть аватар сюди')}
+     hint={t('PNG, JPEG or WebP · up to 5 MiB','PNG, JPEG або WebP · до 5 МіБ')}
+     accept="image/png,image/jpeg,image/webp" actionLabel={t('Choose avatar','Вибрати аватар')}
+     busy={busy||avatarLoading} onFiles={files=>void uploadAvatar(files)}/>
+    <p className="file-upload-state" role="status">{avatarNote}</p>
+   </div></>:<>
+   {actions[p.state]?.map(a=><button key={a} className={a==='remove'?'link':''} disabled={busy} onClick={()=>act(a)}>{labels[a]}</button>)}
    </>}
    {(own||p.state==='friend')&&<>
     <nav>{(own?['activity','awards']:['history','contacts','activity']).map(key=>

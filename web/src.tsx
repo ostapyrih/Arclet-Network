@@ -1,3 +1,4 @@
+import {Dropdown} from './dropdown'
 import {Developer} from './developer'
 import {DeveloperCLI} from './developer-cli'
 import {Social} from './social'
@@ -67,10 +68,8 @@ function App(){
          <a href="/id/" aria-current={!developer&&!shop&&!social?'page':undefined}>{consolesTitle}</a>
          <a href="/developer/" aria-current={developer?'page':undefined}>{t('Developers','Розробникам')}</a>
        </nav>
-       <select className="site-language" aria-label={t('Website language','Мова сайту')} value={language} onChange={event=>setLanguage(event.target.value)}>
-         <option value="en" lang="en">English</option>
-         <option value="uk" lang="uk">Українська</option>
-       </select>
+       <Dropdown className="site-language" align="end" label={t('Website language','Мова сайту')} value={language} onChange={setLanguage}
+        options={[{value:'en',label:'English',lang:'en'},{value:'uk',label:'Українська',lang:'uk'}]}/>
     </header>
     {(developer||social)&&user&&!user.recovery?<div className="profile-page">
        <div className="profile-heading"><h1>{developer?developerTitle:profileTitle}</h1><button className="link" disabled={busy} onClick={()=>submit('logout')}>{labels.logout}</button></div>

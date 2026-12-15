@@ -7,24 +7,27 @@ type Props={
   hint?:string
   busy:boolean
   build?:boolean
+  accept?:string
+  actionLabel?:string
+  className?:string
   multiple?:boolean
   icon?:ReactNode
   onFiles:(files:File[])=>void
 }
 
-export function Dropzone({title,hint,busy,build,multiple,icon,onFiles}:Props){
+export function Dropzone({title,hint,busy,build,accept,actionLabel,className,multiple,icon,onFiles}:Props){
   const picker=useRef<HTMLInputElement>(null)
   const [over,setOver]=useState(false)
   function receive(files:FileList|null){
     if(!busy&&files?.length)onFiles(Array.from(files))
   }
   return <>
-    <input hidden ref={picker} type="file" accept={build?'.arc':'image/png,image/jpeg'}
+    <input hidden ref={picker} type="file" accept={accept??(build?'.arc':'image/png,image/jpeg')}
       multiple={multiple} disabled={busy} onChange={event=>{
         receive(event.currentTarget.files)
         event.currentTarget.value=''
       }}/>
-    <button type="button" className={'file-drop'+(over?' over':'')+(hint?'':' compact')}
+    <button type="button" className={'file-drop'+(over?' over':'')+(hint?'':' compact')+(className?' '+className:'')}
       aria-label={icon?title:undefined} title={icon?title:undefined}
       disabled={busy} onClick={()=>picker.current?.click()}
        onDragOver={event=>{if(event.dataTransfer.types.includes('Files')){event.preventDefault();event.stopPropagation();if(!busy)setOver(true)}}}
@@ -34,7 +37,7 @@ export function Dropzone({title,hint,busy,build,multiple,icon,onFiles}:Props){
         <path d="M12 15V3m-5 5 5-5 5 5M4 14v4q0 3 3 3h10q3 0 3-3v-4"/>
       </svg>}
       {icon||<span>{title}</span>}
-      {hint&&<><small>{hint}</small><strong>{multiple?t('Choose files','Вибрати файли'):t('Choose file','Вибрати файл')}</strong></>}
+      {hint&&<><small>{hint}</small><strong>{actionLabel??(multiple?t('Choose files','Вибрати файли'):t('Choose file','Вибрати файл'))}</strong></>}
     </button>
   </>
 }

@@ -1,3 +1,4 @@
+import {Dropdown} from './dropdown'
 import {useState,type KeyboardEvent} from 'react'
 import {language,t} from './language'
 
@@ -117,10 +118,9 @@ export function StoreCharts({days,active7,active30}:{days:AnalyticsDay[];active7
   return <div className="analytics-timeseries">
     <div className="analytics-period">
       <label>{t('Chart period','Період графіків')}
-        <select aria-label={t('Chart period','Період графіків')} value={period} onChange={e=>setPeriod(Number(e.target.value))}>
-          <option value={30}>{t('Last 30 days','Останні 30 днів')}</option>
-          <option value={7}>{t('Last 7 days','Останні 7 днів')}</option>
-        </select>
+        <Dropdown label={t('Chart period','Період графіків')} value={String(period)} onChange={v=>setPeriod(Number(v))} options={[
+          {value:'30',label:t('Last 30 days','Останні 30 днів')},
+          {value:'7',label:t('Last 7 days','Останні 7 днів')}]}/>
       </label>
       <small>{t('UTC · today is in progress','UTC · поточний день ще триває')}</small>
     </div>
@@ -130,13 +130,12 @@ export function StoreCharts({days,active7,active30}:{days:AnalyticsDay[];active7
         <div className="analytics-metric"><strong>{number(downloadTotal)}</strong><small>{eventLabel}</small></div>
       </header>
       <div className="analytics-filters">
-        <label>{t('Source','Джерело')}<select aria-label={t('Source','Джерело')} value={source} onChange={e=>setSource(e.target.value)}>
-          <option value="console">{t('Console Store · by version','Магазин на консолі · за версією')}</option>
-          <option value="web">{t('Web Store','Вебмагазин')}</option>
-        </select></label>
-        <label>{t('Event','Подія')}<select aria-label={t('Event','Подія')} value={event} onChange={e=>setEvent(e.target.value==='updates'?'updates':'installs')}>
-          <option value="installs">{t('Installs','Встановлення')}</option><option value="updates">{t('Updates','Оновлення')}</option>
-        </select></label>
+        <label>{t('Source','Джерело')}<Dropdown label={t('Source','Джерело')} value={source} onChange={setSource} options={[
+          {value:'console',label:t('Console Store · by version','Магазин на консолі · за версією')},
+          {value:'web',label:t('Web Store','Вебмагазин')}]}/></label>
+        <label>{t('Event','Подія')}<Dropdown label={t('Event','Подія')} value={event} onChange={v=>setEvent(v==='updates'?'updates':'installs')} options={[
+          {value:'installs',label:t('Installs','Встановлення')},
+          {value:'updates',label:t('Updates','Оновлення')}]}/></label>
       </div>
       <Chart key={`${period}-${source}-${event}`} days={shown} series={downloads} mode="bars" label={dailyDownloads}/>
     </section>
@@ -146,9 +145,9 @@ export function StoreCharts({days,active7,active30}:{days:AnalyticsDay[];active7
         <div className="analytics-metric"><strong>{number(active7)}</strong><small>{t('Last 7 days','За 7 днів')}</small></div>
       </header>
       <div className="analytics-filters">
-        <label>{t('Breakdown','Розбивка')}<select aria-label={t('Breakdown','Розбивка')} value={group} onChange={e=>setGroup(e.target.value)}>
-          <option value="version">{t('By version','За версією')}</option><option value="total">{t('All versions','Усі версії')}</option>
-        </select></label>
+        <label>{t('Breakdown','Розбивка')}<Dropdown label={t('Breakdown','Розбивка')} value={group} onChange={setGroup} options={[
+          {value:'version',label:t('By version','За версією')},
+          {value:'total',label:t('All versions','Усі версії')}]}/></label>
         <small>{t('Unique players over 30 days:','Унікальні гравці за 30 днів:')} <b>{number(active30)}</b></small>
       </div>
       <Chart key={`${period}-${group}`} days={shown} series={players} mode="area" label={weeklyPlayers}/>
