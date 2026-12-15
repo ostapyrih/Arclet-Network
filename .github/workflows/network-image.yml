@@ -17,7 +17,17 @@ jobs:
       digest: ${{ steps.build.outputs.digest }}
       name: ${{ steps.image.outputs.name }}
     steps:
-      - uses: actions/checkout@v4
+      - name: Fetch and verify the main source
+        shell: bash
+        run: |
+          set -euo pipefail
+          source_dir="$RUNNER_TEMP/arclet-source"
+          git clone --depth 1 --single-branch --branch main "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" "$source_dir"
+          revision=$(git -C "$source_dir" rev-parse HEAD)
+          if [[ "$revision" != "$GITHUB_SHA" ]]; then
+            echo "::error::main is now $revision; expected $GITHUB_SHA. Use the run for the current main."
+            exit 1
+          fi
       - name: Normalize GHCR image name
         id: image
         env:
@@ -33,7 +43,7 @@ jobs:
         id: build
         uses: docker/build-push-action@v6
         with:
-          context: .
+          context: ${{ runner.temp }}/arclet-source
           platforms: linux/amd64,linux/arm64
           push: true
           tags: ${{ steps.image.outputs.name }}:sha-${{ github.sha }}
