@@ -67,7 +67,6 @@ function ConsoleSettings({device,busy,rename}:{device:Device,busy:boolean,rename
 }
 function ProductDetails({game:g}:{game:Game}){
  const screenshots=screenshotURLs(g.screenshots)
- const hasIcon=!!iconURL(g.icon_base64)
  const facts=[
   [t('Author','Автор'),g.author],
   [t('Publisher','Видавець'),g.publisher],
@@ -91,7 +90,6 @@ function ProductDetails({game:g}:{game:Game}){
   </section>}
   <section aria-labelledby="product-info-title">
    <h2 id="product-info-title">{t('Game information','Інформація про гру')}</h2>
-   {hasIcon&&<div className="product-icon"><GameIcon icon={g.icon_base64}/></div>}
    <dl>{facts.filter(([,value])=>value).map(([label,value])=><div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
    {source&&<a href={source}>{t('Source code','Вихідний код')}</a>}
   </section>
@@ -224,11 +222,19 @@ export function Companion({nick,shop=false}:{nick?:string,shop?:boolean}){
   </>
  }
  function banner(g:Game,full=false){
-  return <div className="banner">
-    {gameCover(g)}
+  const cover=full?mediaURL(g.cover):undefined
+  const showIcon=full&&!!iconURL(g.icon_base64)
+  const noCover=showIcon&&!cover
+  return <div className={'banner'+(full?' product-banner':'')+(noCover?' product-banner-no-cover':'')}>
+    {full?(noCover?null:<Cover key={cover} src={cover}/>):gameCover(g)}
    <div className="intro">
-    <strong>{full?category(g):t("Editor's pick",'Вибір редакції')}</strong>
-    <h1>{localized(g.name)}</h1>
+    <div className={full?'product-title':undefined}>
+     {showIcon&&<GameIcon icon={g.icon_base64}/>}
+     <div>
+      <strong>{full?category(g):t("Editor's pick",'Вибір редакції')}</strong>
+      <h1>{localized(g.name)}</h1>
+     </div>
+    </div>
     <p>{localized(g.description)}</p>
     {full?install(g):
       <a className="cta" href={'#'+encodeURIComponent(g.id)}>{t('About the game','Про гру')} →</a>}

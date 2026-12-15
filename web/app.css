@@ -60,6 +60,14 @@ img.cover{aspect-ratio:2/1;object-fit:cover}
 .intro strong{font-size:13px;text-transform:uppercase;letter-spacing:2px;color:#bcfa75}
 .intro h1{font-size:clamp(32px,5vw,62px);letter-spacing:-.05em;margin:12px 0}
 .intro p{color:#f3eefb;max-width:45ch}
+.product-title{display:flex;align-items:center;gap:14px}
+.product-title>div{min-width:0}
+.product-title h1{font-size:clamp(28px,4.1vw,48px);margin:3px 0 0;overflow-wrap:anywhere}
+.product-title>.game-icon{flex:none;width:48px;height:48px;border-radius:10px;box-shadow:0 0 0 1px #ffffff38,0 5px 16px #0e0b24b3}
+@media(min-width:761px){.product-banner:after{background:linear-gradient(90deg,#171530 29%,#171530dc 43%,transparent 77%)}}
+.product-banner-no-cover{background:linear-gradient(115deg,#171530,#2b214a)}
+.product-banner-no-cover:after{display:none}
+.product-banner-no-cover .intro{max-width:none}
 .cta,.shop button{display:inline-block;background:#bcfa75;color:#171c12;padding:12px 18px;font-weight:700;border-radius:10px;width:auto}
 .filters{margin:32px 0 18px}
 .filters input,.filters select{margin-block:0;width:auto;max-width:100%}
@@ -76,8 +84,6 @@ img.cover{aspect-ratio:2/1;object-fit:cover}
 .product-details dl{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(150px,100%),1fr));gap:16px;margin:0 0 16px}
 .product-details dt{font-size:14px;color:#c3ccda}
 .product-details dd{margin:2px 0 0}
-.product-icon{display:flex;justify-content:center;margin:0 0 16px;padding:16px;border-radius:12px;background:#101319}
-.product-icon .game-icon{width:96px;height:96px}
 .screenshot-gallery{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(250px,100%),1fr));gap:16px;list-style:none;padding:0;margin:0}
 .screenshot-gallery a{display:block;border-radius:10px;background:#101319;overflow:hidden}
 .screenshot-gallery img{display:block;width:100%;aspect-ratio:2/1;object-fit:contain;image-rendering:pixelated}
@@ -93,6 +99,8 @@ img.cover{aspect-ratio:2/1;object-fit:cover}
  .brand{font-size:21px}
  .brand svg{width:28px}
  .intro{padding:50% 20px 24px;max-width:none}
+ .product-banner-no-cover .intro{padding:28px 20px 24px}
+ .product-title{gap:12px}
  .banner .cover,.banner .icon-art{width:100%;height:auto}
  .banner .icon-art{aspect-ratio:2/1}
  .banner .icon-art .game-icon{width:min(38%,128px)}

@@ -48,8 +48,9 @@ with sync_playwright() as pw:
     }""")
     assert pixel == [224, 0, 0, 255], pixel
     page.get_by_role("link", name="Про гру →").click()
-    assert page.locator(".banner .icon-art img.game-icon").count() == 1
-    assert page.locator(".product-icon img.game-icon").count() == 1
+    assert page.locator(".product-title img.game-icon").count() == 1
+    assert page.locator(".product-banner .icon-art, .product-details img.game-icon").count() == 0
+    assert page.locator(".product-banner-no-cover").count() == 1
     page.get_by_role("link", name="Увійти для встановлення").click()
     page.wait_for_url(home+"id/?game=blocks")
     assert not page.get_by_role("searchbox").count()
