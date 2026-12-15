@@ -92,6 +92,27 @@ A conflicting Game ID aborts the insert rather than replacing any owner.
 The operation creates only private project records; it does not upload a build
 or change the public Store listing.
 
+### Listing-only reviews
+
+An already published game can submit a saved listing from **Store listing → Submit
+listing for review**, with no new package or version. The review holds the exact
+saved languages and media references from that revision; later edits stay in the
+draft. A new game must still submit a build for its first release. Only one review
+can be open per game at a time.
+
+The review queue labels these submissions as **Store listing**. Reviewers can
+compare the current public listing, inspect the submitted copy, request changes
+or approve it. Approval does not publish. **Publish listing** sends only the
+approved snapshot to Arclet-Store's listing-only workflow, which starts from
+the last successful Pages artifact, rewrites and signs the catalog, and checks
+that the installed package filenames, versions, sizes and hashes did not change.
+The console marks it published only after the signed catalog names its listing
+review ID. A failed deployment can be retried without a new build.
+
+Deploy the updated Arclet-Store workflow before Network migration 029 and the
+new cabinet. The normal Store workflow needs a recent successful Pages artifact
+to serve as its base; see the Arclet-Store operational note.
+
 ### GitHub configuration
 
 - Set `DEVELOPER_BUILD_REPO` in the Network Compose environment to the private

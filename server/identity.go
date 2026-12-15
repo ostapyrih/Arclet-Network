@@ -474,7 +474,7 @@ func identity(db *sql.DB, matches *hub) http.Handler {
 		if out.cost != (consumption{}) {
 			matches.usage.record(in.Game, 0, out.cost)
 		}
-		if op == "developer" && in.Action == "publish" {
+		if op == "developer" && (in.Action == "publish" || in.Action == "publishListing") {
 			run, err := dispatchStore(r.Context(), out.Developer)
 			if err != nil {
 				log.Print(err)

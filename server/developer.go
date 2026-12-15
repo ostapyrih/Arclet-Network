@@ -52,18 +52,21 @@ func developerProject(ctx context.Context, tx *sql.Tx, uid int64, in request, ou
 	case "get":
 		err = tx.QueryRowContext(ctx, `SELECT json_build_object('game',game,'title',title,'description',description,
 		 'title_en',title_en,'description_en',description_en,'assets',assets,'owned',owner_id=$2,
+		 'listing_review_allowed',owner_id=$2 AND ($3::integer>0 OR EXISTS(
+		   SELECT FROM developer_submissions released WHERE released.project=p.game
+		   AND NOT released.listing_only AND released.status='published')),
 		 'testers',CASE WHEN owner_id=$2 THEN COALESCE((SELECT json_agg(a.nick ORDER BY a.nick)
 		   FROM developer_testers t JOIN accounts a ON a.id=t.account_id WHERE t.project=p.game),'[]') ELSE '[]' END,
 		 'builds',COALESCE((SELECT json_agg(b ORDER BY b.created_at DESC) FROM
 		   (SELECT sha512,version,bytes,architectures,policy,created_at,original_release
 		    FROM developer_builds WHERE project=$1) b),'[]'),
 		 'submissions',CASE WHEN owner_id=$2 THEN COALESCE((SELECT json_agg(s ORDER BY s.id DESC) FROM
-		   (SELECT s.id,s.sha512,s.status,s.comment,s.workflow_run,s.workflow_failed,CASE WHEN strpos(b.architectures,'WASM')>0 THEN
+		   (SELECT s.id,s.sha512,s.listing_only,s.status,s.comment,s.dispatch_at,s.workflow_run,s.workflow_failed,CASE WHEN strpos(b.architectures,'WASM')>0 THEN
 		    EXISTS(SELECT FROM match_modules WHERE game=s.project AND version=b.version) END AS wasm_registered
-		    FROM developer_submissions s JOIN developer_builds b ON b.project=s.project AND b.sha512=s.sha512
+		    FROM developer_submissions s LEFT JOIN developer_builds b ON b.project=s.project AND b.sha512=s.sha512
 		    WHERE s.project=$1) s),'[]') ELSE '[]' END)
 		 FROM developer_projects p WHERE game=$1 AND (owner_id=$2 OR
-		   EXISTS(SELECT FROM developer_testers WHERE project=p.game AND account_id=$2))`, in.Game, uid).Scan(&data)
+		   EXISTS(SELECT FROM developer_testers WHERE project=p.game AND account_id=$2))`, in.Game, uid, legacyVersion(in.Game)).Scan(&data)
 	case "create":
 		if legacyGame(in.Game) || in.Game == "pixel-yard" {
 			return errConflict
@@ -156,7 +159,9 @@ func developerProject(ctx context.Context, tx *sql.Tx, uid int64, in request, ou
 		 coalesce((SELECT jsonb_object_agg('screen'||position,value) FROM (
 		  SELECT row_number() OVER (ORDER BY key) AS position,value FROM jsonb_each(assets)
 		   WHERE key ~ '^screen[1-6]$' AND key<>$3
-		 ) remaining),'{}'::jsonb) END
+		 ) remaining),'{}'::jsonb) END,
+		 listing_removed_assets=CASE WHEN $3 IN ('cover','icon') AND NOT $3::text=ANY(listing_removed_assets)
+		   THEN array_append(listing_removed_assets,$3::text) ELSE listing_removed_assets END
 		 WHERE game=$1 AND owner_id=$2 RETURNING game`, in.Game, uid, in.Code).Scan(&game)
 	case "submit":
 		if !buildHash.MatchString(in.Code) {
@@ -175,16 +180,49 @@ func developerProject(ctx context.Context, tx *sql.Tx, uid int64, in request, ou
 		if err == sql.ErrNoRows {
 			return errConflict
 		}
+	case "submitListing":
+		// Freeze the saved draft, not a local form or a later SDK edit.
+		var id int64
+		err = tx.QueryRowContext(ctx, `INSERT INTO developer_submissions(project,listing_only,title,description,title_en,description_en,assets,removed_assets)
+		 SELECT p.game,true,p.title,p.description,p.title_en,p.description_en,p.assets,p.listing_removed_assets
+		  FROM developer_projects p WHERE p.game=$1 AND p.owner_id=$2 AND p.services_revision=$3
+		   AND ($4::integer>0 OR EXISTS(SELECT FROM developer_submissions released
+		    WHERE released.project=p.game AND NOT released.listing_only AND released.status='published'))
+		   AND ((SELECT count(*) FROM jsonb_each_text(p.assets) WHERE key ~ '^screen[1-6]$')=0
+		    OR (SELECT count(DISTINCT value) FROM jsonb_each_text(p.assets) WHERE key ~ '^screen[1-6]$')>=2
+		       AND (SELECT count(DISTINCT value) FROM jsonb_each_text(p.assets) WHERE key ~ '^screen[1-6]$')
+		         =(SELECT count(*) FROM jsonb_each_text(p.assets) WHERE key ~ '^screen[1-6]$'))
+		   AND NOT EXISTS(SELECT FROM developer_submissions reviewed WHERE reviewed.project=p.game
+		    AND reviewed.id=(SELECT max(accepted.id) FROM developer_submissions accepted
+		     WHERE accepted.project=p.game AND accepted.listing_only AND accepted.status IN ('approved','published'))
+		    AND (reviewed.title,reviewed.description,reviewed.title_en,reviewed.description_en,reviewed.assets,reviewed.removed_assets)
+		      = (p.title,p.description,p.title_en,p.description_en,p.assets,p.listing_removed_assets)) RETURNING id`,
+			in.Game, uid, in.Cursor, legacyVersion(in.Game)).Scan(&id)
+		if err == sql.ErrNoRows {
+			return errConflict
+		}
+	case "approveListing":
+		if !out.Reviewer {
+			return errDenied
+		}
+		var id int64
+		err = tx.QueryRowContext(ctx, `UPDATE developer_submissions SET status='approved',reviewer_id=$2,decided_at=now()
+		 WHERE id=$1 AND listing_only AND status='review' RETURNING id`, in.Job, uid).Scan(&id)
+		if err == sql.ErrNoRows {
+			return errConflict
+		}
 	case "queue":
 		if !out.Reviewer {
 			return errDenied
 		}
 		err = tx.QueryRowContext(ctx, `SELECT COALESCE(json_agg(s ORDER BY s.id),'[]') FROM
-		 (SELECT s.id,s.project,s.sha512,s.title,s.description,s.title_en,s.description_en,s.assets,s.status,s.dispatch_at,s.workflow_run,s.workflow_failed,
+		 (SELECT s.id,s.project,s.sha512,s.listing_only,s.title,s.description,s.title_en,s.description_en,s.assets,s.status,s.dispatch_at,s.workflow_run,s.workflow_failed,s.removed_assets,
 		  b.version,b.bytes,b.architectures,b.policy,a.nick
 		  FROM developer_submissions s JOIN developer_projects p ON p.game=s.project
-		  JOIN developer_builds b ON b.project=s.project AND b.sha512=s.sha512
-		  JOIN accounts a ON a.id=p.owner_id WHERE s.status IN ('review','approved')) s`).Scan(&data)
+		  LEFT JOIN developer_builds b ON b.project=s.project AND b.sha512=s.sha512
+		  JOIN accounts a ON a.id=p.owner_id WHERE s.status='review' OR (s.status='approved' AND
+		   (NOT s.listing_only OR NOT EXISTS(SELECT FROM developer_submissions newer WHERE newer.project=s.project
+		    AND newer.id>s.id AND (newer.status='published' OR newer.listing_only AND newer.status='approved'))))) s`).Scan(&data)
 	case "publish":
 		if !out.Reviewer {
 			return errDenied
@@ -194,12 +232,33 @@ func developerProject(ctx context.Context, tx *sql.Tx, uid int64, in request, ou
 		}
 		err = tx.QueryRowContext(ctx, `UPDATE developer_submissions SET status='approved',reviewer_id=$2,
 		 decided_at=coalesce(decided_at,now()),dispatch_at=now(),workflow_failed=false,workflow_run=NULL
-		 WHERE id=$1 AND (status='review' OR status='approved' AND
+		 WHERE id=$1 AND NOT listing_only AND (status='review' OR status='approved' AND
 		  (workflow_failed OR workflow_run IS NULL AND dispatch_at<now()-interval '5 minutes'))
 		 RETURNING json_build_object('id',id,'game',project,'sha512',sha512,'title',title,'description',description,
 		  'title_en',title_en,'description_en',description_en,'assets',assets,'publisher',
 		  (SELECT a.nick FROM developer_projects p JOIN accounts a ON a.id=p.owner_id WHERE p.game=developer_submissions.project))`,
 			in.Job, uid).Scan(&data)
+		if err == sql.ErrNoRows {
+			return errConflict
+		}
+	case "publishListing":
+		if !out.Reviewer {
+			return errDenied
+		}
+		if os.Getenv("ARCLET_ENV") == "development" || !storePublishingConfigured() {
+			return errPublishUnavailable
+		}
+		// Only the latest approved snapshot can be dispatched. The partial
+		// unique index also prevents a release and listing dispatch racing.
+		err = tx.QueryRowContext(ctx, `UPDATE developer_submissions s SET dispatch_at=now(),workflow_failed=false,workflow_run=NULL
+		 WHERE s.id=$1 AND s.listing_only AND s.status='approved' AND (s.dispatch_at IS NULL OR s.workflow_failed
+		  OR s.workflow_run IS NULL AND s.dispatch_at<now()-interval '5 minutes')
+		 AND NOT EXISTS(SELECT FROM developer_submissions newer WHERE newer.project=s.project AND newer.id>s.id
+		  AND (newer.status='published' OR newer.listing_only AND newer.status='approved'))
+		 AND NOT EXISTS(SELECT FROM developer_submissions open WHERE open.project=s.project AND open.id<>s.id
+		  AND (open.status='review' OR open.status='approved' AND (NOT open.listing_only OR open.dispatch_at IS NOT NULL)))
+		 RETURNING json_build_object('kind','listing','id',s.id,'game',s.project,'title',s.title,'description',s.description,
+		  'title_en',s.title_en,'description_en',s.description_en,'assets',s.assets,'removed_assets',s.removed_assets)`, in.Job).Scan(&data)
 		if err == sql.ErrNoRows {
 			return errConflict
 		}

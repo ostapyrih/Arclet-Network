@@ -9,10 +9,10 @@ import {t} from './language'
 
 type Project = {game:string; title:string; description:string; owned:boolean}
 type Build = {policy:number; sha512:string; version:number; bytes:number; architectures:string; original_release?:boolean}
-type Submission = {id:number; sha512:string; status:'review'|'changes'|'approved'|'published'; comment:string; wasm_registered:boolean|null; workflow_run:number|null; workflow_failed:boolean}
+type Submission = {id:number; sha512:string|null; listing_only:boolean; status:'review'|'changes'|'approved'|'published'; comment:string; dispatch_at:string|null; wasm_registered:boolean|null; workflow_run:number|null; workflow_failed:boolean}
 type Listing = {title_en:string; description_en:string; assets:Record<string,string>}
-type ProjectDetail = Project & Listing & {builds:Build[]; submissions:Submission[]; testers:string[]}
-type Review = Build & Listing & {id:number; project:string; title:string; description:string; nick:string; status:'review'|'approved'; dispatch_at:string|null; workflow_run:number|null; workflow_failed:boolean}
+type ProjectDetail = Project & Listing & {listing_review_allowed:boolean; builds:Build[]; submissions:Submission[]; testers:string[]}
+type Review = (Build & {listing_only:false}|{listing_only:true;removed_assets?:('cover'|'icon')[]}) & Listing & {id:number; project:string; title:string; description:string; nick:string; status:'review'|'approved'; dispatch_at:string|null; workflow_run:number|null; workflow_failed:boolean}
 type Fields = Record<string, string | number>
 
 const projectURL = (game:string) => `/developer/games/${encodeURIComponent(game)}/`
@@ -33,10 +33,11 @@ async function project<T>(action:string, fields:Fields={}, signal?:AbortSignal):
   })
   if(response.status===409) throw Error(action==='submit'
     ?t('Check that the build has a newer version and the listing contains at least two different screenshots.','Перевірте, чи збірка має новішу версію, а сторінка гри містить щонайменше два різні скріншоти.')
+    :action==='submitListing'?t('Refresh the saved listing. A published game and no open review are required.','Оновіть збережений лістинг. Потрібна опублікована гра без активного рев’ю.')
     :t('This action conflicts with the current state. Check the Game ID, fields, or review status.','Ця дія суперечить поточному стану. Перевірте ID гри, поля або стан перевірки.'))
   if(response.status===401||response.status===403) throw Error(t('You do not have access to this action.','У вас немає доступу до цієї дії.'))
-  if(action==='publish'&&response.status===503) throw Error(t('Publishing via GitHub Actions is not configured.','Публікацію через GitHub Actions не налаштовано.'))
-  if(action==='publish'&&response.status===502) throw Error(t('GitHub did not confirm the run. Check Actions; you can retry in 5 minutes.','GitHub не підтвердив запуск. Перевірте Actions; повторити можна за 5 хвилин.'))
+  if((action==='publish'||action==='publishListing')&&response.status===503) throw Error(t('Publishing via GitHub Actions is not configured.','Публікацію через GitHub Actions не налаштовано.'))
+  if((action==='publish'||action==='publishListing')&&response.status===502) throw Error(t('GitHub did not confirm the run. Check Actions; you can retry in 5 minutes.','GitHub не підтвердив запуск. Перевірте Actions; повторити можна за 5 хвилин.'))
   if(!response.ok) throw Error(t('The Developer Console is temporarily unavailable.','Кабінет розробника тимчасово недоступний.'))
   return response.json()
 }
@@ -73,7 +74,13 @@ export function DeveloperProjects({game,analytics}:{game:string;analytics:ReactN
   },[latest,view])
   const screenshotCount=new Set(Object.entries(detail?.assets||{})
     .filter(([slot])=>/^screen[1-6]$/.test(slot)).map(([,image])=>image)).size
-  const publishedBuilds=new Set(detail?.submissions.filter(s=>s.status==='published').map(s=>s.sha512))
+  const publishedBuilds=new Set(detail?.submissions.filter(s=>!s.listing_only&&s.status==='published').map(s=>s.sha512))
+  const reviewOpen=detail?.submissions.some(s=>s.status==='review'||(s.status==='approved'&&(!s.listing_only||!!s.dispatch_at)))
+  const lastListingReview=detail?.submissions.find(s=>s.listing_only)
+  const listingStatus=(s:Submission)=>s.status==='approved'
+    ?s.workflow_failed?t('Publishing failed','Помилка публікації'):s.dispatch_at?submissionStatus.approved
+      :t('Approved · not published','Схвалено · не опубліковано')
+    :submissionStatus[s.status]
   const publishedVersion=detail?.builds.reduce((latest,build)=>
     build.original_release||publishedBuilds.has(build.sha512)?Math.max(latest,build.version):latest,0)??0
   const canSubmit=(build:Build)=>!build.original_release&&build.version>publishedVersion
@@ -295,10 +302,11 @@ export function DeveloperProjects({game,analytics}:{game:string;analytics:ReactN
         item.workflow_run===null&&item.dispatch_at!==null&&Date.now()-Date.parse(item.dispatch_at)>=300_000
       ))
       return <article className="dev-review" key={item.id}>
-      <h3>{item.title_en||item.title} · {version(item.version)}</h3>
-      <p>{item.project} · {item.nick} · {item.architectures}</p>
-      <PolicyLabel flags={item.policy}/>
-      <TestBuild game={item.project} build={item}/>
+      <h3>{item.title_en||item.title} · {item.listing_only?t('Store listing','Сторінка в магазині'):version(item.version)}</h3>
+      <p>{item.project} · {item.nick}{item.listing_only?'':' · '+item.architectures}</p>
+      {item.listing_only
+        ?<p><a href={`/#${encodeURIComponent(item.project)}`}>{t('Compare with the published listing','Порівняти з опублікованою сторінкою')}</a></p>
+        :<><PolicyLabel flags={item.policy}/><TestBuild game={item.project} build={item}/></>}
       <p>{item.description_en||item.description}</p>
       {item.title_en&&item.title&&item.title!==item.title_en&&<p lang="uk">{item.title}</p>}
       {item.description_en&&item.description&&<p lang="uk">{item.description}</p>}
@@ -306,8 +314,12 @@ export function DeveloperProjects({game,analytics}:{game:string;analytics:ReactN
         {Object.entries(assetSlots).map(([slot,label])=>item.assets[slot]&&
           <img key={slot} src={assetURL(item.project,item.assets[slot])} alt={label}/>)}
       </div>
-      <p><a href={buildURL(item.project,item.sha512)}>{t('Download build','Завантажити збірку')}</a></p>
-      <p>{t('Test in Studio:','Тестування у Studio:')} <code>{`./arclet run ${item.project}.arc --test-build`}</code></p>
+      {!item.listing_only&&<>
+        <p><a href={buildURL(item.project,item.sha512)}>{t('Download build','Завантажити збірку')}</a></p>
+        <p>{t('Test in Studio:','Тестування у Studio:')} <code>{`./arclet run ${item.project}.arc --test-build`}</code></p>
+      </>}
+      {item.listing_only&&item.removed_assets?.some(slot=>!item.assets[slot])&&
+        <p>{t('Remove from Store:','Прибрати з магазину:')} {item.removed_assets.filter(slot=>!item.assets[slot]).map(slot=>assetSlots[slot]).join(', ')}</p>}
       {item.status==='review'&&<form onSubmit={event=>{
         event.preventDefault()
         const comment=String(new FormData(event.currentTarget).get('comment'))
@@ -316,13 +328,21 @@ export function DeveloperProjects({game,analytics}:{game:string;analytics:ReactN
         <label>{t('Review feedback','Коментар до перевірки')} <textarea name="comment" maxLength={500} required/></label>
         <button disabled={busy}>{t('Request changes','Запросити зміни')}</button>
       </form>}
-       {approved&&<p>
+       {item.listing_only&&approved&&(!item.dispatch_at||retry)&&<button type="button" disabled={dev||busy}
+         onClick={()=>void perform(async()=>{await project('publishListing',{job:item.id})},t('Listing sent to the Store. The build is unchanged.','Лістинг надіслано в магазин. Збірка не змінюється.'))}>
+         {dev?t('Publish in Production','Публікація лише в Production'):retry?t('Retry listing publication','Повторити публікацію лістингу'):t('Publish listing','Опублікувати лістинг')}
+       </button>}
+       {approved&&(!item.listing_only||!!item.dispatch_at)&&<p>
          {item.workflow_failed?t('Publication failed.','Не вдалося опублікувати.')
            :retry?t('GitHub did not confirm the run.','GitHub не підтвердив запуск.')
            :submissionStatus.approved}{' '}
          <a href={actionsURL(item.workflow_run)}>{t('View GitHub Actions','Переглянути GitHub Actions')}</a>
        </p>}
-       {(!approved||retry)&&<button disabled={dev||busy}
+       {item.listing_only&&item.status==='review'&&<button type="button" disabled={busy}
+         onClick={()=>void perform(async()=>{await project('approveListing',{job:item.id})},t('Listing approved. Nothing was published.','Лістинг схвалено. Опубліковану сторінку не змінено.'))}>
+         {t('Approve listing','Схвалити лістинг')}
+       </button>}
+       {!item.listing_only&&(!approved||retry)&&<button disabled={dev||busy}
          onClick={()=>void perform(async()=>{await project('publish',{job:item.id})},t('Release sent to GitHub Actions.','Випуск надіслано в GitHub Actions.'))}>
          {dev?t('Publish in Production','Публікація лише в Production'):retry?t('Retry publishing','Повторити публікацію'):t('Publish to Store','Опублікувати в магазині')}
        </button>}
@@ -369,7 +389,18 @@ export function DeveloperProjects({game,analytics}:{game:string;analytics:ReactN
       {tab==='services'?<Services game={game} owner={!!entry?.owned}/>:tab==='analytics'?analytics:detail&&<div className="dev-panel">
       {tab==='listing'&&<>
        <h3>{t('Store listing','Сторінка в магазині')}</h3>
-       <p>{t('These changes go live when the next build is reviewed and published.','Зміни з’являться після перевірки й публікації наступної збірки.')}</p>
+       {detail.listing_review_allowed?<>
+         <p>{t('Send saved text and images for review without uploading a build. A reviewer publishes the approved listing separately.','Надішліть збережені тексти й медіа на перевірку без завантаження збірки. Рев’юер публікує схвалений лістинг окремо.')}</p>
+         <button type="button" disabled={busy||reviewOpen||editingText!==undefined||!sdk.config||(filled.length>0&&(screenshotCount<2||screenshotCount!==filled.length))}
+           onClick={()=>void perform(async()=>{await project('submitListing',{game,cursor:sdk.config!.revision})},t('Listing submitted for review.','Лістинг подано на перевірку.'))}>
+           {t('Submit listing for review','Подати лістинг на перевірку')}
+         </button>
+         {reviewOpen&&<p>{t('Another review is already open for this game.','Для цієї гри вже триває перевірка.')}</p>}
+         {filled.length>0&&(screenshotCount<2||screenshotCount!==filled.length)&&<p>
+           {t('Use at least two distinct screenshots, or leave all screenshot slots empty to keep the current gallery.','Додайте щонайменше два різні скріншоти або залиште всі слоти порожніми, щоб не міняти чинну галерею.')}</p>}
+         {lastListingReview&&<p>{t('Listing review','Перевірка лістингу')} #{lastListingReview.id}: {listingStatus(lastListingReview)}
+           {lastListingReview.comment&&` · ${lastListingReview.comment}`}</p>}
+       </>:<p>{t('The first Store release includes a build and its listing.','Перший випуск у магазині включає збірку та лістинг.')}</p>}
       {staleText&&<p role="alert">{t('SDK text changed. Copy your edits before reloading.','SDK змінив текст. Скопіюйте свої правки перед оновленням.')}</p>}
        {sdk.error&&<p role="alert">{sdk.error}</p>}
        <form key={editingText??listingKey} onChange={()=>editText(editingText??listingKey)} className="listing-editor" onSubmit={event=>save(event,true)}>
@@ -426,14 +457,14 @@ export function DeveloperProjects({game,analytics}:{game:string;analytics:ReactN
           {build.original_release&&<a href={`/#${encodeURIComponent(game)}`}>{t('Original Store release','Початковий випуск у магазині')}</a>}
           {publishedBuilds.has(build.sha512)&&<a href={`/#${encodeURIComponent(game)}`}>{t('Published in Store','Опубліковано в магазині')}</a>}
           <a href={buildURL(game,build.sha512)}>{t('Download','Завантажити')}</a>
-          {detail.owned&&canSubmit(build)&&<button disabled={busy||screenshotCount<2||detail.submissions.some(s=>s.status==='review'||s.status==='approved')}
+          {detail.owned&&canSubmit(build)&&<button disabled={busy||screenshotCount<2||reviewOpen}
             onClick={()=>void perform(async()=>{await project('submit',{game,code:build.sha512})},t('Build submitted for review.','Збірку подано на перевірку.'))}>{t('Submit for review','Подати на перевірку')}</button>}
         <TestBuild game={game} build={build} development={dev&&detail.owned}/>
       </div>)}
-       {detail.owned&&detail.submissions.length>0&&<>
+       {detail.owned&&detail.submissions.some(s=>!s.listing_only)&&<>
          <header className="dev-heading"><h3>{t('Review submissions','Заявки на перевірку')}</h3>
            <button className="dev-secondary" onClick={()=>setRevision(n=>n+1)}>{t('Refresh','Оновити')}</button></header>
-        {detail.submissions.map(s=><p key={s.id}>{t('Submission','Заявка')} #{s.id}: {s.status==='approved'&&s.workflow_failed?t('Publishing failed','Помилка публікації'):submissionStatus[s.status]}{s.comment&&` — ${s.comment}`}
+        {detail.submissions.filter(s=>!s.listing_only).map(s=><p key={s.id}>{t('Submission','Заявка')} #{s.id}: {s.status==='approved'&&s.workflow_failed?t('Publishing failed','Помилка публікації'):submissionStatus[s.status]}{s.comment&&` — ${s.comment}`}
           {s.status==='published'&&s.wasm_registered!==null&&` · WASM: ${s.wasm_registered?t('registered','зареєстровано'):t('registration pending','очікує реєстрації')}`}</p>)}
        </>}
        </>}

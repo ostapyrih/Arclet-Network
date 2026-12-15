@@ -121,7 +121,7 @@ func reconcileDeveloperReleases(db *sql.DB) {
 	}
 	sync := func(ctx context.Context) error {
 		var pending bool
-		if err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM developer_submissions WHERE status='approved')`).Scan(&pending); err != nil || !pending {
+		if err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM developer_submissions WHERE status='approved' AND (NOT listing_only OR dispatch_at IS NOT NULL))`).Scan(&pending); err != nil || !pending {
 			return err
 		}
 		data, err := get(ctx, "catalog.json", 512<<10)
@@ -134,20 +134,17 @@ func reconcileDeveloperReleases(db *sql.DB) {
 		}
 		var catalog struct {
 			Games []struct {
-				ID        string
-				BuildHash string `json:"build_sha512"`
-				ReviewID  int64  `json:"review_id"`
+				ID              string
+				BuildHash       string `json:"build_sha512"`
+				ReviewID        int64  `json:"review_id"`
+				ListingReviewID int64  `json:"listing_review_id"`
 			}
 		}
 		if !verifyCatalog(ed25519.PublicKey(root), data, sig) || json.Unmarshal(data, &catalog) != nil {
 			return invalidModule
 		}
 		for _, game := range catalog.Games {
-			if game.ReviewID < 1 || !buildHash.MatchString(game.BuildHash) {
-				continue
-			}
-			if _, err := db.ExecContext(ctx, `UPDATE developer_submissions SET status='published'
-			 WHERE status='approved' AND id=$1 AND project=$2 AND sha512=$3`, game.ReviewID, game.ID, game.BuildHash); err != nil {
+			if err := markCatalogPublication(ctx, db, game.ID, game.BuildHash, game.ReviewID, game.ListingReviewID); err != nil {
 				return err
 			}
 		}
@@ -168,4 +165,22 @@ func reconcileDeveloperReleases(db *sql.DB) {
 		cancel()
 		<-ticker.C
 	}
+}
+
+// Called only after the catalog signature has been verified.
+func markCatalogPublication(ctx context.Context, db interface {
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+}, game, digest string, buildReview, listingReview int64) error {
+	if buildReview > 0 && buildHash.MatchString(digest) {
+		if _, err := db.ExecContext(ctx, `UPDATE developer_submissions SET status='published'
+		 WHERE status='approved' AND NOT listing_only AND id=$1 AND project=$2 AND sha512=$3`, buildReview, game, digest); err != nil {
+			return err
+		}
+	}
+	if listingReview > 0 {
+		_, err := db.ExecContext(ctx, `UPDATE developer_submissions SET status='published'
+		 WHERE status='approved' AND listing_only AND dispatch_at IS NOT NULL AND id=$1 AND project=$2`, listingReview, game)
+		return err
+	}
+	return nil
 }
