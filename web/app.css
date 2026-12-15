@@ -311,3 +311,34 @@ img.cover{aspect-ratio:2/1;object-fit:cover}
 .match-options input[type=checkbox]{width:17px;height:17px}
 .match-options button+button,.match-options small{margin-left:8px}
 .sdk-caps span{font:13px monospace;padding:4px 8px;border-radius:6px;color:#c6eaaa;background:#24332a}
+
+.analytics-timeseries{display:grid;gap:14px;margin:12px 0 20px;min-width:0}
+.analytics-period,.analytics-filters{display:flex;align-items:end;gap:10px 16px;flex-wrap:wrap}
+.analytics-period{justify-content:space-between}
+.analytics-period label,.analytics-filters label{margin:0;color:#c3ccda;font-size:13px}
+.analytics-period select,.analytics-filters select{width:auto;max-width:100%;margin:4px 0 0;padding:7px 10px;font-size:14px}
+.analytics-timeseries small{color:#c3ccda}
+.analytics-card{min-width:0;padding:clamp(14px,3vw,26px)}
+.analytics-card header{display:flex;gap:12px;justify-content:space-between;align-items:start}
+.analytics-card h3{margin:0;font-size:clamp(17px,2.4vw,23px)}
+.analytics-card p{margin:3px 0 0;font-size:14px}
+.analytics-metric{text-align:right;white-space:nowrap;line-height:1.15}
+.analytics-metric strong{display:block;color:#bcfa75;font-size:clamp(24px,4vw,36px);font-variant-numeric:tabular-nums}
+.analytics-filters{margin:14px 0 20px}
+.analytics-graph{display:grid;grid-template-columns:max-content minmax(0,1fr);grid-template-rows:clamp(135px,23vw,182px) auto;gap:7px 9px;min-width:0}
+.analytics-axis{position:relative;min-width:2.5ch;text-align:right;font-size:12px;color:#c3ccda;font-variant-numeric:tabular-nums}
+.analytics-axis span{position:absolute;right:0;transform:translateY(-50%)}
+.analytics-plot{position:relative;cursor:crosshair;touch-action:pan-y}
+.analytics-plot svg{width:100%;height:100%;display:block}
+.analytics-no-data{position:absolute;inset:30% 4% auto;text-align:center;color:#c3ccda;pointer-events:none}
+.analytics-dates{grid-column:2;display:flex;justify-content:space-between;gap:6px;color:#c3ccda;font-size:12px}
+.analytics-readout{display:flex;flex-wrap:wrap;align-items:center;gap:8px 18px;font-size:13px;margin:13px 0 0}
+.analytics-readout>div,.analytics-readout li{display:flex;gap:7px;align-items:center}
+.analytics-readout time{color:#c3ccda}
+.analytics-readout ul{display:flex;flex-wrap:wrap;gap:5px 13px;list-style:none;padding:0;margin:0}
+.analytics-readout li{white-space:nowrap}
+.analytics-dot{width:8px;height:8px;border-radius:50%;display:inline-block}
+@media(max-width:500px){
+ .analytics-card header p,.analytics-card small{font-size:12px}
+ .analytics-period small{align-self:center}
+}

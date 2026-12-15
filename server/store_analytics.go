@@ -9,6 +9,7 @@ import (
 
 type storeMetrics struct {
 	Versions json.RawMessage `json:"versions,omitempty"`
+	Days     json.RawMessage `json:"days,omitempty"`
 	Game     string          `json:"game"`
 	Installs int64           `json:"installs"`
 	Updates  int64           `json:"updates"`
@@ -55,7 +56,47 @@ func storeAnalytics(ctx context.Context, tx *sql.Tx, uid int64, in request, out 
  coalesce(installs,0) installs,coalesce(updates,0) updates FROM
  (SELECT version,count(*) plays,count(seconds) completed,round(avg(seconds)) avg_seconds FROM activity WHERE game=$1 AND created>=$2 AND version IS NOT NULL GROUP BY version) a
  FULL JOIN (SELECT version,sum(installs) installs,sum(updates) updates FROM console_downloads WHERE game=$1 AND day>=$3::text::date GROUP BY version) d USING(version)) t`, in.Game, start30, start30.Format("2006-01-02")).Scan(&b)
+		if err != nil {
+			return err
+		}
 		out.StoreAnalytics[0].Versions = b
+		var days []byte
+		err = tx.QueryRowContext(ctx, storeAnalyticsDays, in.Game, start30.Format("2006-01-02")).Scan(&days)
+		out.StoreAnalytics[0].Days = days
 	}
 	return err
 }
+
+// The game has already passed the owner/publisher check in storeAnalytics.
+// Count each player once per 7-day window, on the version they launched most
+// recently (NULL is retained for older firmware). That makes the stack add up
+// to the same unique-player count as the headline.
+const storeAnalyticsDays = `
+WITH days AS (
+ SELECT $2::date + i AS day FROM generate_series(0,29) AS i
+), last_daily_launch AS (
+ SELECT DISTINCT ON (day,player) (created AT TIME ZONE 'UTC')::date AS day,player,version
+ FROM activity WHERE game=$1 AND player IS NOT NULL
+  AND created >= (($2::date-6)::timestamp AT TIME ZONE 'UTC')
+  AND created < (($2::date+30)::timestamp AT TIME ZONE 'UTC')
+ ORDER BY day,player,created DESC,id DESC
+), weekly_player AS (
+ SELECT DISTINCT ON (point,player) day+i AS point,player,version
+ FROM last_daily_launch CROSS JOIN generate_series(0,6) AS i
+ WHERE day+i >= $2::date AND day+i < $2::date+30
+ ORDER BY point,player,day DESC
+), weekly_versions AS (
+ SELECT point AS day,version,count(*) AS players FROM weekly_player GROUP BY point,version
+), activity_series AS (
+ SELECT day,json_agg(json_build_object('version',version,'players',players) ORDER BY version DESC NULLS LAST) AS players
+ FROM weekly_versions GROUP BY day
+), console_series AS (
+ SELECT day,json_agg(json_build_object('version',version,'installs',installs,'updates',updates) ORDER BY version DESC) AS downloads
+ FROM console_downloads WHERE game=$1 AND day >= $2::date AND day < $2::date+30 GROUP BY day
+)
+SELECT json_agg(json_build_object(
+ 'day',to_char(days.day,'YYYY-MM-DD'),'webInstalls',coalesce(w.installs,0),'webUpdates',coalesce(w.updates,0),
+ 'console',coalesce(c.downloads,'[]'::json),'active',coalesce(a.players,'[]'::json)
+) ORDER BY days.day)
+FROM days LEFT JOIN store_downloads_daily w ON w.game=$1 AND w.day=days.day
+ LEFT JOIN console_series c ON c.day=days.day LEFT JOIN activity_series a ON a.day=days.day`

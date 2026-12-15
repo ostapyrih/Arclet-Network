@@ -1,8 +1,9 @@
 import {useEffect, useState} from 'react'
 import {DeveloperProjects} from './developer-projects'
 import {language,t} from './language'
+import {StoreCharts,type AnalyticsDay} from './store-charts'
 
-type StoreMetrics = {versions?:{version:number;plays:number;completed:number;avg_seconds:number|null;installs:number;updates:number}[];game:string; installs:number; updates:number; active7:number; active30:number}
+type StoreMetrics = {days?:AnalyticsDay[];versions?:{version:number;plays:number;completed:number;avg_seconds:number|null;installs:number;updates:number}[];game:string; installs:number; updates:number; active7:number; active30:number}
 const format=(n:number)=>n.toLocaleString(language)
 
 function Metrics({game:g}:{game:StoreMetrics}){
@@ -10,9 +11,9 @@ function Metrics({game:g}:{game:StoreMetrics}){
     [t('Web Store · 30 days','Вебмагазин · 30 днів'),[t('Installs','Встановлення'),g.installs],[t('Updates','Оновлення'),g.updates]],
     [t('Active players','Активні гравці'),[t('Last 7 days','Останні 7 днів'),g.active7],[t('Last 30 days','Останні 30 днів'),g.active30]]
   ] as const
-  return <><div className="usage-grid">{groups.map(([name,...rows])=>
+  return <>{g.days?.length?<StoreCharts days={g.days} active7={g.active7} active30={g.active30}/>:<div className="usage-grid">{groups.map(([name,...rows])=>
     <section key={name}><h3>{name}</h3><dl>{rows.map(([label,value])=>
-      <div key={label}><dt>{label}</dt><dd>{format(value)}</dd></div>)}</dl></section>)}</div>
+      <div key={label}><dt>{label}</dt><dd>{format(value)}</dd></div>)}</dl></section>)}</div>}
     {!!g.versions?.length&&<section><h3>{t('Console activity by version · 30 days','Активність консолей за версіями · 30 днів')}</h3>
       {g.versions.map(v=><div key={v.version} className="svc-line"><strong>{[v.version>>16,v.version>>8&255,v.version&255].join('.')}</strong>
         <span>{t('Direct installs','Прямі встановлення')} {v.installs}</span><span>{t('Updates','Оновлення')} {v.updates}</span>
@@ -52,8 +53,8 @@ function StoreAnalytics({game}:{game:string}){
          <strong>{g.game}</strong><span>{t('Installs · 30 days','Встановлення · 30 днів')}: {format(g.installs)}</span>
          <span>{t('Active players · 30 days','Активні гравці · 30 днів')}: {format(g.active30)}</span><span>{t('Details','Докладніше')} →</span></a>)}
     {!!data?.length&&<>
-      <p>{t('Installs and updates count confirmed downloads started from the web Store since tracking began. Direct console downloads are reported separately by compatible firmware.','Встановлення й оновлення — підтверджені завантаження з вебмагазину від початку обліку. Сумісні прошивки окремо звітують про прямі завантаження на консолі.')}</p>
-      <p>{t('Active players are unique Arclet IDs with a reported game launch. Offline and hidden activity is not counted. Periods include today and use UTC.','Активні гравці — унікальні Arclet ID, для яких отримано подію запуску гри. Офлайн-запуски й прихована активність не враховуються. Періоди включають поточний день і рахуються за UTC.')}</p>
+      <p>{t('Web and console downloads are reported separately. Only compatible console firmware reports the downloaded game version.','Вебмагазин і консоль звітують про завантаження окремо. Версію завантаженої гри повідомляють лише сумісні прошивки консолі.')}</p>
+      <p>{t('Active players are unique Arclet IDs with a reported game launch. Offline and hidden activity is not counted. In a version breakdown, each player is counted under their latest launch in that 7-day window. Periods include today and use UTC.','Активні гравці — унікальні Arclet ID, для яких отримано подію запуску гри. Офлайн-запуски й прихована активність не враховуються. У розбивці за версіями гравця зараховуємо за останнім запуском у 7-денному вікні. Періоди включають поточний день і рахуються за UTC.')}</p>
     </>}
   </div>
 }

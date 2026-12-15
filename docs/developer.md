@@ -17,12 +17,15 @@ Access is scoped to an account and exact game ID, across all versions.
 Grants include historical aggregates. Revocation takes effect on the next
 request. Project owners also see analytics for their own projects.
 
-**Analytics** groups confirmed Store installs and updates from Companion and
-supported console firmware by version over 30 UTC calendar days. Active players
-are unique Arclet IDs with reported launches over 7 or 30 days including today.
-Hidden launches and launches without a connection are omitted. Average duration
-uses completed reports only. A lost connection or reset may leave a launch
-without duration. Console reports are client supplied.
+**Analytics** charts daily confirmed installs and updates from the past 7 or
+30 UTC calendar days. Console downloads are grouped by version on compatible
+firmware; Companion/web Store downloads do not report the version and have a
+separate source view. The weekly active player chart counts unique Arclet IDs
+with a reported launch in the 7 days ending on each chart date. The version
+breakdown counts each player under their latest launch in that window. Hidden
+and offline launches are omitted, and the current UTC day is partial. Average
+duration uses completed reports only. A lost connection or reset may leave a
+launch without duration. Console reports are client supplied.
 
 **Services** separates UTC monthly usage from current rooms, available session
 policies, public waiting lobbies, collection sizes and unlocked achievement
