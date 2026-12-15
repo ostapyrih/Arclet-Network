@@ -95,7 +95,7 @@ export function DeveloperProjects({game,analytics}:{game:string;analytics:ReactN
         setDev(data.environment==="development")
         setReviewer(Boolean(data.reviewer))
         setProjects(data.developer||[])
-        if(game&&view!=='analytics'&&data.developer?.some(p=>p.game===game)){
+        if(game&&data.developer?.some(p=>p.game===game&&(view!=='analytics'||p.owned))){
           const selected=await project<ProjectDetail>('get',{game},ctrl.signal)
           if(!ctrl.signal.aborted)setDetail(selected.developer)
         }
@@ -212,7 +212,7 @@ export function DeveloperProjects({game,analytics}:{game:string;analytics:ReactN
 
   function allowImageDrop(event:DragEvent,slot:string){
     const files=event.dataTransfer.types.includes('Files')
-    const fixed=slot==='cover'||slot==='icon'
+    const fixed=slot==='cover'
     if (files || dragging.current && !fixed){
       event.preventDefault()
       event.stopPropagation()
@@ -224,11 +224,11 @@ export function DeveloperProjects({game,analytics}:{game:string;analytics:ReactN
   }
 
   function tile(slot:string,index:number){
-    const cover=slot==='cover', icon=slot==='icon', fixed=cover||icon
-    const label=cover?assetSlots.cover:icon?assetSlots.icon:t('Screenshot ','Скріншот ')+(index+1)
+    const cover=slot==='cover', fixed=cover
+    const label=cover?assetSlots.cover:t('Screenshot ','Скріншот ')+(index+1)
     const replaceLabel=t('Replace','Замінити')+' · '+label
     const removeLabel=t('Remove','Видалити')+' · '+label
-    return <figure className={'media-tile'+(cover?' media-banner':'')+(icon?' media-icon-tile':'')+(dropTarget===slot?' media-over':'')} key={slot}
+    return <figure className={'media-tile'+(cover?' media-banner':'')+(dropTarget===slot?' media-over':'')} key={slot}
       onDragOver={event=>allowImageDrop(event,slot)}
       onDragLeave={event=>{
         if(!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget))setDropTarget('')
@@ -243,7 +243,7 @@ export function DeveloperProjects({game,analytics}:{game:string;analytics:ReactN
         if(event.dataTransfer.files.length)uploadImages(Array.from(event.dataTransfer.files),[slot])
         else moveScreen(source,slot)
       }}>
-      <div className={fixed?(icon?'media-preview media-icon-preview':'media-preview'):'media-preview movable'} draggable={!busy&&!fixed}
+      <div className={fixed?'media-preview':'media-preview movable'} draggable={!busy&&!fixed}
         role={fixed?undefined:'group'} aria-label={fixed?undefined:label}
         aria-keyshortcuts={fixed?undefined:'Alt+ArrowLeft Alt+ArrowRight'}
         tabIndex={fixed?undefined:0}
@@ -340,14 +340,32 @@ export function DeveloperProjects({game,analytics}:{game:string;analytics:ReactN
     return <>
       <header className="dev-panel dev-project-heading">
         {home}
-        <h2>{latest?.name.en||latest?.name.uk||entry?.title||game}</h2>
-        {entry&&<p className="dev-id">{game} · {entry.owned?t('Project owner','Власник проєкту'):t('Tester','Тестувальник')}</p>}
+        <div className="dev-project-identity">
+          {entry?.owned&&detail&&<div className="dev-game-icon">
+            <Dropzone busy={busy} title={detail.assets.icon
+              ?t('Replace · Game icon','Замінити · Іконка гри'):t('Add game icon','Додати іконку гри')}
+              onFiles={files=>uploadImages(files,['icon'])}
+              icon={detail.assets.icon
+                ?<img src={assetURL(game,detail.assets.icon)} alt="" draggable={false}/>
+                :<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>}/>
+            {detail.assets.icon&&<button type="button" className="dev-remove-icon" disabled={busy}
+              aria-label={t('Remove · Game icon','Видалити · Іконка гри')} title={t('Remove · Game icon','Видалити · Іконка гри')}
+              onClick={()=>{
+                if(confirm(t('Remove this image?','Видалити це зображення?')))changeImages(async()=>{await project('removeAsset',{game,code:'icon'})})
+              }}><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></svg></button>}
+          </div>}
+          <div className="dev-project-name">
+            <h2>{latest?.name.en||latest?.name.uk||entry?.title||game}</h2>
+            {entry&&<p className="dev-id">{game} · {entry.owned?t('Project owner','Власник проєкту'):t('Tester','Тестувальник')}</p>}
+          </div>
+        </div>
         {(entry||!detail)&&<nav className="dev-nav" aria-label={t('Project sections','Розділи проєкту')}>
           {tabs.map(([id,label])=><a key={id} href={projectURL(game)+(id==='builds'?'':`?view=${id}`)}
             aria-current={tab===id?'page':undefined}>{label}</a>)}
         </nav>}
       </header>
       {status}
+      {progress&&<p className="dev-notice" role="status">{progress}</p>}
       {tab==='services'?<Services game={game} owner={!!entry?.owned}/>:tab==='analytics'?analytics:detail&&<div className="dev-panel">
       {tab==='listing'&&<>
        <h3>{t('Store listing','Сторінка в магазині')}</h3>
@@ -364,16 +382,10 @@ export function DeveloperProjects({game,analytics}:{game:string;analytics:ReactN
         <h3>{t('Listing media','Медіа лістингу')}</h3>
         <small>PNG / JPEG · 2048 × 2048 px · 1 {t('MiB','МіБ')}</small>
       </div>
-      {progress&&<p role="status">{progress}</p>}
       <div className="media-manager">
         <section className="media-cover"><h4>{assetSlots.cover}</h4>
           {detail.assets.cover?tile('cover',0):<Dropzone busy={busy} title={t('Drop cover here','Перетягніть обкладинку')}
             hint={t('One image','Одне зображення')} onFiles={files=>uploadImages(files,['cover'])}/>}
-        </section>
-        <section className="media-icon"><h4>{assetSlots.icon}</h4>
-          <p>{t('Optional square icon for game tiles in the launcher and web Store. PNG or JPEG up to 1 MiB; published as a 16×16 pixel image.','Необов’язкова квадратна іконка для плиток гри в лаунчері та вебмагазині. PNG або JPEG до 1 МіБ; публікується як зображення 16×16 пікселів.')}</p>
-          {detail.assets.icon?tile('icon',0):<Dropzone busy={busy} title={t('Drop icon here','Перетягніть іконку')}
-            hint={t('Square PNG or JPEG up to 1 MiB','Квадратний PNG або JPEG до 1 МіБ')} onFiles={files=>uploadImages(files,['icon'])}/>}
         </section>
         <section><h4>{t('Screenshots','Скріншоти')} · {filled.length}/6</h4>
           <p>{t('Add 2–6 different screenshots. Drag to reorder. Drop a file on an image to replace it.','Додайте 2–6 різних скріншотів. Перетягуйте їх, щоб змінити порядок. Щоб замінити зображення, перетягніть на нього файл.')}</p>

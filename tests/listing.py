@@ -36,10 +36,14 @@ with sync_playwright() as pw:
         for width in [1280,360]:
             page.set_viewport_size(dict(width=width,height=920))
             assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+            icon_box = page.locator('.dev-project-heading .dev-game-icon').bounding_box()
+            title_box = page.locator('.dev-project-heading h2').bounding_box()
+            assert icon_box['x'] + icon_box['width'] <= title_box['x']
+            assert icon_box['y'] < title_box['y'] + title_box['height']
             if os.getenv('ARCLET_SCREENSHOTS'):
                 page.screenshot(path=f'/tmp/editor-{view}{width}.png',full_page=True)
         if view=='builds':
-            page.locator('.file-drop').evaluate("""button=>{
+            page.locator('input[accept=".arc"] + button.file-drop').evaluate("""button=>{
               const dt=new DataTransfer()
               dt.items.add(new File(['build'],'demo.arc'))
               button.dispatchEvent(new DragEvent('drop',{dataTransfer:dt,bubbles:true}))
@@ -60,7 +64,8 @@ with sync_playwright() as pw:
     expect(body).to_have_value('Unsaved text')
     banner = page.locator('.media-cover img')
     expect(banner).to_have_attribute('src',f'/api/v1/developer/assets/{game}/{cover}')
-    expect(page.locator('.media-icon img')).to_have_attribute('src',f'/api/v1/developer/assets/{game}/{icon}')
+    expect(page.locator('.dev-project-heading .dev-game-icon img')).to_have_attribute('src',f'/api/v1/developer/assets/{game}/{icon}')
+    expect(page.locator('.media-manager .media-icon')).to_have_count(0)
     first = page.locator('.media-grid .media-preview').first
     assert banner.bounding_box()['y'] < first.bounding_box()['y']
     expect(page.locator('.media-grid .media-actions button')).to_have_count(4)
@@ -109,5 +114,22 @@ with sync_playwright() as pw:
     expect(images).to_have_count(2)
     expect(images.nth(1)).to_have_attribute('src',f'/api/v1/developer/assets/{game}/{b}')
     expect(banner).to_be_visible()
+    game_icon = page.locator('.dev-game-icon')
+    remove_icon = page.get_by_role('button',name='Видалити · Іконка гри')
+    expect(remove_icon).to_have_css('opacity','0')
+    game_icon.hover()
+    expect(remove_icon).to_have_css('opacity','1')
+    icon_box, remove_box = game_icon.bounding_box(), remove_icon.bounding_box()
+    assert remove_box['x'] > icon_box['x'] + icon_box['width']/2
+    assert remove_box['y'] < icon_box['y'] + icon_box['height']/2
+    banner.hover()
+    expect(remove_icon).to_have_css('opacity','0')
+    page.keyboard.press('Tab')
+    page.get_by_role('button',name='Замінити · Іконка гри').focus()
+    expect(remove_icon).to_have_css('opacity','1')
+    page.once('dialog',lambda dialog:dialog.accept())
+    remove_icon.click()
+    expect(page.get_by_role('button',name='Додати іконку гри')).to_be_visible()
+    expect(page.locator('.dev-game-icon img')).to_have_count(0)
     browser.close()
 print('ok   bilingual draft switch and save, icon preview and upload, drop, multi-select, persistent screenshot order, responsive layout')
