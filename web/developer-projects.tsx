@@ -72,6 +72,10 @@ export function DeveloperProjects({game,analytics}:{game:string;analytics:ReactN
   },[latest,view])
   const screenshotCount=new Set(Object.entries(detail?.assets||{})
     .filter(([slot])=>/^screen[1-6]$/.test(slot)).map(([,image])=>image)).size
+  const publishedBuilds=new Set(detail?.submissions.filter(s=>s.status==='published').map(s=>s.sha512))
+  const publishedVersion=detail?.builds.reduce((latest,build)=>
+    build.original_release||publishedBuilds.has(build.sha512)?Math.max(latest,build.version):latest,0)??0
+  const canSubmit=(build:Build)=>!build.original_release&&build.version>publishedVersion
 
   useEffect(()=>{
     const ctrl=new AbortController()
@@ -393,15 +397,16 @@ export function DeveloperProjects({game,analytics}:{game:string;analytics:ReactN
         <code>{`./arclet run ${game}.arc --test-build`}</code>
       </details>
        {!detail.builds.length&&<p>{t('No builds yet.','Збірок ще немає.')}</p>}
-       {detail.owned&&detail.builds.some(build=>!build.original_release)&&screenshotCount<2&&
+        {detail.owned&&detail.builds.some(canSubmit)&&screenshotCount<2&&
          <p><a href={`${projectURL(game)}?view=listing`}>{t('Add at least two different screenshots in Store listing before submitting.','Перед поданням додайте щонайменше два різні скріншоти на вкладці «Сторінка в магазині».')}</a></p>}
       {detail.builds.map(build=><div className="usage-game dev-build" key={build.sha512}>
         <strong>{version(build.version)}</strong><span>{build.architectures}</span>
         <span>{Math.ceil(build.bytes/1024)} KiB</span><code title={build.sha512}>{build.sha512.slice(0,12)}</code>
         <PolicyLabel flags={build.policy}/>
-         {build.original_release&&<a href={`/#${encodeURIComponent(game)}`}>{t('Original Store release','Початковий випуск у магазині')}</a>}
-         <a href={buildURL(game,build.sha512)}>{t('Download','Завантажити')}</a>
-         {detail.owned&&!build.original_release&&<button disabled={busy||screenshotCount<2||detail.submissions.some(s=>s.status==='review'||s.status==='approved')}
+          {build.original_release&&<a href={`/#${encodeURIComponent(game)}`}>{t('Original Store release','Початковий випуск у магазині')}</a>}
+          {publishedBuilds.has(build.sha512)&&<a href={`/#${encodeURIComponent(game)}`}>{t('Published in Store','Опубліковано в магазині')}</a>}
+          <a href={buildURL(game,build.sha512)}>{t('Download','Завантажити')}</a>
+          {detail.owned&&canSubmit(build)&&<button disabled={busy||screenshotCount<2||detail.submissions.some(s=>s.status==='review'||s.status==='approved')}
             onClick={()=>void perform(async()=>{await project('submit',{game,code:build.sha512})},t('Build submitted for review.','Збірку подано на перевірку.'))}>{t('Submit for review','Подати на перевірку')}</button>}
         <TestBuild game={game} build={build} development={dev&&detail.owned}/>
       </div>)}
