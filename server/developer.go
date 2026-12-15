@@ -34,7 +34,8 @@ const listingHasChanges = `CASE WHEN baseline.id IS NOT NULL THEN
     coalesce(nullif(p.description,''),p.description_en),coalesce(nullif(p.description_en,''),p.description))
    IS DISTINCT FROM (legacy->>'name',legacy->>'name',legacy->>'uk',legacy->>'en')
    OR p.genre IS DISTINCT FROM (legacy->>'genre')
-   OR p.assets <> '{}'::jsonb OR (legacy->>'cover')::boolean AND 'cover'=ANY(p.listing_removed_assets))
+   OR p.assets <> '{}'::jsonb OR (legacy->>'cover')::boolean AND 'cover'=ANY(p.listing_removed_assets)
+   OR (legacy->>'icon')::boolean AND 'icon'=ANY(p.listing_removed_assets))
  END`
 
 // These two bundled releases originally shipped without a Network submission
@@ -42,9 +43,9 @@ const listingHasChanges = `CASE WHEN baseline.id IS NOT NULL THEN
 func legacyListingBaseline(game string) string {
 	switch game {
 	case "ardubreakout":
-		return `{"name":"ArduBreakout","genre":"arcade","en":"Break every brick with the ball and the paddle. High scores are kept.","uk":"Розбий усі цеглинки м'ячем і ракеткою. Рекорди зберігаються.","cover":true}`
+		return `{"name":"ArduBreakout","genre":"arcade","en":"Break every brick with the ball and the paddle. High scores are kept.","uk":"Розбий усі цеглинки м'ячем і ракеткою. Рекорди зберігаються.","cover":true,"icon":true}`
 	case "arduventure":
-		return `{"name":"Arduventure","genre":"rpg","en":"Free, unofficial native Arclet port of the complete Arduventure 1.0.1 action RPG by TEAM a.r.g. Explore the world, talk to its people, fight monsters, find items and level up.","uk":"Безкоштовний неофіційний порт повної рольової пригоди Arduventure 1.0.1 від TEAM a.r.g. для Arclet. Досліджуй світ, спілкуйся з його мешканцями, бийся з монстрами, знаходь предмети й підвищуй рівень.","cover":false}`
+		return `{"name":"Arduventure","genre":"rpg","en":"Free, unofficial native Arclet port of the complete Arduventure 1.0.1 action RPG by TEAM a.r.g. Explore the world, talk to its people, fight monsters, find items and level up.","uk":"Безкоштовний неофіційний порт повної рольової пригоди Arduventure 1.0.1 від TEAM a.r.g. для Arclet. Досліджуй світ, спілкуйся з його мешканцями, бийся з монстрами, знаходь предмети й підвищуй рівень.","cover":false,"icon":true}`
 	default:
 		return "null"
 	}
@@ -92,7 +93,7 @@ func developerProject(ctx context.Context, tx *sql.Tx, uid int64, in request, ou
 		   SELECT FROM developer_submissions released WHERE released.project=p.game
 		   AND NOT released.listing_only AND released.status='published')),
 		 'listing_has_changes',owner_id=$2 AND (`+listingHasChanges+`),
-		 'listing_revision',p.services_revision,
+		 'listing_revision',p.services_revision,'icon_removed',owner_id=$2 AND 'icon'=ANY(p.listing_removed_assets),
 		 'testers',CASE WHEN owner_id=$2 THEN COALESCE((SELECT json_agg(a.nick ORDER BY a.nick)
 		   FROM developer_testers t JOIN accounts a ON a.id=t.account_id WHERE t.project=p.game),'[]') ELSE '[]' END,
 		 'builds',COALESCE((SELECT json_agg(b ORDER BY b.created_at DESC) FROM

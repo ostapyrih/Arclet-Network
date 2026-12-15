@@ -1,35 +1,31 @@
 export const storeBase='https://ostapyrih.github.io/Arclet-Store/'
 
-const iconCache=new Map<string,string|null>()
+type IconPath={fill:string,d:string}
+const iconCache=new Map<string,IconPath[]>()
 
-// Decode the catalog's optional 16x16 RGB332 base64 icon into a scalable image.
-export function iconURL(base64?:string){
- if(!base64)return undefined
+// Paint the catalog's RGB332 pixels in inline SVG. No data: image URL,
+// so production can keep its existing image Content Security Policy.
+export function iconPaths(base64?:string){
+ if(!base64||base64.length<342||base64.length>344)return undefined
  const cached=iconCache.get(base64)
- if(cached!==undefined)return cached??undefined
- let url:string|undefined
+ if(cached)return cached
  try{
   const raw=atob(base64)
-  if(raw.length!==256)throw Error('invalid icon length')
-  const canvas=document.createElement('canvas')
-  canvas.width=16; canvas.height=16
-  const context=canvas.getContext('2d')
-  if(!context)throw Error('canvas unavailable')
-  const pixels=context.createImageData(16,16)
+  if(raw.length!==256)return undefined
+  const paths=new Map<number,string>()
   for(let i=0;i<256;i++){
    const value=raw.charCodeAt(i)
-   pixels.data[i*4]=value&0xe0
-   pixels.data[i*4+1]=(value&0x1c)<<3
-   pixels.data[i*4+2]=(value&3)<<6
-   pixels.data[i*4+3]=255
+   paths.set(value,(paths.get(value)??'')+`M${i%16} ${i>>4}h1v1h-1z`)
   }
-  context.putImageData(pixels,0,0)
-  url=canvas.toDataURL('image/png')
+  const pixels=Array.from(paths,([value,d])=>({
+   fill:`rgb(${value&0xe0} ${(value&0x1c)<<3} ${(value&3)<<6})`,d
+  }))
+  if(iconCache.size>=128)iconCache.clear()
+  iconCache.set(base64,pixels)
+  return pixels
  }catch{
-  url=undefined
+  return undefined
  }
- iconCache.set(base64,url??null)
- return url
 }
 
 export function mediaURL(path?:string){

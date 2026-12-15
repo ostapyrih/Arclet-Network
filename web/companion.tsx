@@ -5,7 +5,7 @@ import {Cover,GameIcon} from './cover'
 import {ScreenshotGallery} from './screenshot-gallery'
 import {useEffect,useState,useRef} from 'react'
 import {localized,t} from './language'
-import {iconURL,mediaURL,screenshotURLs,storeBase as base} from './store-media'
+import {iconPaths,mediaURL,screenshotURLs,storeBase as base} from './store-media'
 
 type Job={id:number,operation:string,state:string,game:string,title?:string,nick:string,detail:string}
 type Device={number:number,name?:string,owner:boolean,online:boolean,firmware:string,free:number,games:Record<string,number>,titles?:Record<string,string>,queue:Job[]}
@@ -16,7 +16,7 @@ type Game={
 }
 function gameCover(g:Game){
  const src=mediaURL(g.cover)
- if(iconURL(g.icon_base64))return <div key={g.icon_base64} className="icon-art"><GameIcon icon={g.icon_base64}/></div>
+ if(iconPaths(g.icon_base64))return <div key={g.icon_base64} className="icon-art"><GameIcon icon={g.icon_base64}/></div>
  return <Cover key={src} src={src}/>
 }
 const labels:Record<string,string>={test:t('Private test','Приватний тест'),import:t('Import Java ME','Імпорт Java ME'),pending:t('Awaiting owner approval','Очікує підтвердження власника'),queued:t('Queued','У черзі'),running:t('In progress','Виконується'),install:t('Install','Встановити'),remove:t('Uninstall','Видалити'),update:t('Update','Оновити')}
@@ -220,7 +220,7 @@ export function Companion({nick,shop=false}:{nick?:string,shop?:boolean}){
  }
  function banner(g:Game,full=false){
   const cover=full?mediaURL(g.cover):undefined
-  const showIcon=full&&!!iconURL(g.icon_base64)
+  const showIcon=full&&!!iconPaths(g.icon_base64)
   const noCover=showIcon&&!cover
   return <div className={'banner'+(full?' product-banner':'')+(noCover?' product-banner-no-cover':'')}>
     {full?(noCover?null:<Cover key={cover} src={cover}/>):gameCover(g)}

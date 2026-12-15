@@ -1,3 +1,5 @@
+import {GameIcon} from './cover'
+import {iconPaths,storeBase} from './store-media'
 import {Dropdown} from './dropdown'
 import {genreLabel,isStoreGenre,storeGenres} from './store-genres'
 import {Capabilities} from './project-settings'
@@ -13,7 +15,7 @@ type Project = {game:string; title:string; description:string; owned:boolean}
 type Build = {policy:number; sha512:string; version:number; bytes:number; architectures:string; original_release?:boolean}
 type Submission = {id:number; sha512:string|null; listing_only:boolean; status:'review'|'changes'|'approved'|'published'; comment:string; dispatch_at:string|null; wasm_registered:boolean|null; workflow_run:number|null; workflow_failed:boolean}
 type Listing = {genre?:string|null; title_en:string; description_en:string; assets:Record<string,string>}
-type ProjectDetail = Project & Listing & {listing_review_allowed:boolean; listing_has_changes:boolean; listing_revision:number; builds:Build[]; submissions:Submission[]; testers:string[]}
+type ProjectDetail = Project & Listing & {icon_removed?:boolean; listing_review_allowed:boolean; listing_has_changes:boolean; listing_revision:number; builds:Build[]; submissions:Submission[]; testers:string[]}
 type Review = (Build & {listing_only:false}|{listing_only:true;removed_assets?:('cover'|'icon')[]}) & Listing & {id:number; project:string; title:string; description:string; nick:string; status:'review'|'approved'; dispatch_at:string|null; workflow_run:number|null; workflow_failed:boolean}
 type Fields = Record<string, string | number>
 
@@ -47,6 +49,7 @@ async function project<T>(action:string, fields:Fields={}, signal?:AbortSignal):
 export function DeveloperProjects({game,analytics}:{game:string;analytics:ReactNode}) {
   const [dev,setDev]=useState(false)
   const [detail,setDetail]=useState<ProjectDetail>()
+  const [publishedIcon,setPublishedIcon]=useState<{game:string;icon:string}>()
   const [projects,setProjects]=useState<Project[]>([])
   const [queue,setQueue]=useState<Review[]>([])
   const [reviewer,setReviewer]=useState(false)
@@ -83,6 +86,18 @@ export function DeveloperProjects({game,analytics}:{game:string;analytics:ReactN
   const publishedBuilds=new Set(detail?.submissions.filter(s=>!s.listing_only&&s.status==='published').map(s=>s.sha512))
   const reviewOpen=detail?.submissions.some(s=>s.status==='review'||(s.status==='approved'&&(!s.listing_only||!!s.dispatch_at)))
   const lastListingReview=detail?.submissions.find(s=>s.listing_only)
+  const catalogIcon=publishedIcon?.game===game&&!detail?.icon_removed?publishedIcon.icon:undefined
+  useEffect(()=>{
+    if(!game||!detail?.owned||!detail.listing_review_allowed)return
+    const ctrl=new AbortController()
+    fetch(storeBase+'catalog.json',{credentials:'omit',signal:ctrl.signal})
+      .then(r=>r.ok?r.json():undefined)
+      .then(data=>{
+        const icon=data?.games?.find((entry:{id:string;kind?:string;icon_base64?:string})=>entry.id===game&&entry.kind!=='system')?.icon_base64
+        if(!ctrl.signal.aborted&&typeof icon==='string'&&iconPaths(icon))setPublishedIcon({game,icon})
+      }).catch(()=>{})
+    return()=>ctrl.abort()
+  },[game,detail?.owned,detail?.listing_review_allowed])
   const listingStatus=(s:Submission)=>s.status==='approved'
     ?s.workflow_failed?t('Publishing failed','Помилка публікації'):s.dispatch_at?submissionStatus.approved
       :t('Approved · not published','Схвалено · не опубліковано')
@@ -193,8 +208,8 @@ export function DeveloperProjects({game,analytics}:{game:string;analytics:ReactN
       finally{
         setProgress('')
         const result=await project<ProjectDetail>('get',{game})
-        await sdk.reload()
         if(result.developer)setDetail(result.developer)
+        await sdk.reload()
       }
     },t('Images saved.','Зображення збережено.'))
   }
@@ -370,13 +385,13 @@ export function DeveloperProjects({game,analytics}:{game:string;analytics:ReactN
         {home}
         <div className="dev-project-identity">
           {entry?.owned&&detail&&<div className="dev-game-icon">
-            <Dropzone busy={busy} title={detail.assets.icon
+            <Dropzone busy={busy} title={detail.assets.icon||catalogIcon
               ?t('Replace · Game icon','Замінити · Іконка гри'):t('Add game icon','Додати іконку гри')}
               onFiles={files=>uploadImages(files,['icon'])}
               icon={detail.assets.icon
                 ?<img src={assetURL(game,detail.assets.icon)} alt="" draggable={false}/>
-                :<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>}/>
-            {detail.assets.icon&&<button type="button" className="dev-remove-icon" disabled={busy}
+                :catalogIcon?<GameIcon icon={catalogIcon}/>:<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>}/>
+            {(detail.assets.icon||catalogIcon)&&<button type="button" className="dev-remove-icon" disabled={busy}
               aria-label={t('Remove · Game icon','Видалити · Іконка гри')} title={t('Remove · Game icon','Видалити · Іконка гри')}
               onClick={()=>{
                 if(confirm(t('Remove this image?','Видалити це зображення?')))changeImages(async()=>{await project('removeAsset',{game,code:'icon'})})

@@ -75,6 +75,14 @@ func TestDeveloperListingReview(t *testing.T) {
 	hasChanges(legacy, true)
 	exec(`UPDATE developer_projects SET assets='{}' WHERE game=$1`, legacy)
 	hasChanges(legacy, false)
+	call(owner, request{Action: "removeAsset", Game: legacy, Code: "icon"}, nil)
+	hasChanges(legacy, true)
+	var removed struct {
+		IconRemoved bool `json:"icon_removed"`
+	}
+	if err := json.Unmarshal(call(owner, request{Action: "get", Game: legacy}, nil).Developer, &removed); err != nil || !removed.IconRemoved {
+		t.Fatalf("removed published icon should not return in the draft: %+v (%v)", removed, err)
+	}
 	hasChanges(game, false)
 	submit := request{Action: "submitListing", Game: game, Cursor: 5}
 	call(owner, submit, errConflict) // A first release still needs a binary.

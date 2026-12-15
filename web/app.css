@@ -243,8 +243,8 @@ body:has(.screenshot-viewer[open]){overflow:hidden}
 .developer .dev-game-icon button.file-drop.compact{display:grid;place-items:center;width:52px;height:52px;padding:0;
   overflow:hidden;border:1px dashed #66768e;border-radius:10px;background:#121720;color:#bcfa75}
 .developer .dev-game-icon button.file-drop:is(:hover,.over,:focus-visible){border-color:#bcfa75;background:#203127}
-.dev-game-icon img{width:50px;height:50px;object-fit:contain;image-rendering:pixelated}
-.dev-game-icon svg,.dev-remove-icon svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round}
+.dev-game-icon img,.dev-game-icon .game-icon{width:50px;height:50px;object-fit:contain;image-rendering:pixelated}
+.dev-game-icon svg:not(.game-icon){width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round}
 .developer button.dev-remove-icon:not(.link){position:absolute;inset:-5px -5px auto auto;display:grid;place-items:center;
   width:24px;height:24px;margin:0;padding:0;border:1px solid #536176;border-radius:7px;background:#1b2029;color:#eef3fb;
   opacity:0;pointer-events:none}
