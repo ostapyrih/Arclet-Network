@@ -35,6 +35,13 @@ reloading. Keep the database and API ports private. Check the public endpoint.
 
     curl -fsS https://arclet.ostapyrih.com/api/v1/status
 
+## GitHub Actions deployment
+
+[Network image](.github/workflows/network-image.yml) builds and publishes the
+tested Go/web image for Linux AMD64 and ARM64 to GHCR. Production deployment is
+opt-in and uses the exact image digest, not a mutable tag. See the
+[server setup runbook](docs/image-deploy.md) before enabling it.
+
 ## Protocol v1
 
 GET /healthz returns 204 while the process runs. GET /api/v1/status returns

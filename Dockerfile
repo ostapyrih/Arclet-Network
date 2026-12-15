@@ -1,15 +1,16 @@
-FROM node:24-alpine AS web
+FROM --platform=$BUILDPLATFORM node:24-alpine AS web
 WORKDIR /ui
 COPY web/package*.json ./
 RUN --mount=type=secret,id=ca if [ -f /run/secrets/ca ]; then export NODE_EXTRA_CA_CERTS=/run/secrets/ca; fi; npm ci --no-audit --no-fund
 COPY web/ ./
 RUN npm run build && cp index.html dist/ && cp -r java dist/
-FROM golang:1.25-alpine AS build
+FROM --platform=$BUILDPLATFORM golang:1.25-alpine AS build
 WORKDIR /src
 COPY go.* ./
 RUN --mount=type=secret,id=ca if [ -f /run/secrets/ca ]; then export SSL_CERT_FILE=/run/secrets/ca; fi; go mod download
 COPY server ./server
-RUN CGO_ENABLED=0 go test ./... && CGO_ENABLED=0 go build -trimpath -o /arclet ./server
+ARG TARGETOS TARGETARCH
+RUN CGO_ENABLED=0 go test ./... && CGO_ENABLED=0 GOOS="$TARGETOS" GOARCH="$TARGETARCH" go build -trimpath -o /arclet ./server
 FROM scratch
 COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 COPY --from=web --chown=65532:65532 /ui/dist /web

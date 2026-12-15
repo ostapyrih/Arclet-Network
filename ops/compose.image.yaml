@@ -1,0 +1,7 @@
+services:
+  migrate:
+    image: ${ARCLET_NETWORK_IMAGE:?Set a pinned Network image}
+    pull_policy: never
+  api:
+    image: ${ARCLET_NETWORK_IMAGE:?Set a pinned Network image}
+    pull_policy: never
