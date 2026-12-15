@@ -11,7 +11,10 @@ restricted SSH key to an existing production Compose project.
 1. Locate the **existing** Arclet Network Compose directory and the actual
    Compose project name (use the `com.docker.compose.project` label of the
    running API container). Keep its `.env`, PostgreSQL volume and proxy
-   settings. Never guess a new project name for a live upgrade.
+   settings. If the live project uses `compose.override.yaml`, it is read after
+   `compose.yaml` and before the image-only layer. The updater refuses to run
+   if the active container's Compose file list does not match that order.
+   Never guess a new project name for a live upgrade.
 2. Install `ops/deploy-image.sh` as `/usr/local/sbin/arclet-network-deploy`
    (root-owned, mode 0755), and `ops/compose.image.yaml` as
    `/etc/arclet-network/compose.image.yaml` (root-owned, mode 0644).

@@ -21,11 +21,23 @@ exec 9>/run/lock/arclet-network-deploy.lock
 flock -w 60 9
 
 export ARCLET_NETWORK_IMAGE="$candidate"
+files=(-f "$PROJECT_DIR/compose.yaml")
+current_files="$PROJECT_DIR/compose.yaml"
+if [[ -f "$PROJECT_DIR/compose.override.yaml" ]]; then
+  files+=(-f "$PROJECT_DIR/compose.override.yaml")
+  current_files+=",$PROJECT_DIR/compose.override.yaml"
+fi
+image_override=/etc/arclet-network/compose.image.yaml
 compose=(docker compose --project-directory "$PROJECT_DIR" --project-name "$PROJECT_NAME"
-  --env-file "$PROJECT_DIR/.env" -f "$PROJECT_DIR/compose.yaml" -f /etc/arclet-network/compose.image.yaml)
+  --env-file "$PROJECT_DIR/.env" "${files[@]}" -f "$image_override")
 api=$("${compose[@]}" ps -q api)
 db=$("${compose[@]}" ps -q db)
 [[ -n "$api" && -n "$db" ]] || { echo 'No running API and PostgreSQL in the configured Compose project.' >&2; exit 1; }
+live_files=$(docker inspect --format '{{index .Config.Labels "com.docker.compose.project.config_files"}}' "$api")
+if [[ "$live_files" != "$current_files" && "$live_files" != "$current_files,$image_override" ]]; then
+  echo 'The live Compose file list differs; refusing to replace the API.' >&2
+  exit 1
+fi
 previous=$(docker inspect --format '{{.Image}}' "$api")
 docker pull "$candidate"
 next=$(docker image inspect --format '{{.Id}}' "$candidate")
