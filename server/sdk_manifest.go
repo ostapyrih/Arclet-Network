@@ -180,14 +180,23 @@ func validSDKManifest(raw json.RawMessage) bool {
 	return true
 }
 
+func validListingGenre(genre string) bool {
+	switch genre {
+	case "action", "adventure", "arcade", "puzzle", "platformer", "rpg", "racing", "simulation", "sports", "strategy", "other":
+		return true
+	}
+	return false
+}
+
 type sdkListing struct {
+	Genre       *string           `json:"genre,omitempty"`
 	Name        map[string]string `json:"name"`
 	Description map[string]string `json:"description"`
 	Assets      map[string]string `json:"assets"`
 }
 
 func (l *sdkListing) valid() bool {
-	if l.Assets == nil || strings.TrimSpace(l.Name["en"]+l.Name["uk"]) == "" {
+	if l.Genre != nil && !validListingGenre(*l.Genre) || l.Assets == nil || strings.TrimSpace(l.Name["en"]+l.Name["uk"]) == "" {
 		return false
 	}
 	for k, v := range l.Name {

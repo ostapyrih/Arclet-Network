@@ -55,15 +55,52 @@ func TestDeveloperListingReview(t *testing.T) {
 		}
 		return out
 	}
+	hasChanges := func(game string, want bool) {
+		t.Helper()
+		details := call(owner, request{Action: "get", Game: game}, nil)
+		var detail struct {
+			ListingHasChanges bool `json:"listing_has_changes"`
+		}
+		if err := json.Unmarshal(details.Developer, &detail); err != nil || detail.ListingHasChanges != want {
+			t.Fatalf("listing_has_changes = %t, want %t (%v): %s", detail.ListingHasChanges, want, err, details.Developer)
+		}
+	}
+	legacy := "ardubreakout"
+	exec(`INSERT INTO developer_projects(game,owner_id,title,description,title_en,description_en,genre)
+	 SELECT $1,$2,data->>'name',data->>'uk',data->>'name',data->>'en',data->>'genre' FROM (SELECT $3::jsonb AS data) original`,
+		legacy, owner, legacyListingBaseline(legacy))
+	hasChanges(legacy, false)
+	call(owner, request{Action: "submitListing", Game: legacy}, errConflict)
+	exec(`UPDATE developer_projects SET assets=jsonb_build_object('icon',$2::text) WHERE game=$1`, legacy, icon)
+	hasChanges(legacy, true)
+	exec(`UPDATE developer_projects SET assets='{}' WHERE game=$1`, legacy)
+	hasChanges(legacy, false)
+	hasChanges(game, false)
 	submit := request{Action: "submitListing", Game: game, Cursor: 5}
 	call(owner, submit, errConflict) // A first release still needs a binary.
 	exec(`INSERT INTO developer_builds(project,sha512,version,bytes,architectures) VALUES($1,$2,256,99,'ESP32')`, game, digest)
-	exec(`INSERT INTO developer_submissions(project,sha512,title,description,title_en,description_en,assets,status)
-	 VALUES($1,$2,'','','A game','','{}','published')`, game, digest)
+	exec(`INSERT INTO developer_submissions(project,sha512,title,description,title_en,description_en,assets,status,genre)
+	 VALUES($1,$2,'','','A game','Before review',jsonb_build_object('icon',$3::text),'published',NULL)`, game, digest, icon)
+	hasChanges(game, false)
+	call(owner, submit, errConflict)
+	exec(`UPDATE developer_projects SET services_revision=6 WHERE game=$1`, game)
+	hasChanges(game, false)
+	submit.Cursor = 6
+	call(owner, submit, errConflict)
+	exec(`UPDATE developer_projects SET assets='{}' WHERE game=$1`, game)
+	hasChanges(game, true)
+	exec(`UPDATE developer_projects SET assets=jsonb_build_object('icon',$2::text) WHERE game=$1`, game, icon)
+	hasChanges(game, false)
+	exec(`UPDATE developer_submissions SET description_en='Earlier release' WHERE project=$1`, game)
+	hasChanges(game, true)
+	call(owner, submit, errConflict) // A changed listing must have a category.
+	exec(`UPDATE developer_submissions SET description_en='Before review' WHERE project=$1`, game)
+	exec(`UPDATE developer_projects SET genre='puzzle' WHERE game=$1`, game)
+	hasChanges(game, true) // A category-only edit is sufficient.
 	call(other, submit, errConflict)
 	call(owner, request{Action: "submitListing", Game: game, Cursor: 4}, errConflict)
 	call(owner, submit, nil)
-	exec(`UPDATE developer_projects SET assets='{}',description_en='Later draft',services_revision=6 WHERE game=$1`, game)
+	exec(`UPDATE developer_projects SET assets='{}',description_en='Later draft',genre='rpg',services_revision=7 WHERE game=$1`, game)
 	out := call(reviewer, request{Action: "queue"}, nil)
 	var queue []struct {
 		ID          int64
@@ -71,10 +108,11 @@ func TestDeveloperListingReview(t *testing.T) {
 		ListingOnly bool    `json:"listing_only"`
 		Description string  `json:"description_en"`
 		Assets      map[string]string
+		Genre       string
 	}
 	if err := json.Unmarshal(out.Developer, &queue); err != nil ||
 		len(queue) != 1 || queue[0].SHA != nil || !queue[0].ListingOnly ||
-		queue[0].Description != "Before review" || queue[0].Assets["icon"] != icon {
+		queue[0].Description != "Before review" || queue[0].Assets["icon"] != icon || queue[0].Genre != "puzzle" {
 		t.Fatalf("expected a frozen, build-free review: %s (%v)", out.Developer, err)
 	}
 	id := queue[0].ID
@@ -95,7 +133,7 @@ func TestDeveloperListingReview(t *testing.T) {
 	dispatched := call(reviewer, request{Action: "publishListing", Job: id}, nil)
 	var snapshot map[string]any
 	if err := json.Unmarshal(dispatched.Developer, &snapshot); err != nil ||
-		snapshot["kind"] != "listing" || snapshot["description_en"] != "Before review" || snapshot["sha512"] != nil {
+		snapshot["kind"] != "listing" || snapshot["description_en"] != "Before review" || snapshot["genre"] != "puzzle" || snapshot["sha512"] != nil {
 		t.Fatalf("dispatch should contain the frozen listing and no build: %s (%v)", dispatched.Developer, err)
 	}
 	call(reviewer, request{Action: "publishListing", Job: id}, errConflict)
@@ -131,5 +169,28 @@ func TestDeveloperListingReview(t *testing.T) {
 		len(detail.Submissions) != 2 || detail.Submissions[0].ID != id || !detail.Submissions[0].ListingOnly {
 		t.Fatalf("owner should see listing and build in history: %s (%v)", details.Developer, err)
 	}
-	call(owner, request{Action: "submitListing", Game: game, Cursor: 6}, nil)
+	hasChanges(game, true)
+	exec(`UPDATE developer_projects SET description_en='Before review',genre='puzzle',assets=jsonb_build_object('icon',$2::text) WHERE game=$1`, game, icon)
+	hasChanges(game, false)
+	call(owner, request{Action: "submitListing", Game: game, Cursor: 7}, errConflict)
+	exec(`UPDATE developer_projects SET description_en='Later draft',assets='{}' WHERE game=$1`, game)
+	hasChanges(game, true)
+	call(owner, request{Action: "submitListing", Game: game, Cursor: 7}, nil)
+
+	first := "first-release-genre"
+	exec(`INSERT INTO developer_projects(game,owner_id,title_en,title,assets)
+	 VALUES($1,$2,'First','','{"screen1":"one","screen2":"two"}')`, first, owner)
+	exec(`INSERT INTO developer_builds(project,sha512,version,bytes,architectures) VALUES($1,$2,256,99,'ESP32')`, first, digest)
+	buildReview := request{Action: "submit", Game: first, Code: digest}
+	call(owner, buildReview, errConflict)
+	exec("UPDATE developer_projects SET genre='strategy' WHERE game=$1", first)
+	call(owner, buildReview, nil)
+	var buildID int64
+	if err := tx.QueryRowContext(ctx, "SELECT id FROM developer_submissions WHERE project=$1", first).Scan(&buildID); err != nil {
+		t.Fatal(err)
+	}
+	build := call(reviewer, request{Action: "publish", Job: buildID}, nil)
+	if err := json.Unmarshal(build.Developer, &snapshot); err != nil || snapshot["genre"] != "strategy" || snapshot["sha512"] != digest {
+		t.Fatalf("full build dispatch should contain the frozen category and build: %s (%v)", build.Developer, err)
+	}
 }

@@ -98,10 +98,16 @@ or change the public Store listing.
 ### Listing-only reviews
 
 An already published game can submit a saved listing from **Store listing → Submit
-listing for review**, with no new package or version. The review holds the exact
-saved languages and media references from that revision; later edits stay in the
-draft. A new game must still submit a build for its first release. Only one review
-can be open per game at a time.
+listing for review**, with no new package or version. The button appears only if
+the saved listing differs from the last published release or approved listing.
+The review holds the exact languages and media references from that revision;
+later edits stay in the draft. A new game must still submit a build for its first
+release. Only one review can be open per game at a time.
+
+Choose and save one Store category in the listing before submitting either a
+build review or a listing-only review. Category is part of the frozen review
+snapshot; a category-only change can be reviewed without a new build. Older
+SDKs can still save a draft without sending its category.
 
 The review queue labels these submissions as **Store listing**. Reviewers can
 compare the current public listing, inspect the submitted copy, request changes

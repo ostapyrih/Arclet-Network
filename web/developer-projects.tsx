@@ -1,3 +1,5 @@
+import {Dropdown} from './dropdown'
+import {genreLabel,isStoreGenre,storeGenres} from './store-genres'
 import {Capabilities} from './project-settings'
 import {consoleLabel} from './companion'
 import {useSettings} from './service-settings'
@@ -10,8 +12,8 @@ import {t} from './language'
 type Project = {game:string; title:string; description:string; owned:boolean}
 type Build = {policy:number; sha512:string; version:number; bytes:number; architectures:string; original_release?:boolean}
 type Submission = {id:number; sha512:string|null; listing_only:boolean; status:'review'|'changes'|'approved'|'published'; comment:string; dispatch_at:string|null; wasm_registered:boolean|null; workflow_run:number|null; workflow_failed:boolean}
-type Listing = {title_en:string; description_en:string; assets:Record<string,string>}
-type ProjectDetail = Project & Listing & {listing_review_allowed:boolean; builds:Build[]; submissions:Submission[]; testers:string[]}
+type Listing = {genre?:string|null; title_en:string; description_en:string; assets:Record<string,string>}
+type ProjectDetail = Project & Listing & {listing_review_allowed:boolean; listing_has_changes:boolean; listing_revision:number; builds:Build[]; submissions:Submission[]; testers:string[]}
 type Review = (Build & {listing_only:false}|{listing_only:true;removed_assets?:('cover'|'icon')[]}) & Listing & {id:number; project:string; title:string; description:string; nick:string; status:'review'|'approved'; dispatch_at:string|null; workflow_run:number|null; workflow_failed:boolean}
 type Fields = Record<string, string | number>
 
@@ -32,8 +34,8 @@ async function project<T>(action:string, fields:Fields={}, signal?:AbortSignal):
     method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({action,...fields}), signal
   })
   if(response.status===409) throw Error(action==='submit'
-    ?t('Check that the build has a newer version and the listing contains at least two different screenshots.','Перевірте, чи збірка має новішу версію, а сторінка гри містить щонайменше два різні скріншоти.')
-    :action==='submitListing'?t('Refresh the saved listing. A published game and no open review are required.','Оновіть збережений лістинг. Потрібна опублікована гра без активного рев’ю.')
+    ?t('Check that the build has a newer version and the listing has a category and two different screenshots.','Перевірте, чи збірка має новішу версію, а лістинг має категорію та два різні скріншоти.')
+    :action==='submitListing'?t('Refresh the listing. Only saved changes to a published game can be submitted when no review is open.','Оновіть лістинг. Подати можна лише збережені зміни до опублікованої гри без активного рев’ю.')
     :t('This action conflicts with the current state. Check the Game ID, fields, or review status.','Ця дія суперечить поточному стану. Перевірте ID гри, поля або стан перевірки.'))
   if(response.status===401||response.status===403) throw Error(t('You do not have access to this action.','У вас немає доступу до цієї дії.'))
   if((action==='publish'||action==='publishListing')&&response.status===503) throw Error(t('Publishing via GitHub Actions is not configured.','Публікацію через GitHub Actions не налаштовано.'))
@@ -64,13 +66,17 @@ export function DeveloperProjects({game,analytics}:{game:string;analytics:ReactN
   const view=requestedView==='usage'?'analytics':requestedView
   const sdk=useSettings(game,!!detail?.owned&&(view==='listing'||!view||view==='builds'))
   const [editingText,editText]=useState<string>()
+  const [editedGenre,editGenre]=useState<string>()
   const [listingLanguage,selectListingLanguage]=useState<'en'|'uk'>('en')
+  const listingRevision=view==='listing'?sdk.config?.revision:undefined
   const latest=sdk.config?.listing
-  const listingKey=latest?JSON.stringify([latest.name,latest.description]):''
+  const savedGenre=latest?.genre??detail?.genre??''
+  const genre=editedGenre??savedGenre
+  const listingKey=latest?JSON.stringify([latest.name,latest.description,latest.genre]):''
   const staleText=editingText!==undefined&&editingText!==listingKey
   useEffect(()=>{
     if(!latest||busy||view!=='listing')return
-    setDetail(d=>d&&({...d,title:latest.name.uk,title_en:latest.name.en,description:latest.description.uk,description_en:latest.description.en,assets:latest.assets}))
+    setDetail(d=>d&&({...d,title:latest.name.uk,title_en:latest.name.en,description:latest.description.uk,description_en:latest.description.en,assets:latest.assets,genre:latest.genre}))
   },[latest,view])
   const screenshotCount=new Set(Object.entries(detail?.assets||{})
     .filter(([slot])=>/^screen[1-6]$/.test(slot)).map(([,image])=>image)).size
@@ -110,7 +116,7 @@ export function DeveloperProjects({game,analytics}:{game:string;analytics:ReactN
       }).catch(failed)
     }
     return ()=>ctrl.abort()
-  },[game,review,view,revision])
+  },[game,review,view,revision,listingRevision])
 
   async function perform(action:()=>Promise<void>, message=t('Saved.','Збережено.')) {
     if(busy)return
@@ -143,6 +149,7 @@ export function DeveloperProjects({game,analytics}:{game:string;analytics:ReactN
         throw Error(t('Shorten the title or description.','Скоротіть назву або опис.'))
       }
       if(editing){
+        if(!isStoreGenre(genre))throw Error(t('Choose a Store category first.','Спочатку виберіть категорію магазину.'))
         if(!values.titleEN.trim()){
           selectListingLanguage('en')
           throw Error(t('Enter the English game title.','Введіть назву гри англійською.'))
@@ -151,9 +158,10 @@ export function DeveloperProjects({game,analytics}:{game:string;analytics:ReactN
           throw Error(t('SDK title limits are 31 bytes in English and 47 in Ukrainian.','Ліміти SDK для назв — 31 байт англійською та 47 українською.'))
         if(!sdk.config||staleText||!await sdk.update(sdk.config.revision,{},undefined,{
           name:{en:values.titleEN.trim(),uk:values.text.trim()},
-          description:{en:values.descriptionEN.trim(),uk:values.detail.trim()},assets:sdk.config.listing.assets
+          description:{en:values.descriptionEN.trim(),uk:values.detail.trim()},assets:sdk.config.listing.assets,genre
         }))throw Error(t('Draft changed. Review before retrying.','Чернетка змінилася. Перевірте перед повторною спробою.'))
         editText(undefined)
+        editGenre(undefined)
       }else{
         await project('create',{game:id,...values})
         location.assign(projectURL(id))
@@ -303,7 +311,7 @@ export function DeveloperProjects({game,analytics}:{game:string;analytics:ReactN
       ))
       return <article className="dev-review" key={item.id}>
       <h3>{item.title_en||item.title} · {item.listing_only?t('Store listing','Сторінка в магазині'):version(item.version)}</h3>
-      <p>{item.project} · {item.nick}{item.listing_only?'':' · '+item.architectures}</p>
+      <p>{item.project} · {item.nick}{item.listing_only?'':' · '+item.architectures}{isStoreGenre(item.genre)&&` · ${genreLabel(item.genre)}`}</p>
       {item.listing_only
         ?<p><a href={`/#${encodeURIComponent(item.project)}`}>{t('Compare with the published listing','Порівняти з опублікованою сторінкою')}</a></p>
         :<><PolicyLabel flags={item.policy}/><TestBuild game={item.project} build={item}/></>}
@@ -388,26 +396,40 @@ export function DeveloperProjects({game,analytics}:{game:string;analytics:ReactN
       {progress&&<p className="dev-notice" role="status">{progress}</p>}
       {tab==='services'?<Services game={game} owner={!!entry?.owned}/>:tab==='analytics'?analytics:detail&&<div className="dev-panel">
       {tab==='listing'&&<>
-       <h3>{t('Store listing','Сторінка в магазині')}</h3>
-       {detail.listing_review_allowed?<>
-         <p>{t('Send saved text and images for review without uploading a build. A reviewer publishes the approved listing separately.','Надішліть збережені тексти й медіа на перевірку без завантаження збірки. Рев’юер публікує схвалений лістинг окремо.')}</p>
-         <button type="button" disabled={busy||reviewOpen||editingText!==undefined||!sdk.config||(filled.length>0&&(screenshotCount<2||screenshotCount!==filled.length))}
-           onClick={()=>void perform(async()=>{await project('submitListing',{game,cursor:sdk.config!.revision})},t('Listing submitted for review.','Лістинг подано на перевірку.'))}>
-           {t('Submit listing for review','Подати лістинг на перевірку')}
-         </button>
-         {reviewOpen&&<p>{t('Another review is already open for this game.','Для цієї гри вже триває перевірка.')}</p>}
-         {filled.length>0&&(screenshotCount<2||screenshotCount!==filled.length)&&<p>
-           {t('Use at least two distinct screenshots, or leave all screenshot slots empty to keep the current gallery.','Додайте щонайменше два різні скріншоти або залиште всі слоти порожніми, щоб не міняти чинну галерею.')}</p>}
-         {lastListingReview&&<p>{t('Listing review','Перевірка лістингу')} #{lastListingReview.id}: {listingStatus(lastListingReview)}
-           {lastListingReview.comment&&` · ${lastListingReview.comment}`}</p>}
-       </>:<p>{t('The first Store release includes a build and its listing.','Перший випуск у магазині включає збірку та лістинг.')}</p>}
+       <div className="listing-review-bar">
+         <div>
+           <h3>{t('Store listing','Сторінка в магазині')}</h3>
+           {!detail.listing_review_allowed?<p>{t('The first Store release includes a build and its listing.','Перший випуск у магазині включає збірку та лістинг.')}</p>
+            :reviewOpen?<p>{t('Another review is already open for this game.','Для цієї гри вже триває перевірка.')}</p>
+            :!isStoreGenre(savedGenre)?<p>{t('Choose and save a category before submitting.','Перед поданням виберіть і збережіть категорію.')}</p>
+            :detail.listing_revision===listingRevision&&<p>{detail.listing_has_changes
+              ?t('Saved listing changes can be reviewed without a new build.','Збережені зміни можна подати без нової збірки.')
+              :t('No saved changes to submit.','Немає збережених змін для подання.')}</p>}
+           {lastListingReview&&<p>{t('Listing review','Перевірка лістингу')} #{lastListingReview.id}: {listingStatus(lastListingReview)}
+             {lastListingReview.comment&&` · ${lastListingReview.comment}`}</p>}
+         </div>
+         {detail.listing_review_allowed&&detail.listing_has_changes&&detail.listing_revision===listingRevision&&!reviewOpen&&isStoreGenre(savedGenre)&&
+           <button type="button" disabled={busy||editingText!==undefined||!sdk.config||(filled.length>0&&(screenshotCount<2||screenshotCount!==filled.length))}
+             onClick={()=>void perform(async()=>{await project('submitListing',{game,cursor:sdk.config!.revision})},t('Listing submitted for review.','Лістинг подано на перевірку.'))}>
+             {t('Submit listing for review','Подати лістинг на перевірку')}
+           </button>}
+       </div>
+       {detail.listing_review_allowed&&filled.length>0&&(screenshotCount<2||screenshotCount!==filled.length)&&<p>
+         {t('Use at least two distinct screenshots, or leave all screenshot slots empty to keep the current gallery.','Додайте щонайменше два різні скріншоти або залиште всі слоти порожніми, щоб не міняти чинну галерею.')}</p>}
       {staleText&&<p role="alert">{t('SDK text changed. Copy your edits before reloading.','SDK змінив текст. Скопіюйте свої правки перед оновленням.')}</p>}
        {sdk.error&&<p role="alert">{sdk.error}</p>}
        <form key={editingText??listingKey} onChange={()=>editText(editingText??listingKey)} className="listing-editor" onSubmit={event=>save(event,true)}>
          <ListingFields locale={listingLanguage} select={selectListingLanguage}
            en={{title:latest?latest.name.en||latest.name.uk:detail.title_en||detail.title,description:latest?.description.en??detail.description_en??''}}
            uk={{title:latest?.name.uk??detail.title??'',description:latest?.description.uk??detail.description??''}}/>
-         <button type="submit" disabled={busy||staleText||!sdk.config}>{t('Save text','Зберегти тексти')}</button>
+         <div className="listing-category">
+           <label>{t('Store category','Категорія в магазині')}
+             <Dropdown required label={t('Store category','Категорія в магазині')} value={genre} options={storeGenres}
+               disabled={busy||!sdk.config} onChange={value=>{editGenre(value);editText(editingText??listingKey)}}/>
+           </label>
+           <small>{t('Required for publication. Choose the category that best describes the game.','Обов’язково для публікації. Виберіть категорію, яка найкраще описує гру.')}</small>
+         </div>
+         <button type="submit" disabled={busy||staleText||!sdk.config||!isStoreGenre(genre)}>{t('Save listing','Зберегти лістинг')}</button>
       </form>
       <div className="media-heading">
         <h3>{t('Listing media','Медіа лістингу')}</h3>
@@ -448,6 +470,8 @@ export function DeveloperProjects({game,analytics}:{game:string;analytics:ReactN
         <code>{`./arclet run ${game}.arc --test-build`}</code>
       </details>
        {!detail.builds.length&&<p>{t('No builds yet.','Збірок ще немає.')}</p>}
+        {detail.owned&&detail.builds.some(canSubmit)&&!isStoreGenre(savedGenre)&&
+         <p><a href={`${projectURL(game)}?view=listing`}>{t('Choose and save a category in Store listing before submitting.','Перед поданням виберіть і збережіть категорію на вкладці «Сторінка в магазині».')}</a></p>}
         {detail.owned&&detail.builds.some(canSubmit)&&screenshotCount<2&&
          <p><a href={`${projectURL(game)}?view=listing`}>{t('Add at least two different screenshots in Store listing before submitting.','Перед поданням додайте щонайменше два різні скріншоти на вкладці «Сторінка в магазині».')}</a></p>}
       {detail.builds.map(build=><div className="usage-game dev-build" key={build.sha512}>
@@ -457,7 +481,7 @@ export function DeveloperProjects({game,analytics}:{game:string;analytics:ReactN
           {build.original_release&&<a href={`/#${encodeURIComponent(game)}`}>{t('Original Store release','Початковий випуск у магазині')}</a>}
           {publishedBuilds.has(build.sha512)&&<a href={`/#${encodeURIComponent(game)}`}>{t('Published in Store','Опубліковано в магазині')}</a>}
           <a href={buildURL(game,build.sha512)}>{t('Download','Завантажити')}</a>
-          {detail.owned&&canSubmit(build)&&<button disabled={busy||screenshotCount<2||reviewOpen}
+          {detail.owned&&canSubmit(build)&&<button disabled={busy||screenshotCount<2||reviewOpen||!isStoreGenre(savedGenre)}
             onClick={()=>void perform(async()=>{await project('submit',{game,code:build.sha512})},t('Build submitted for review.','Збірку подано на перевірку.'))}>{t('Submit for review','Подати на перевірку')}</button>}
         <TestBuild game={game} build={build} development={dev&&detail.owned}/>
       </div>)}

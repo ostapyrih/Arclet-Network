@@ -61,7 +61,7 @@ func serviceSettings(db *sql.DB) http.HandlerFunc {
 		var out []byte
 		const result = `json_build_object('manifest',sdk_manifest,'services',services-'cloud','revision',services_revision,
  'listing',json_build_object('name',json_build_object('en',title_en,'uk',title),
- 'description',json_build_object('en',description_en,'uk',description),'assets',assets))`
+ 'description',json_build_object('en',description_en,'uk',description),'assets',assets,'genre',genre))`
 		var err error
 		if in.Revision == nil {
 			err = db.QueryRowContext(ctx, "SELECT "+result+" FROM developer_projects WHERE game=$1 AND owner_id=$2", game, uid).Scan(&out)
@@ -74,6 +74,7 @@ func serviceSettings(db *sql.DB) http.HandlerFunc {
  title_en=CASE WHEN doc IS NULL THEN title_en ELSE coalesce(doc->'name'->>'en','') END,
  description=CASE WHEN doc IS NULL THEN description ELSE coalesce(doc->'description'->>'uk','') END,
  description_en=CASE WHEN doc IS NULL THEN description_en ELSE coalesce(doc->'description'->>'en','') END,
+ genre=coalesce(doc->>'genre',genre),
  assets=coalesce(doc->'assets',assets), services_revision=services_revision+1,updated_at=now()
  FROM draft WHERE game=$1 AND owner_id=$2 AND services_revision=$4 AND NOT EXISTS(
  SELECT FROM jsonb_each_text(doc->'assets') a WHERE NOT EXISTS(

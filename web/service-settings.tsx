@@ -13,7 +13,7 @@ export const guides={
     '"achievements": [{"id":"five","title":"Five taps","goal":5}]\n\n#include "achievements.h"\nachievements::a_five.progress(taps);']
 }
 export type Key=keyof typeof guides
-type Draft={name:Record<string,string>;description:Record<string,string>;assets:Record<string,string>}
+type Draft={genre?:string|null;name:Record<string,string>;description:Record<string,string>;assets:Record<string,string>}
 type Config={revision:number;manifest:Manifest;listing:Draft;services:Partial<Record<Key,boolean>>}
 
 export function useSettings(game:string,owner:boolean){

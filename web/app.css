@@ -66,7 +66,7 @@ img.cover{aspect-ratio:2/1;object-fit:cover}
 .product-banner-no-cover{background:linear-gradient(115deg,#171530,#2b214a)}
 .product-banner-no-cover:after{display:none}
 .product-banner-no-cover .intro{max-width:none}
-.cta,.shop button{display:inline-block;background:#bcfa75;color:#171c12;padding:12px 18px;font-weight:700;border-radius:10px;width:auto}
+.cta,.shop button:where(:not(.arc-dropdown)){display:inline-block;background:#bcfa75;color:#171c12;padding:12px 18px;font-weight:700;border-radius:10px;width:auto}
 .filters{margin:32px 0 18px}
 .filters input,.filters .store-category{margin-block:0;width:auto;max-width:100%}
 .shelf{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(310px,100%),1fr));gap:22px}
@@ -392,3 +392,13 @@ button.file-drop.account-drop.has-file{border-style:solid;border-color:#557849;b
 .game-upload>button[type=submit]{margin-top:6px}
 .file-upload-state{font-size:14px;margin:8px 0 0}
 .file-upload-state:empty{display:none}
+
+.listing-review-bar{display:flex;align-items:center;justify-content:space-between;gap:12px 20px;flex-wrap:wrap}
+.listing-review-bar>div{flex:1 1 270px;min-width:0}
+.listing-review-bar h3{margin:0 0 5px}
+.listing-review-bar p{margin:4px 0 0;color:#c3ccda;font-size:14px}
+.listing-review-bar>button{width:auto;max-width:100%;margin:0}
+.listing-category{margin:12px 0;padding:14px 16px;border:1px solid #343e4e;border-radius:12px;background:#141922}
+.listing-category>label{margin:0 0 6px}
+.developer .listing-category .arc-dropdown{width:min(100%,320px)}
+.listing-category>small{color:#acb9cb}

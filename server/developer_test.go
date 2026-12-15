@@ -129,3 +129,22 @@ func TestLargeDeveloperBuild(t *testing.T) {
 		t.Fatalf("large build did not round-trip: %v", err)
 	}
 }
+
+func TestListingGenreValidation(t *testing.T) {
+	l := sdkListing{Name: map[string]string{"en": "Game"}, Assets: map[string]string{}}
+	if !l.valid() {
+		t.Fatal("older SDK listing without a category must remain valid")
+	}
+	for _, genre := range []string{"action", "adventure", "arcade", "puzzle", "platformer", "rpg", "racing", "simulation", "sports", "strategy", "other"} {
+		l.Genre = &genre
+		if !l.valid() {
+			t.Fatalf("valid category rejected: %q", genre)
+		}
+	}
+	for _, genre := range []string{"", "RPG", "unknown", "<script>"} {
+		l.Genre = &genre
+		if l.valid() {
+			t.Fatalf("invalid category accepted: %q", genre)
+		}
+	}
+}

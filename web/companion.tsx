@@ -1,3 +1,4 @@
+import {catalogGenre,genreLabel,storeGenres} from './store-genres'
 import {Dropdown} from './dropdown'
 import {JavaImport} from './java-import'
 import {Cover,GameIcon} from './cover'
@@ -23,7 +24,7 @@ const size=(n:number)=>Math.ceil(n/1024)+' KiB'
 export const consoleLabel=(d:{number:number,name?:string})=>d.name||`Arclet ${d.number}`
 const consoleName=(d:Device)=>`${consoleLabel(d)} · ${d.owner?t('Owner','Власник'):t('Player','Гравець')}`
 const consoleStatus=(d:Device)=>`${d.online?t('Online','Онлайн'):t('Offline','Офлайн')} · ${d.firmware?`OS ${d.firmware} · ${size(d.free)} ${t('free','вільно')}`:t('Waiting for console data','Очікуємо дані з консолі')}`
-const category=(g:Game)=>({arcade:t('Arcade','Аркада'),rpg:t('Role-playing','Рольова гра')} as Record<string,string>)[g.genre]||g.genre
+const category=(g:Game)=>genreLabel(catalogGenre(g))
 const capabilityNames:Record<string,string>={
  mono:t('Monochrome graphics','Монохромна графіка'),color:t('Color graphics','Кольорова графіка'),
  audio:t('Audio','Звук'),net:t('Network access','Доступ до мережі'),sd:t('SD card','Карта SD'),
@@ -169,7 +170,7 @@ export function Companion({nick,shop=false}:{nick?:string,shop?:boolean}){
   {!Object.keys(d.games).length&&<p>{t('No games installed.','Немає встановлених ігор.')}</p>}</>:<p>{nick?t('Link a console to manage its games.','Прив’яжіть консоль, щоб керувати іграми.'):t('Sign in with Arclet ID to install games.','Увійдіть в Arclet ID, щоб встановлювати ігри.')}</p>}
  </section>
 
- const visible=games.filter(g=>(!genre||g.genre===genre)&&
+ const visible=games.filter(g=>(!genre||catalogGenre(g)===genre)&&
    [g.name.uk,g.name.en,g.author,g.publisher,g.id].join(' ').toLowerCase().includes(query.trim().toLowerCase()))
  const detail=games.find(g=>hash==='#'+encodeURIComponent(g.id))
  const featured=games.find(g=>g.genre==='rpg')??games[0]
@@ -265,7 +266,7 @@ export function Companion({nick,shop=false}:{nick?:string,shop?:boolean}){
      <input type="search" aria-label={t('Search games','Пошук ігор')} placeholder={t('Title, author or publisher','Назва, автор або видавець')} value={query} onChange={e=>search(e.target.value)}/>
      <Dropdown className="store-category" label={t('Category','Категорія')} value={genre} onChange={filter}
       options={[{value:'',label:t('All categories','Усі категорії')},
-       ...Array.from(new Map(games.map(g=>[g.genre,category(g)]))).filter(([value])=>value).map(([value,label])=>({value,label}))]}/>
+       ...storeGenres.filter(g=>games.some(game=>catalogGenre(game)===g.value))]}/>
     </div>
     {!visible.length&&<p>{t('No games found.','Ігор не знайдено.')}</p>}
     <div className="shelf">{visible.map(g=>

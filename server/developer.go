@@ -14,6 +14,42 @@ import (
 var projectID = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,26}$`)
 var buildHash = regexp.MustCompile(`^[a-f0-9]{128}$`)
 
+// Compare with the most recent accepted listing, including metadata shipped
+// with a full build. Services share the draft revision, so a revision change
+// alone is not evidence that there is anything to review.
+const listingBaselineJoin = ` LEFT JOIN LATERAL (
+ SELECT s.id,s.title,s.description,s.title_en,s.description_en,s.assets,s.removed_assets,s.genre
+ FROM developer_submissions s WHERE s.project=p.game
+  AND (s.status='published' OR s.listing_only AND s.status='approved')
+ ORDER BY s.id DESC LIMIT 1
+) baseline ON true `
+
+const listingHasChanges = `CASE WHEN baseline.id IS NOT NULL THEN
+ (p.title,p.description,p.title_en,p.description_en,p.assets)
+ IS DISTINCT FROM (baseline.title,baseline.description,baseline.title_en,baseline.description_en,baseline.assets)
+ OR p.genre IS DISTINCT FROM coalesce(baseline.genre,legacy->>'genre')
+ OR NOT (p.listing_removed_assets @> baseline.removed_assets AND baseline.removed_assets @> p.listing_removed_assets)
+ ELSE jsonb_typeof(legacy)='object' AND (
+   (coalesce(nullif(p.title,''),p.title_en),coalesce(nullif(p.title_en,''),p.title),
+    coalesce(nullif(p.description,''),p.description_en),coalesce(nullif(p.description_en,''),p.description))
+   IS DISTINCT FROM (legacy->>'name',legacy->>'name',legacy->>'uk',legacy->>'en')
+   OR p.genre IS DISTINCT FROM (legacy->>'genre')
+   OR p.assets <> '{}'::jsonb OR (legacy->>'cover')::boolean AND 'cover'=ANY(p.listing_removed_assets))
+ END`
+
+// These two bundled releases originally shipped without a Network submission
+// or uploaded media. Once either goes through review we use its DB snapshot.
+func legacyListingBaseline(game string) string {
+	switch game {
+	case "ardubreakout":
+		return `{"name":"ArduBreakout","genre":"arcade","en":"Break every brick with the ball and the paddle. High scores are kept.","uk":"Розбий усі цеглинки м'ячем і ракеткою. Рекорди зберігаються.","cover":true}`
+	case "arduventure":
+		return `{"name":"Arduventure","genre":"rpg","en":"Free, unofficial native Arclet port of the complete Arduventure 1.0.1 action RPG by TEAM a.r.g. Explore the world, talk to its people, fight monsters, find items and level up.","uk":"Безкоштовний неофіційний порт повної рольової пригоди Arduventure 1.0.1 від TEAM a.r.g. для Arclet. Досліджуй світ, спілкуйся з його мешканцями, бийся з монстрами, знаходь предмети й підвищуй рівень.","cover":false}`
+	default:
+		return "null"
+	}
+}
+
 func developerProject(ctx context.Context, tx *sql.Tx, uid int64, in request, out *result) error {
 	if os.Getenv("ARCLET_ENV") == "development" {
 		out.Environment = "development"
@@ -50,11 +86,13 @@ func developerProject(ctx context.Context, tx *sql.Tx, uid int64, in request, ou
 		  coalesce(nullif(description_en,''),description) AS description,owner_id=$1 AS owned FROM developer_projects p
 		  WHERE owner_id=$1 OR EXISTS(SELECT FROM developer_testers WHERE project=p.game AND account_id=$1)) p`, uid).Scan(&data)
 	case "get":
-		err = tx.QueryRowContext(ctx, `SELECT json_build_object('game',game,'title',title,'description',description,
-		 'title_en',title_en,'description_en',description_en,'assets',assets,'owned',owner_id=$2,
+		err = tx.QueryRowContext(ctx, `SELECT json_build_object('game',p.game,'title',p.title,'description',p.description,
+		 'title_en',p.title_en,'description_en',p.description_en,'assets',p.assets,'genre',p.genre,'owned',owner_id=$2,
 		 'listing_review_allowed',owner_id=$2 AND ($3::integer>0 OR EXISTS(
 		   SELECT FROM developer_submissions released WHERE released.project=p.game
 		   AND NOT released.listing_only AND released.status='published')),
+		 'listing_has_changes',owner_id=$2 AND (`+listingHasChanges+`),
+		 'listing_revision',p.services_revision,
 		 'testers',CASE WHEN owner_id=$2 THEN COALESCE((SELECT json_agg(a.nick ORDER BY a.nick)
 		   FROM developer_testers t JOIN accounts a ON a.id=t.account_id WHERE t.project=p.game),'[]') ELSE '[]' END,
 		 'builds',COALESCE((SELECT json_agg(b ORDER BY b.created_at DESC) FROM
@@ -65,8 +103,9 @@ func developerProject(ctx context.Context, tx *sql.Tx, uid int64, in request, ou
 		    EXISTS(SELECT FROM match_modules WHERE game=s.project AND version=b.version) END AS wasm_registered
 		    FROM developer_submissions s LEFT JOIN developer_builds b ON b.project=s.project AND b.sha512=s.sha512
 		    WHERE s.project=$1) s),'[]') ELSE '[]' END)
-		 FROM developer_projects p WHERE game=$1 AND (owner_id=$2 OR
-		   EXISTS(SELECT FROM developer_testers WHERE project=p.game AND account_id=$2))`, in.Game, uid, legacyVersion(in.Game)).Scan(&data)
+		 FROM developer_projects p `+listingBaselineJoin+` CROSS JOIN (SELECT $4::jsonb AS legacy) initial
+		 WHERE game=$1 AND (owner_id=$2 OR
+		   EXISTS(SELECT FROM developer_testers WHERE project=p.game AND account_id=$2))`, in.Game, uid, legacyVersion(in.Game), legacyListingBaseline(in.Game)).Scan(&data)
 	case "create":
 		if legacyGame(in.Game) || in.Game == "pixel-yard" {
 			return errConflict
@@ -168,10 +207,10 @@ func developerProject(ctx context.Context, tx *sql.Tx, uid int64, in request, ou
 			return errConflict
 		}
 		var id int64
-		err = tx.QueryRowContext(ctx, `INSERT INTO developer_submissions(project,sha512,title,description,title_en,description_en,assets)
-		 SELECT p.game,b.sha512,p.title,p.description,p.title_en,p.description_en,p.assets
+		err = tx.QueryRowContext(ctx, `INSERT INTO developer_submissions(project,sha512,title,description,title_en,description_en,assets,genre)
+		 SELECT p.game,b.sha512,p.title,p.description,p.title_en,p.description_en,p.assets,p.genre
 		  FROM developer_projects p JOIN developer_builds b ON b.project=p.game
-		 WHERE p.game=$1 AND p.owner_id=$2 AND b.sha512=$3 AND b.version>$4
+		 WHERE p.game=$1 AND p.owner_id=$2 AND b.sha512=$3 AND b.version>$4 AND p.genre IS NOT NULL
 		  AND (SELECT count(DISTINCT value) FROM jsonb_each_text(p.assets)
 		       WHERE key ~ '^screen[1-6]$')>=2 AND NOT EXISTS(
 		  SELECT FROM developer_submissions s JOIN developer_builds old ON old.project=s.project AND old.sha512=s.sha512
@@ -183,21 +222,18 @@ func developerProject(ctx context.Context, tx *sql.Tx, uid int64, in request, ou
 	case "submitListing":
 		// Freeze the saved draft, not a local form or a later SDK edit.
 		var id int64
-		err = tx.QueryRowContext(ctx, `INSERT INTO developer_submissions(project,listing_only,title,description,title_en,description_en,assets,removed_assets)
-		 SELECT p.game,true,p.title,p.description,p.title_en,p.description_en,p.assets,p.listing_removed_assets
-		  FROM developer_projects p WHERE p.game=$1 AND p.owner_id=$2 AND p.services_revision=$3
+		err = tx.QueryRowContext(ctx, `INSERT INTO developer_submissions(project,listing_only,title,description,title_en,description_en,assets,removed_assets,genre)
+		 SELECT p.game,true,p.title,p.description,p.title_en,p.description_en,p.assets,p.listing_removed_assets,p.genre
+		  FROM developer_projects p `+listingBaselineJoin+` CROSS JOIN (SELECT $5::jsonb AS legacy) initial
+		  WHERE p.game=$1 AND p.owner_id=$2 AND p.services_revision=$3 AND p.genre IS NOT NULL
 		   AND ($4::integer>0 OR EXISTS(SELECT FROM developer_submissions released
 		    WHERE released.project=p.game AND NOT released.listing_only AND released.status='published'))
 		   AND ((SELECT count(*) FROM jsonb_each_text(p.assets) WHERE key ~ '^screen[1-6]$')=0
 		    OR (SELECT count(DISTINCT value) FROM jsonb_each_text(p.assets) WHERE key ~ '^screen[1-6]$')>=2
 		       AND (SELECT count(DISTINCT value) FROM jsonb_each_text(p.assets) WHERE key ~ '^screen[1-6]$')
 		         =(SELECT count(*) FROM jsonb_each_text(p.assets) WHERE key ~ '^screen[1-6]$'))
-		   AND NOT EXISTS(SELECT FROM developer_submissions reviewed WHERE reviewed.project=p.game
-		    AND reviewed.id=(SELECT max(accepted.id) FROM developer_submissions accepted
-		     WHERE accepted.project=p.game AND accepted.listing_only AND accepted.status IN ('approved','published'))
-		    AND (reviewed.title,reviewed.description,reviewed.title_en,reviewed.description_en,reviewed.assets,reviewed.removed_assets)
-		      = (p.title,p.description,p.title_en,p.description_en,p.assets,p.listing_removed_assets)) RETURNING id`,
-			in.Game, uid, in.Cursor, legacyVersion(in.Game)).Scan(&id)
+		   AND (`+listingHasChanges+`) RETURNING id`,
+			in.Game, uid, in.Cursor, legacyVersion(in.Game), legacyListingBaseline(in.Game)).Scan(&id)
 		if err == sql.ErrNoRows {
 			return errConflict
 		}
@@ -216,7 +252,7 @@ func developerProject(ctx context.Context, tx *sql.Tx, uid int64, in request, ou
 			return errDenied
 		}
 		err = tx.QueryRowContext(ctx, `SELECT COALESCE(json_agg(s ORDER BY s.id),'[]') FROM
-		 (SELECT s.id,s.project,s.sha512,s.listing_only,s.title,s.description,s.title_en,s.description_en,s.assets,s.status,s.dispatch_at,s.workflow_run,s.workflow_failed,s.removed_assets,
+		 (SELECT s.id,s.project,s.sha512,s.listing_only,s.title,s.description,s.title_en,s.description_en,s.assets,s.status,s.dispatch_at,s.workflow_run,s.workflow_failed,s.removed_assets,s.genre,
 		  b.version,b.bytes,b.architectures,b.policy,a.nick
 		  FROM developer_submissions s JOIN developer_projects p ON p.game=s.project
 		  LEFT JOIN developer_builds b ON b.project=s.project AND b.sha512=s.sha512
@@ -234,9 +270,9 @@ func developerProject(ctx context.Context, tx *sql.Tx, uid int64, in request, ou
 		 decided_at=coalesce(decided_at,now()),dispatch_at=now(),workflow_failed=false,workflow_run=NULL
 		 WHERE id=$1 AND NOT listing_only AND (status='review' OR status='approved' AND
 		  (workflow_failed OR workflow_run IS NULL AND dispatch_at<now()-interval '5 minutes'))
-		 RETURNING json_build_object('id',id,'game',project,'sha512',sha512,'title',title,'description',description,
+		 RETURNING json_strip_nulls(json_build_object('id',id,'game',project,'sha512',sha512,'title',title,'description',description,'genre',genre,
 		  'title_en',title_en,'description_en',description_en,'assets',assets,'publisher',
-		  (SELECT a.nick FROM developer_projects p JOIN accounts a ON a.id=p.owner_id WHERE p.game=developer_submissions.project))`,
+		  (SELECT a.nick FROM developer_projects p JOIN accounts a ON a.id=p.owner_id WHERE p.game=developer_submissions.project)))`,
 			in.Job, uid).Scan(&data)
 		if err == sql.ErrNoRows {
 			return errConflict
@@ -257,8 +293,8 @@ func developerProject(ctx context.Context, tx *sql.Tx, uid int64, in request, ou
 		  AND (newer.status='published' OR newer.listing_only AND newer.status='approved'))
 		 AND NOT EXISTS(SELECT FROM developer_submissions open WHERE open.project=s.project AND open.id<>s.id
 		  AND (open.status='review' OR open.status='approved' AND (NOT open.listing_only OR open.dispatch_at IS NOT NULL)))
-		 RETURNING json_build_object('kind','listing','id',s.id,'game',s.project,'title',s.title,'description',s.description,
-		  'title_en',s.title_en,'description_en',s.description_en,'assets',s.assets,'removed_assets',s.removed_assets)`, in.Job).Scan(&data)
+		 RETURNING json_strip_nulls(json_build_object('kind','listing','id',s.id,'game',s.project,'title',s.title,'description',s.description,'genre',s.genre,
+		  'title_en',s.title_en,'description_en',s.description_en,'assets',s.assets,'removed_assets',s.removed_assets))`, in.Job).Scan(&data)
 		if err == sql.ErrNoRows {
 			return errConflict
 		}
