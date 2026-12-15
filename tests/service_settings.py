@@ -143,11 +143,13 @@ def exercise(directory):
         data=json.loads(meta.read_text())
         (directory/'one.png').write_bytes(png)
         (directory/'two.png').write_bytes(png+b'2')
-        data.update(cover='one.png',screenshots=['one.png','two.png'])
+        (directory/'icon.png').write_bytes(png+b'3')
+        data.update(cover='one.png',icon='icon.png',screenshots=['one.png','two.png'])
         meta.write_text(json.dumps(data))
         project.sync()
         draft=api(path,{},cookie)['listing']
         assert draft['assets']['cover']==draft['assets']['screen1']==image_key(png)
+        assert draft['assets']['icon']==image_key(png+b'3')
         send('developer',dict(game=game,action='swapScreens',code='screen1',text='screen2'),cookie=cookie)
         project.sync()
         assert json.loads(meta.read_text())['screenshots']==['two.png','one.png']
@@ -162,6 +164,11 @@ def exercise(directory):
         send('developer',dict(game=game,action='removeAsset',code='screen1'),cookie=cookie)
         project.sync()
         assert json.loads(meta.read_text())['screenshots']==['one.png'] and (directory/'two.png').exists()
+        send('developer',dict(game=game,action='swapScreens',code='icon',text='screen1'),cookie=cookie,expected=409)
+        send('developer',dict(game=game,action='removeAsset',code='icon'),cookie=cookie)
+        project.sync()
+        meta_data=json.loads(meta.read_text())
+        assert 'icon' not in meta_data and 'icon' not in api(path,{},cookie)['listing']['assets']
     try:
         merge({'matches':True},{'matches':False},{})
     except ValueError:

@@ -1,4 +1,11 @@
 import {useState} from 'react'
+import {iconURL} from './store-media'
+
+// Optional 16x16 RGB332 catalog icon.
+export function GameIcon({icon}:{icon?:string}){
+ const src=iconURL(icon)
+ return src?<img className="game-icon" src={src} width={16} height={16} alt=""/>:null
+}
 
 // Decorative pixel art. Game screenshots, when published, appear separately.
 export function Cover({src}:{src?:string}){

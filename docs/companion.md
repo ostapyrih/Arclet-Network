@@ -3,8 +3,10 @@
 Deploy migration 003 with the API before installing the new firmware. The proxy
 must forward the root path as well as /id/ and /api/v1/. Browse the public Arclet Store at /. Use /id/ to sign in, manage the library and
 select a linked console. The browser reads the public GitHub Pages catalog.
-Game details accept optional screenshots relative to that catalog. Browser
-metadata never supplies a download URL to a console.
+Catalog entries may carry an optional base64-encoded 16×16 RGB332
+`icon_base64` icon for game tiles; details also accept optional screenshots
+relative to that catalog. Browser metadata never supplies a download URL to
+a console.
 
 POST JSON under /api/v1/id/ using the existing Arclet ID sessions.
 

@@ -99,8 +99,7 @@ func developerProject(ctx context.Context, tx *sql.Tx, uid int64, in request, ou
 			_, err = tx.ExecContext(ctx, `DELETE FROM developer_testers WHERE project=$1 AND account_id=$2`, in.Game, tester)
 		}
 	case "swapScreens":
-		if !assetSlot.MatchString(in.Code) || !assetSlot.MatchString(in.Text) ||
-			in.Code == "cover" || in.Text == "cover" || in.Code == in.Text {
+		if !screenshotSlot(in.Code) || !screenshotSlot(in.Text) || in.Code == in.Text {
 			return errConflict
 		}
 		var game string
@@ -109,8 +108,7 @@ func developerProject(ctx context.Context, tx *sql.Tx, uid int64, in request, ou
 		 WHERE game=$1 AND owner_id=$2 AND assets ? $3 AND assets ? $4 RETURNING game`,
 			in.Game, uid, in.Code, in.Text).Scan(&game)
 	case "moveScreen":
-		if !assetSlot.MatchString(in.Code) || !assetSlot.MatchString(in.Text) ||
-			in.Code == "cover" || in.Text == "cover" || in.Code == in.Text {
+		if !screenshotSlot(in.Code) || !screenshotSlot(in.Text) || in.Code == in.Text {
 			return errConflict
 		}
 		var raw []byte
@@ -125,7 +123,7 @@ func developerProject(ctx context.Context, tx *sql.Tx, uid int64, in request, ou
 		}
 		slots := make([]string, 0, 6)
 		for slot := range assets {
-			if slot != "cover" && assetSlot.MatchString(slot) {
+			if screenshotSlot(slot) {
 				slots = append(slots, slot)
 			}
 		}
@@ -153,7 +151,7 @@ func developerProject(ctx context.Context, tx *sql.Tx, uid int64, in request, ou
 			return errConflict
 		}
 		var game string
-		err = tx.QueryRowContext(ctx, `UPDATE developer_projects SET services_revision=services_revision+1,assets=CASE WHEN $3='cover' THEN assets-$3::text ELSE
+		err = tx.QueryRowContext(ctx, `UPDATE developer_projects SET services_revision=services_revision+1,assets=CASE WHEN $3 IN ('cover','icon') THEN assets-$3::text ELSE
 		 (assets-ARRAY['screen1','screen2','screen3','screen4','screen5','screen6']) ||
 		 coalesce((SELECT jsonb_object_agg('screen'||position,value) FROM (
 		  SELECT row_number() OVER (ORDER BY key) AS position,value FROM jsonb_each(assets)

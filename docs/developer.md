@@ -60,8 +60,8 @@ run `./arclet login`, confirm the terminal code in the browser, and then run
 in macOS Keychain or Linux Secret Service and only permits build uploads to
 owned projects. Revoke it with `./arclet logout` or at `/developer/cli/`.
 The one-use password flow remains available with `upload --nick DeveloperNick`.
-Owners can set the English listing and an optional Ukrainian translation, upload a cover and
-2–6 distinct screenshots for review, and invite other Arclet IDs to download private builds. To test
+Owners can set the English listing and an optional Ukrainian translation, upload a cover, an
+optional square game icon and 2–6 distinct screenshots for review, and invite other Arclet IDs to download private builds. To test
 the downloaded build with clean, offline Studio flash, run
 `./arclet run my-game.arc --test-build`.
 
@@ -164,6 +164,8 @@ draft. Owner updates compare the revision across both. The SDK can stage
 validated PNG/JPEG assets through the existing project asset endpoint with a
 CLI token. Only hashes staged for the same project or in its current gallery
 may be assigned. The listing and ordered gallery commit with the manifest,
-leaving existing submissions and published games unchanged. Keep GitHub
+leaving existing submissions and published games unchanged. The optional
+`icon` slot holds a square game icon; publishing embeds it in `catalog.json`
+as a 16×16 RGB332 `icon_base64` for launcher and web Store tiles. Keep GitHub
 private storage configured to transfer images. See sdk/docs/en/api.md in
 Arclet for fields and conflict handling.

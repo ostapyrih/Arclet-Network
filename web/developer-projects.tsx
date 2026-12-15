@@ -20,6 +20,7 @@ const buildURL = (game:string, hash='') => `/api/v1/developer/builds/${encodeURI
 const assetURL = (game:string, key:string) => `/api/v1/developer/assets/${encodeURIComponent(game)}/${encodeURIComponent(key)}`
 const assetSlots = {
   cover:t('Cover','Обкладинка'),
+  icon:t('Game icon','Іконка гри'),
   ...Object.fromEntries(Array.from({length:6},(_,i)=>[`screen${i+1}`,`${t('Screenshot','Скріншот')} ${i+1}`]))
 }
 const version = (value:number) => [value>>16,value>>8&255,value&255].join('.')
@@ -153,7 +154,7 @@ export function DeveloperProjects({game,analytics}:{game:string;analytics:ReactN
     })
   }
 
-  const screens=Object.keys(assetSlots).filter(key=>key!=='cover')
+  const screens=Object.keys(assetSlots).filter(key=>/^screen[1-6]$/.test(key))
   const filled=screens.filter(key=>detail?.assets[key])
   const empty=screens.filter(key=>!detail?.assets[key])
   const [progress,setProgress]=useState('')
@@ -211,7 +212,8 @@ export function DeveloperProjects({game,analytics}:{game:string;analytics:ReactN
 
   function allowImageDrop(event:DragEvent,slot:string){
     const files=event.dataTransfer.types.includes('Files')
-    if (files || dragging.current && slot!=='cover'){
+    const fixed=slot==='cover'||slot==='icon'
+    if (files || dragging.current && !fixed){
       event.preventDefault()
       event.stopPropagation()
       if (!busy) {
@@ -222,17 +224,17 @@ export function DeveloperProjects({game,analytics}:{game:string;analytics:ReactN
   }
 
   function tile(slot:string,index:number){
-    const cover=slot==='cover'
-    const label=cover?assetSlots.cover:t('Screenshot ','Скріншот ')+(index+1)
+    const cover=slot==='cover', icon=slot==='icon', fixed=cover||icon
+    const label=cover?assetSlots.cover:icon?assetSlots.icon:t('Screenshot ','Скріншот ')+(index+1)
     const replaceLabel=t('Replace','Замінити')+' · '+label
     const removeLabel=t('Remove','Видалити')+' · '+label
-    return <figure className={'media-tile'+(cover?' media-banner':'')+(dropTarget===slot?' media-over':'')} key={slot}
+    return <figure className={'media-tile'+(cover?' media-banner':'')+(icon?' media-icon-tile':'')+(dropTarget===slot?' media-over':'')} key={slot}
       onDragOver={event=>allowImageDrop(event,slot)}
       onDragLeave={event=>{
         if(!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget))setDropTarget('')
       }}
       onDrop={event=>{
-        if(!event.dataTransfer.files.length && (!dragging.current || cover))return
+        if(!event.dataTransfer.files.length && (!dragging.current || fixed))return
         event.preventDefault()
         event.stopPropagation()
         const source=dragging.current
@@ -241,17 +243,18 @@ export function DeveloperProjects({game,analytics}:{game:string;analytics:ReactN
         if(event.dataTransfer.files.length)uploadImages(Array.from(event.dataTransfer.files),[slot])
         else moveScreen(source,slot)
       }}>
-      <div className={cover?'media-preview':'media-preview movable'} draggable={!busy&&!cover}
-        role={cover?undefined:'group'} aria-label={cover?undefined:label}
-        aria-keyshortcuts={cover?undefined:'Alt+ArrowLeft Alt+ArrowRight'}
-        tabIndex={cover?undefined:0}
+      <div className={fixed?(icon?'media-preview media-icon-preview':'media-preview'):'media-preview movable'} draggable={!busy&&!fixed}
+        role={fixed?undefined:'group'} aria-label={fixed?undefined:label}
+        aria-keyshortcuts={fixed?undefined:'Alt+ArrowLeft Alt+ArrowRight'}
+        tabIndex={fixed?undefined:0}
         onKeyDown={event=>{
-          if(cover||busy||!event.altKey||!['ArrowLeft','ArrowRight'].includes(event.key))return
+          if(fixed||busy||!event.altKey||!['ArrowLeft','ArrowRight'].includes(event.key))return
           event.preventDefault()
           const target=filled[index+(event.key==='ArrowLeft'?-1:1)]
           if(target)moveScreen(slot,target)
         }}
         onDragStart={event=>{
+          if(fixed)return
           dragging.current=slot
           event.dataTransfer.effectAllowed='move'
           event.dataTransfer.setData('application/x-arclet-screenshot',slot)
@@ -366,6 +369,11 @@ export function DeveloperProjects({game,analytics}:{game:string;analytics:ReactN
         <section className="media-cover"><h4>{assetSlots.cover}</h4>
           {detail.assets.cover?tile('cover',0):<Dropzone busy={busy} title={t('Drop cover here','Перетягніть обкладинку')}
             hint={t('One image','Одне зображення')} onFiles={files=>uploadImages(files,['cover'])}/>}
+        </section>
+        <section className="media-icon"><h4>{assetSlots.icon}</h4>
+          <p>{t('Optional square icon for game tiles in the launcher and web Store. PNG or JPEG up to 1 MiB; published as a 16×16 pixel image.','Необов’язкова квадратна іконка для плиток гри в лаунчері та вебмагазині. PNG або JPEG до 1 МіБ; публікується як зображення 16×16 пікселів.')}</p>
+          {detail.assets.icon?tile('icon',0):<Dropzone busy={busy} title={t('Drop icon here','Перетягніть іконку')}
+            hint={t('Square PNG or JPEG up to 1 MiB','Квадратний PNG або JPEG до 1 МіБ')} onFiles={files=>uploadImages(files,['icon'])}/>}
         </section>
         <section><h4>{t('Screenshots','Скріншоти')} · {filled.length}/6</h4>
           <p>{t('Add 2–6 different screenshots. Drag to reorder. Drop a file on an image to replace it.','Додайте 2–6 різних скріншотів. Перетягуйте їх, щоб змінити порядок. Щоб замінити зображення, перетягніть на нього файл.')}</p>

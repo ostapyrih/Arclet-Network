@@ -6,8 +6,36 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
+
+func TestAssetSlots(t *testing.T) {
+	for _, slot := range []string{"cover", "icon", "screen1", "screen6"} {
+		if !assetSlot.MatchString(slot) {
+			t.Fatalf("rejected asset slot %q", slot)
+		}
+	}
+	for _, slot := range []string{"", "icon1", "screen", "screen0", "screen7", "cover2"} {
+		if assetSlot.MatchString(slot) {
+			t.Fatalf("accepted asset slot %q", slot)
+		}
+	}
+	if !screenshotSlot("screen1") || screenshotSlot("cover") || screenshotSlot("icon") {
+		t.Fatal("wrong fixed/screenshot slot classification")
+	}
+	listing := sdkListing{Name: map[string]string{"en": "Demo"}, Assets: map[string]string{
+		"icon":    strings.Repeat("a", 128) + ".png",
+		"screen1": strings.Repeat("b", 128) + ".jpeg",
+	}}
+	if !listing.valid() {
+		t.Fatal("rejected SDK listing with a game icon")
+	}
+	listing.Assets["banner"] = strings.Repeat("c", 128) + ".png"
+	if listing.valid() {
+		t.Fatal("accepted an unknown SDK asset slot")
+	}
+}
 
 func TestInspectDeveloperPackage(t *testing.T) {
 	const header = 28

@@ -9,8 +9,8 @@ key = secrets.token_hex(5)
 game = 'demo-' + key
 cookie = send('register', dict(nick='D'+key, password=secrets.token_hex(12)))['cookie']
 send('developer', dict(action='create', game=game, titleEN='Orbital Garden'), cookie=cookie)
-a, b, cover = ('a'*128+'.png', 'b'*128+'.png', 'd'*128+'.png')
-sql(f"""UPDATE developer_projects SET assets='{{"cover":"{cover}","screen1":"{a}","screen3":"{b}"}}'
+a, b, cover, icon = ('a'*128+'.png', 'b'*128+'.png', 'd'*128+'.png', 'e'*128+'.png')
+sql(f"""UPDATE developer_projects SET assets='{{"cover":"{cover}","icon":"{icon}","screen1":"{a}","screen3":"{b}"}}'
         WHERE game='{game}'""")
 with sync_playwright() as pw:
     browser = pw.chromium.launch(executable_path=os.getenv('CHROMIUM','/usr/bin/chromium'))
@@ -60,6 +60,7 @@ with sync_playwright() as pw:
     expect(body).to_have_value('Unsaved text')
     banner = page.locator('.media-cover img')
     expect(banner).to_have_attribute('src',f'/api/v1/developer/assets/{game}/{cover}')
+    expect(page.locator('.media-icon img')).to_have_attribute('src',f'/api/v1/developer/assets/{game}/{icon}')
     first = page.locator('.media-grid .media-preview').first
     assert banner.bounding_box()['y'] < first.bounding_box()['y']
     expect(page.locator('.media-grid .media-actions button')).to_have_count(4)
@@ -94,6 +95,11 @@ with sync_playwright() as pw:
     expect(images.nth(1)).to_have_attribute('src',f'/api/v1/developer/assets/{game}/{c}')
     expect(images.nth(2)).to_have_attribute('src',f'/api/v1/developer/assets/{game}/{b}')
     with page.expect_file_chooser() as picker:
+        page.get_by_role('button', name='Замінити · Іконка гри').click()
+    picker.value.set_files(dict(name='icon.png',mimeType='image/png',buffer=b'fixture'))
+    expect(page.get_by_role('button', name='Замінити · Іконка гри')).to_be_enabled()
+    assert uploads == [game,'screen2','screen4','icon']
+    with page.expect_file_chooser() as picker:
         page.get_by_role('button', name='Замінити · Обкладинка').click()
     picker.value.set_files(dict(name='cover.png',mimeType='image/png',buffer=b'fixture'))
     expect(page.get_by_role('button', name='Замінити · Обкладинка')).to_be_enabled()
@@ -104,4 +110,4 @@ with sync_playwright() as pw:
     expect(images.nth(1)).to_have_attribute('src',f'/api/v1/developer/assets/{game}/{b}')
     expect(banner).to_be_visible()
     browser.close()
-print('ok   bilingual draft switch and save, drop, multi-select, persistent screenshot order, responsive layout')
+print('ok   bilingual draft switch and save, icon preview and upload, drop, multi-select, persistent screenshot order, responsive layout')

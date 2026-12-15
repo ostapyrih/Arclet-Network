@@ -14,8 +14,12 @@ import (
 	"strings"
 )
 
-var assetSlot = regexp.MustCompile(`^(cover|screen[1-6])$`)
+var assetSlot = regexp.MustCompile(`^(cover|icon|screen[1-6])$`)
 var assetName = regexp.MustCompile(`^[a-f0-9]{128}\.(png|jpeg)$`)
+
+func screenshotSlot(slot string) bool {
+	return strings.HasPrefix(slot, "screen") && assetSlot.MatchString(slot)
+}
 
 func developerAssets(db *sql.DB, slots chan struct{}) http.Handler {
 	store := privateBuildStore()

@@ -1,4 +1,5 @@
 """Companion against local Compose with an offline catalog fixture."""
+import base64
 import os
 import secrets
 from playwright.sync_api import sync_playwright
@@ -15,16 +16,40 @@ number = send("devices", {}, cookie=cookie)["devices"][0]["number"]
 send("enqueue", dict(console=number, game="blocks", operation="install"), cookie=cookie)
 sync = console | dict(games={}, firmware="0.1.13", free=500000)
 assert not send("sync", sync)["command"]
+icon = base64.b64encode(bytes([0xE0]) * 256).decode()
+catalog = {"games": [
+    dict(id="blocks", name={"en": "Blocks"}, version="1.0.0", genre="Puzzle",
+         description={"en": "Stack the blocks."}, author="Arclet", size=1024, icon_base64=icon),
+    dict(id="fallback", name={"en": "Fallback"}, version="1.0.0", genre="Arcade",
+         description={"en": "Cover placeholder."}, author="Arclet", size=2048),
+]}
 with sync_playwright() as pw:
     browser = pw.chromium.launch(executable_path=os.getenv("CHROMIUM", "/usr/bin/chromium"))
     page = browser.new_page(viewport={"width": 360, "height": 740})
     page.route("https://ostapyrih.github.io/Arclet-Store/catalog.json", lambda route:
-               route.fulfill(json={"games":[dict(id="blocks", name={"en":"Blocks"}, version="1.0.0",
-                                                 genre="Puzzle", description={"en":"Stack the blocks."},
-                                                 author="Arclet", size=1024)]}, headers={"Access-Control-Allow-Origin":"*"}))
+               route.fulfill(json=catalog, headers={"Access-Control-Allow-Origin":"*"}))
     home = f"http://127.0.0.1:{PORT}/"
     page.goto(home)
+    banner_icon = page.locator(".banner .icon-art img.game-icon")
+    assert banner_icon.count() == 1
+    assert page.locator(".shelf .tile .icon-art img.game-icon").count() == 1
+    assert page.locator(".shelf .tile svg.cover").count() == 1
+    page.wait_for_function("""() => {
+        const img = document.querySelector('.banner .icon-art img.game-icon')
+        return img && img.complete && img.naturalWidth === 16 && img.naturalHeight === 16
+    }""")
+    assert banner_icon.get_attribute("src").startswith("data:image/png")
+    pixel = banner_icon.evaluate("""img => {
+        const canvas = document.createElement('canvas')
+        canvas.width = canvas.height = 16
+        const context = canvas.getContext('2d')
+        context.drawImage(img, 0, 0)
+        return Array.from(context.getImageData(0, 0, 1, 1).data)
+    }""")
+    assert pixel == [224, 0, 0, 255], pixel
     page.get_by_role("link", name="Про гру →").click()
+    assert page.locator(".banner .icon-art img.game-icon").count() == 1
+    assert page.locator(".product-icon img.game-icon").count() == 1
     page.get_by_role("link", name="Увійти для встановлення").click()
     page.wait_for_url(home+"id/?game=blocks")
     assert not page.get_by_role("searchbox").count()

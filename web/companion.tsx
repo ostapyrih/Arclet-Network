@@ -1,18 +1,19 @@
 import {JavaImport} from './java-import'
-import {Cover} from './cover'
+import {Cover,GameIcon} from './cover'
 import {useEffect,useState,useRef} from 'react'
 import {localized,t} from './language'
-import {mediaURL,screenshotURLs,storeBase as base} from './store-media'
+import {iconURL,mediaURL,screenshotURLs,storeBase as base} from './store-media'
 
 type Job={id:number,operation:string,state:string,game:string,title?:string,nick:string,detail:string}
 type Device={number:number,name?:string,owner:boolean,online:boolean,firmware:string,free:number,games:Record<string,number>,titles?:Record<string,string>,queue:Job[]}
 type Game={
  id:string,name:{uk:string,en:string},description:{uk:string,en:string},genre:string,author:string,version:string,size:number,
- kind?:string,cover?:string,screenshots?:string[],publisher?:string,license?:string,source_url?:string,min_system?:string,
+ kind?:string,cover?:string,icon_base64?:string,screenshots?:string[],publisher?:string,license?:string,source_url?:string,min_system?:string,
  display?:string[],requires?:{axes?:number,features?:string[]},uses?:{features?:string[]},match?:string
 }
 function gameCover(g:Game){
  const src=mediaURL(g.cover)
+ if(iconURL(g.icon_base64))return <div key={g.icon_base64} className="icon-art"><GameIcon icon={g.icon_base64}/></div>
  return <Cover key={src} src={src}/>
 }
 const labels:Record<string,string>={test:t('Private test','Приватний тест'),import:t('Import Java ME','Імпорт Java ME'),pending:t('Awaiting owner approval','Очікує підтвердження власника'),queued:t('Queued','У черзі'),running:t('In progress','Виконується'),install:t('Install','Встановити'),remove:t('Uninstall','Видалити'),update:t('Update','Оновити')}
@@ -66,6 +67,7 @@ function ConsoleSettings({device,busy,rename}:{device:Device,busy:boolean,rename
 }
 function ProductDetails({game:g}:{game:Game}){
  const screenshots=screenshotURLs(g.screenshots)
+ const hasIcon=!!iconURL(g.icon_base64)
  const facts=[
   [t('Author','Автор'),g.author],
   [t('Publisher','Видавець'),g.publisher],
@@ -89,6 +91,7 @@ function ProductDetails({game:g}:{game:Game}){
   </section>}
   <section aria-labelledby="product-info-title">
    <h2 id="product-info-title">{t('Game information','Інформація про гру')}</h2>
+   {hasIcon&&<div className="product-icon"><GameIcon icon={g.icon_base64}/></div>}
    <dl>{facts.filter(([,value])=>value).map(([label,value])=><div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
    {source&&<a href={source}>{t('Source code','Вихідний код')}</a>}
   </section>
