@@ -16,6 +16,7 @@ type Game={
 }
 function gameCover(g:Game){
  const src=mediaURL(g.cover)
+ if(src)return <Cover key={src} src={src}/>
  if(iconPaths(g.icon_base64))return <div key={g.icon_base64} className="icon-art"><GameIcon icon={g.icon_base64}/></div>
  return <Cover key={src} src={src}/>
 }
