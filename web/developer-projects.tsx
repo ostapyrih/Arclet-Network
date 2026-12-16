@@ -5,6 +5,7 @@ import {formatGameVersion as version} from './game-version'
 import {AsyncState} from './async-state'
 import {GameIcon} from './cover'
 import {DeveloperTabs} from './developer-tabs'
+import {DeveloperWorkspaceLabel} from './developer-docs'
 import {ProjectsLanding,type Project} from './developer-landing'
 import {openDeveloperPage} from './developer-navigation'
 import {iconPaths} from './store-media'
@@ -449,7 +450,7 @@ export function DeveloperProjects({game,analytics}:{game:string;analytics:ReactN
         <a className="dev-back" href="/developer/">← {t('All projects','Усі проєкти')}</a>
         <div className="dev-release-top">
         <GameTitle className="dev-project-identity" textClassName="dev-project-name" heading="h1"
-          eyebrow={<div className="release-workspace">{t('Developer Console','Кабінет розробника')}</div>}
+          eyebrow={<DeveloperWorkspaceLabel/>}
           title={latest?.name.en||latest?.name.uk||entry?.title||game}
           meta={entry&&<p className="dev-id">{game} · {entry.owned?t('Project owner','Власник проєкту'):t('Tester','Тестувальник')}</p>}
           iconSlot={entry?.owned&&detail&&<div className="dev-game-icon">

@@ -1,5 +1,6 @@
 import {AsyncState} from './async-state'
 import {useState,type ReactNode} from 'react'
+import {DeveloperWorkspaceLabel} from './developer-docs'
 import {GameTitle} from './game-title'
 import {ReleaseChip} from './developer-releases'
 import {language,t} from './language'
@@ -22,7 +23,7 @@ export function ProjectsLanding({projects,loaded,error,notice,navigation}:{
   return <section className="projects-landing" aria-labelledby="projects-title">
     <header className="projects-heading">
       <div>
-        <div className="release-workspace">{t('Developer Console','Кабінет розробника')}</div>
+        <DeveloperWorkspaceLabel/>
         <h1 id="projects-title">{t('Your projects','Ваші проєкти')}</h1>
         <p>{t('Build and listing status in one place.','Статус збірок і лістингів на одному екрані.')}</p>
       </div>

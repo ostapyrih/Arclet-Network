@@ -17,7 +17,7 @@ with sync_playwright() as pw:
     page.set_default_timeout(6000)
     def route(r):
         url = r.request.url
-        if url in (base+'/',base+'/id/',base+'/profile/'):
+        if url in (base+'/',base+'/id/',base+'/profile/',base+'/developer/',base+'/developer/games/demo/',base+'/developer/cli/',base+'/developer/analytics/',base+'/developer/review/'):
             r.fulfill(path=root/'web/index.html')
         elif url in (base+'/id/app.js',base+'/id/app.css'):
             r.fulfill(path=root/'web/dist'/url.split('/')[-1])
@@ -28,6 +28,7 @@ with sync_playwright() as pw:
                 r.fulfill(status=200 if mode['signed_in'] else 401,json={
                     'nick':mode['nick'], 'avatar':mode['avatar']
                 } if mode['signed_in'] else {})
+            elif op=='developer': r.fulfill(json={'projects':[]})
             elif op=='devices': r.fulfill(json={'devices':[]})
             elif op=='logout':
                 mode['signed_in']=False
@@ -155,6 +156,18 @@ with sync_playwright() as pw:
             assert link.bounding_box()['height'] >= 44
             expect(page.locator('.site-nav').get_by_role('link',name=name,exact=True)).to_have_count(0)
             assert page.evaluate('document.documentElement.scrollWidth <= document.documentElement.clientWidth')
+            for path, container in (('/developer/', '.projects-heading'),
+                                    ('/developer/games/demo/', '.dev-release-header'),
+                                    ('/developer/analytics/', '.profile-heading'),
+                                    ('/developer/review/', '.profile-heading'),
+                                    ('/developer/cli/', '.profile-heading')):
+                page.goto(base+path)
+                docs = page.get_by_role('link', name='Docs' if locale=='en' else 'Документація', exact=True)
+                expect(docs).to_have_count(1)
+                expect(page.locator(container).locator('a.developer-docs-link')).to_be_visible()
+                expect(docs).to_have_attribute('href', 'https://ostapyrih.github.io/Arclet-Docs/'+suffix)
+                assert docs.bounding_box()['height'] >= 44
+                assert page.evaluate('document.documentElement.scrollWidth <= document.documentElement.clientWidth')
     browser.close()
 
-print('ok   avatar in header and profile update, fallback/sign-out/recovery, keyboard and persistent language, 320–430 and desktop, localized Store footer')
+print('ok   avatar in header and profile update, fallback/sign-out/recovery, keyboard and persistent language, 320–430 and desktop, localized Store footer and Developer Console docs')

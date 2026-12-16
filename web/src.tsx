@@ -3,6 +3,7 @@ import {hasPixelAvatar,PixelAvatar} from './pixel-avatar'
 import {ModalFrame} from './modal-frame'
 import {Developer} from './developer'
 import {followDeveloperLink,useDeveloperRoute} from './developer-navigation'
+import {developerDocsURL,DeveloperDocsLink} from './developer-docs'
 import {DeveloperCLI} from './developer-cli'
 import {MyProfile,Social} from './social'
 import {Companion} from "./companion"
@@ -121,7 +122,7 @@ function App(){
        <button onClick={()=>void checkSession()}>{t('Retry','Повторити')}</button>
      </section></div>:
      (developer||social||profile)&&user&&!user.recovery?<div className="profile-page" onClick={developer?followDeveloperLink:undefined}>
-       {developer&&<div className="profile-heading"><h1>{developerTitle}</h1></div>}
+       {developer&&<div className="profile-heading developer-profile-heading"><h1>{developerTitle}</h1><DeveloperDocsLink/></div>}
       {message&&<p role="alert">{message}</p>}
       {cli?<DeveloperCLI key={user.nick} nick={user.nick}/>:developer?<Developer key={user.nick+":"+path}/>:profile?<MyProfile key={user.nick} me={user.nick}
         onAvatarChange={avatar=>setUser(current=>current?.nick===user.nick?{...current,avatar}:current)}/>:<Social key={user.nick} me={user.nick}/>}
@@ -169,7 +170,7 @@ function App(){
     </section>
     </div>}
     {shop&&<footer className="store-footer" role="contentinfo">
-      <a href={t('https://ostapyrih.github.io/Arclet-Docs/','https://ostapyrih.github.io/Arclet-Docs/uk/')}>
+      <a href={developerDocsURL}>
         {t('For developers','Для розробників')}
       </a>
     </footer>}

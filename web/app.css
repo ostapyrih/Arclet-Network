@@ -127,6 +127,11 @@ body:has(.screenshot-viewer[open]){overflow:hidden}
 }
 .profile-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:16px}
 .profile-heading h1,.social h2{margin:0}
+.developer-profile-heading{flex-wrap:wrap;column-gap:12px;row-gap:0}
+.developer-workspace-links{display:flex;align-items:center;flex-wrap:wrap;gap:0 12px}
+.developer-docs-link,.developer a.developer-docs-link{display:inline-flex;align-items:center;gap:4px;min-height:44px;color:#c3ccda;font-size:13px;font-weight:650;text-underline-offset:3px}
+.developer-docs-link:hover,.developer-docs-link:focus-visible,.developer a.developer-docs-link:hover,.developer a.developer-docs-link:focus-visible{color:#bcfa75}
+@media(max-width:730px){.developer-workspace-links{column-gap:8px}.developer-workspace-links .developer-docs-link{font-size:12px}}
 .social{display:grid;grid-template-columns:minmax(0,2fr) minmax(270px,1fr);gap:20px;align-items:start}
 .social section{min-width:0;overflow-wrap:anywhere}
 .social button{margin:4px 0}
