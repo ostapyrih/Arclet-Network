@@ -34,6 +34,7 @@ services:
     restart: unless-stopped
     environment:
       <<: *db
+      ARCLET_TEST_SIGNING_SEED: ${ARCLET_TEST_SIGNING_SEED:-}
       ARCLET_DEVICE_SERIAL_KEY: ${ARCLET_DEVICE_SERIAL_KEY:-}
       ARCLET_ENV: ${ARCLET_ENV:-production}
       STORAGE_WARNING_BYTES: ${STORAGE_WARNING_BYTES:-0}

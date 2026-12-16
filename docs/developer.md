@@ -39,24 +39,48 @@ Zero disables this warning. It does not impose a storage limit.
 
 Apply migrations 021 and 022 before updating console firmware. Rebuild Sessions
 packages with the new SDK so the reviewed digest covers their policy.
-The owner can test any uploaded build. To share a private build, explicitly
-send it to the project's test group. Upgrading preserves membership but does
-not share existing drafts. Public Store releases and independent Store review
-permissions are unchanged.
+To share a private build, explicitly send it to the project's test group.
+Upgrading preserves membership but does not share existing drafts. Public Store
+releases, ordinary owner downloads, and independent Store review permissions
+are unchanged.
 
-Each group has up to 32 seats, counting members and reservations. Add testers
-by Arclet ID or create a seven-day, one-use invitation. Accepting converts the
-reservation to membership. Revocation or expiry releases a reservation.
-Removing a tester also blocks pending downloads but cannot erase files
-they already received. Keep invite tokens in URL fragments, and do not capture
-API request bodies in logs. The API stores only token digests.
+A group holds up to 32 actual members. Add testers by Arclet ID or use a
+reusable link that remains valid until revoked. No seats are reserved by
+links, and up to 32 links can be active separately. The upgrade retires
+previous single-use links without removing any members. Revoking a link
+does not remove people who already joined. Removing a tester blocks them
+from rejoining through a link until the owner deliberately adds their Arclet
+ID again. Keep invite tokens in URL fragments, and do not capture API
+request bodies in logs. The API stores only token digests.
 
-A project owner, invited tester or eligible reviewer can send a private game
-up to 2 MiB to a console they own. The job expires in 30 minutes. Confirm on
-the console after comparing the digest prefix. The loader checks the entire
-SHA-512 digest and Game ID, runs offline with temporary saves and leaves the
-installed version in place. Only test trusted code. Native games execute with
-device privileges and temporary saves are not a security sandbox.
+### Managed test signing
+
+Provision a dedicated Ed25519 seed as 64 hex characters in the Network API
+secret environment (`ARCLET_TEST_SIGNING_SEED`). Only the corresponding
+public key is provisioned in test-capable firmware. Never reuse the Store,
+package publisher, developer, or firmware signing secrets. Do not commit the
+seed or put it in a firmware environment. Without a configured seed, ordinary
+build uploads and Store review still work, but new builds are not eligible for
+managed test sharing or console testing.
+
+At the first accepted upload of each immutable build SHA-512, Network signs a
+detached permit that binds the project, package digest, UTC signing instant
+and deadline 28 × 24 hours later. Re-uploading identical bytes or sharing
+again does not issue a new permit. Legacy drafts without a permit and expired
+drafts need a newly built upload; shared expired entries remain visible but not
+downloadable by testers. Do not expect old firmware to fetch managed tests.
+Plan key changes alongside firmware public-key rollout; changing a server
+seed does not re-sign existing artifacts.
+
+Authorized testers, owners and eligible reviewers can send a signed private
+test artifact up to 2 MiB to a console they own. The job expires in 30 minutes
+or at the permit deadline, whichever comes first. Confirm on the console
+after comparing the digest prefix. Managed firmware verifies date, scope
+and package bytes before running a one-time copy with temporary saves; a
+normal public release and independent local developer debug still use their
+own trust rules. A managed expiry is not DRM for already copied files or
+modified firmware. Native games execute with device privileges and temporary
+saves are not a security sandbox.
 
 Run a separate Compose project with its own PostgreSQL volume, credentials,
 build repository, origin and ports. Set `ARCLET_ENV=development` only there.

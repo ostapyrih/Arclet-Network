@@ -44,7 +44,7 @@ type request struct {
 	Action, Text                               string
 	TitleEN, DescriptionEN                     string
 	Cursor                                     int64
-	java                                       bool
+	java, testLease                            bool
 	payload                                    []byte
 	Console, Job, Free                         int64
 	Game, Operation, Firmware, Outcome, Detail string
@@ -321,7 +321,7 @@ func action(ctx context.Context, tx *sql.Tx, op string, in request, out *result)
 				return unlink(ctx, tx, uid, device, op, in, out)
 			}
 			if op == "social" && in.Action == "awards" {
-				return listAwards(ctx, tx, uid, in.Cursor, out)
+				return listAwards(ctx, tx, uid, in.Cursor, !slot.Valid, out)
 			}
 			if op == "sync" && slot.Valid && in.Pull {
 				if err := syncAwards(ctx, tx, uid, in, out); err != nil {
@@ -446,6 +446,7 @@ func identity(db *sql.DB, matches *hub) http.Handler {
 		}
 		in.java = r.URL.Query().Get("java") == "1"
 		in.PrivateTests = r.URL.Query().Get("tests") == "1"
+		in.testLease = r.URL.Query().Get("testlease") == "1"
 		if op == "lobby" && in.Action == "gameRPC" && !calls.allow() {
 			fail(429, "busy")
 			return
@@ -487,7 +488,7 @@ func identity(db *sql.DB, matches *hub) http.Handler {
 		if err != nil {
 			var pg *pq.Error
 			switch {
-			case errors.Is(err, errTesterCapacity), errors.Is(err, errTesterInvite):
+			case errors.Is(err, errTesterCapacity), errors.Is(err, errTesterInvite), errors.Is(err, errTestInviteLimit), errors.Is(err, errTestBuildSigning):
 				fail(409, err.Error())
 			case errors.Is(err, errPublishUnavailable):
 				fail(503, "GitHub Store publishing is not configured")

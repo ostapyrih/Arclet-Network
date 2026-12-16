@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"database/sql"
 	"encoding/json"
 	"fmt"
@@ -166,4 +167,102 @@ func TestPrivateProfileActivityHTTP(t *testing.T) {
 	if bytes.Contains(legacyBody, []byte("play_minutes")) || !bytes.Contains(legacyBody, []byte("Old Name")) {
 		t.Fatalf("legacy activity feed behavior changed: %s", legacyBody)
 	}
+	// Simulate records that existed before migration as well as newer reports.
+	exec("UPDATE play_sessions SET profile_revision=NULL WHERE player=$1 AND game='offline-only'", self)
+	var nick string
+	if err := db.QueryRow("SELECT nick FROM accounts WHERE id=$1", self).Scan(&nick); err != nil {
+		t.Fatal(err)
+	}
+	const apply = "SELECT profile_apply_history_baseline($1,$2,$3,$4)"
+	if _, err := db.Exec(apply, self, strings.ToLower(nick), "awards-only", "only"); err == nil {
+		t.Fatal("wrong exact account nickname was accepted")
+	}
+	if _, err := db.Exec(apply, self, nick, "awards-only", "wrong"); err == nil {
+		t.Fatal("wrong exact achievement code was accepted")
+	}
+	var count int
+	if err := db.QueryRow("SELECT count(*) FROM profile_history_baselines WHERE account_id=$1", self).Scan(&count); err != nil || count != 0 {
+		t.Fatalf("failed reset left partial metadata: %v count=%d", err, count)
+	}
+	exec(apply, self, nick, "awards-only", "only")
+	masked := call(op, selfToken, "{}", "same-origin", 200)
+	if bytes.Contains(masked, []byte("awards-only")) || bytes.Contains(masked, []byte("old-client")) ||
+		bytes.Contains(masked, []byte("offline-only")) || bytes.Contains(masked, []byte("2026-07")) ||
+		bytes.Contains(masked, []byte(`"play_minutes":11`)) || !bytes.Contains(masked, []byte("badge8")) {
+		t.Fatalf("unexpected profile baseline result %s", masked)
+	}
+	older := call("social", selfToken, `{"action":"awards"}`, "same-origin", 200)
+	if bytes.Contains(older, []byte("awards-only")) || !bytes.Contains(older, []byte("Badge 1")) {
+		t.Fatalf("browser achievement history didn't respect exact mask: %s", older)
+	}
+	ctx := context.Background()
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var resultForConsole result
+	// A duplicate fully-unlocked report neither creates progress nor changes the revision.
+	err = syncAwards(ctx, tx, self, request{Award: &award{Game: "awards-only", Code: "only", Title: "Only", Goal: 1, Progress: 1}}, &resultForConsole)
+	if err != nil {
+		tx.Rollback()
+		t.Fatal(err)
+	}
+	if err = listAwards(ctx, tx, self, 0, false, &resultForConsole); err != nil {
+		tx.Rollback()
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(resultForConsole.Items)
+	if err != nil || !bytes.Contains(raw, []byte("awards-only")) {
+		tx.Rollback()
+		t.Fatalf("console award lost: %s %v", raw, err)
+	}
+	if err = tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	exec("UPDATE play_sessions SET minutes=42 WHERE player=$1 AND game='offline-only'", self)
+	exec("INSERT INTO activity(player,game,title,created) VALUES($1,'brick','Fresh launch','2026-08-02T03:04:05Z')", self)
+	reg(self, "brick", 3)
+	exec("INSERT INTO achievements(account_id,game,code,title,goal,progress) VALUES($1,'awards-only','new_real','New earned award',1,1)", self)
+	after := call(op, selfToken, "{}", "same-origin", 200)
+	if !bytes.Contains(after, []byte("Fresh launch")) || !bytes.Contains(after, []byte(`"play_minutes":3`)) ||
+		!bytes.Contains(after, []byte("new_real")) || bytes.Contains(after, []byte(`"code":"only"`)) ||
+		bytes.Contains(after, []byte("offline-only")) {
+		t.Fatalf("stale rows resurfaced or new reports were lost: %s", after)
+	}
+	if afterPeer := call(op, peerToken, "{}", "same-origin", 200); !bytes.Equal(afterPeer, peerBody) {
+		t.Fatalf("other account changed after baseline: %s", afterPeer)
+	}
+	var total int
+	if err := db.QueryRow("SELECT sum(minutes) FROM play_sessions WHERE player=$1 AND game='brick'", self).Scan(&total); err != nil || total != 14 {
+		t.Fatalf("original session minutes were modified: total=%v err=%v", total, err)
+	}
+	exec("DELETE FROM profile_history_baselines WHERE account_id=$1", self)
+	restored := call(op, selfToken, "{}", "same-origin", 200)
+	if !bytes.Contains(restored, []byte(`"play_minutes":14`)) || !bytes.Contains(restored, []byte(`"code":"only"`)) || !bytes.Contains(restored, []byte("offline-only")) {
+		t.Fatalf("reversal failed: %s", restored)
+	}
+
+	// Incomplete awards can surface again only through a real revision advance.
+	exec(apply, self, nick, "brick", "partial")
+	older = call("social", selfToken, `{"action":"awards"}`, "same-origin", 200)
+	if bytes.Contains(older, []byte("Partial")) {
+		t.Fatalf("in-progress mask failed: %s", older)
+	}
+	tx, err = db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = syncAwards(ctx, tx, self, request{Award: &award{Game: "brick", Code: "partial", Title: "Partial", Goal: 10, Progress: 10}}, &resultForConsole)
+	if err != nil {
+		tx.Rollback()
+		t.Fatal(err)
+	}
+	if err = tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	completed := call(op, selfToken, "{}", "same-origin", 200)
+	if !bytes.Contains(completed, []byte(`"code":"partial"`)) {
+		t.Fatalf("new achievement revision was hidden: %s", completed)
+	}
+
 }

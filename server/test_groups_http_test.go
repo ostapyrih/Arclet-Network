@@ -2,8 +2,10 @@ package main
 
 import (
 	"bytes"
+	"crypto/ed25519"
 	"crypto/sha512"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -79,6 +81,17 @@ func TestTesterGroupsHTTP(t *testing.T) {
 		return hash
 	}
 	draft, hidden, published, reviewed := build("draft", 1, false), build("hidden", 2, false), build("published", 3, true), build("reviewed", 4, false)
+	seed := bytes.Repeat([]byte{0x26}, 32)
+	setPermit := func(hash string, now time.Time) {
+		t.Helper()
+		permit, start, end, err := issueTestPermit(seed, game, hash, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		exec("UPDATE developer_builds SET test_permit=$1,test_signed_at=$2,test_expires_at=$3 WHERE project=$4 AND sha512=$5",
+			permit, start, end, game, hash)
+	}
+	setPermit(draft, time.Now().Add(-time.Hour))
 	exec("INSERT INTO developer_submissions(project,sha512,title,description,title_en,description_en,assets) VALUES($1,$2,'A game','','','','{}')", game, reviewed)
 	exec("INSERT INTO development_modules VALUES($1,1,$2)", game, draft)
 	store := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -145,7 +158,7 @@ func TestTesterGroupsHTTP(t *testing.T) {
 		return check(send("POST", "/api/v1/id/"+op, "", f), status)
 	}
 	syncConsole := func() string {
-		return string(firmware("sync?tests=1", fields{"action": "home", "games": map[string]int{}}, 200).Command)
+		return string(firmware("sync?tests=1&testlease=1", fields{"action": "home", "games": map[string]int{}}, 200).Command)
 	}
 	checkDev := func(a user, want error) {
 		t.Helper()
@@ -179,10 +192,11 @@ func TestTesterGroupsHTTP(t *testing.T) {
 		t.Fatalf("old private draft issued: %s", r)
 	}
 	pkg := func(hash string, job int64, want int) {
-		firmware("package", fields{"operation": "test", "game": game, "code": hash, "job": job}, want)
+		firmware("package?testlease=1", fields{"operation": "test", "game": game, "code": hash, "job": job}, want)
 	}
 	pkg(hidden, old, 401)
 	check(act(tester, "publishTestBuild", fields{"code": draft}), 401)
+	check(act(owner, "publishTestBuild", fields{"code": hidden}), 409)
 	check(act(owner, "publishTestBuild", fields{"code": draft}), 200)
 	check(act(owner, "publishTestBuild", fields{"code": draft}), 200)
 	if data := get(tester); bytes.Contains(data, []byte(hidden)) || !bytes.Contains(data, []byte(draft)) {
@@ -191,10 +205,38 @@ func TestTesterGroupsHTTP(t *testing.T) {
 	dl(tester, draft, 200)
 	job := check(act(tester, "testConsole", fields{"code": draft, "console": console}), 200).Next
 	checkDev(tester, nil)
-	if r := syncConsole(); job < 1 || !strings.Contains(r, draft) {
-		t.Fatalf("shared draft wasn't issued: %s", r)
+	if out := firmware("sync?tests=1", fields{"action": "home", "games": map[string]int{}}, 200); string(out.Command) != "{}" {
+		t.Fatalf("legacy firmware got test command: %s", out.Command)
 	}
+	cmd := syncConsole()
+	var reply struct {
+		Hash, TestPermit string
+		ServerTime       int64
+	}
+	if err := json.Unmarshal([]byte(cmd), &reply); err != nil || job < 1 || reply.Hash != draft ||
+		reply.ServerTime < time.Now().Unix()-10 || reply.ServerTime > time.Now().Unix()+1 {
+		t.Fatalf("shared draft wasn't issued: %s (%v)", cmd, err)
+	}
+	proof, err := hex.DecodeString(reply.TestPermit)
+	if err != nil || len(proof) != 180 || !ed25519.Verify(ed25519.NewKeyFromSeed(seed).Public().(ed25519.PublicKey), proof[:116], proof[116:]) {
+		t.Fatal("console command lacked a valid test attestation")
+	}
+	firmware("package", fields{"operation": "test", "game": game, "code": draft, "job": job}, 401)
 	pkg(draft, job, 503) // Authorized; only the real external package store is intentionally unconfigured.
+	setPermit(draft, time.Now().Add(-testBuildLifetime-time.Hour))
+	if r := syncConsole(); r != "{}" {
+		t.Fatalf("expired test command issued: %s", r)
+	}
+	pkg(draft, job, 401)
+	check(act(owner, "publishTestBuild", fields{"code": draft}), 409)
+	dl(tester, draft, 404)
+	dl(tester, published, 200)
+	dl(owner, draft, 200)
+	checkDev(tester, errDenied)
+	if data := get(tester); !bytes.Contains(data, []byte(draft)) || !bytes.Contains(data, []byte(`"test_expired":true`)) {
+		t.Fatalf("expired shared metadata missing: %s", data)
+	}
+	setPermit(draft, time.Now().Add(-time.Hour))
 	check(act(owner, "uninvite", fields{"text": tester.nick}), 200)
 	if r := syncConsole(); r != "{}" {
 		t.Fatalf("removed member got a build: %s", r)
@@ -215,8 +257,7 @@ func TestTesterGroupsHTTP(t *testing.T) {
 		if err := json.Unmarshal(out.Developer, &i); err != nil || !keyRE.MatchString(i.Token) || i.ID < 1 {
 			t.Fatalf("invalid invite: %s", out.Developer)
 		}
-		exp, err := time.Parse(time.RFC3339, i.ExpiresAt)
-		if err != nil || time.Until(exp) < 167*time.Hour+59*time.Minute || time.Until(exp) > 168*time.Hour {
+		if i.ExpiresAt != "" {
 			t.Fatalf("invalid expiry: %s", i.ExpiresAt)
 		}
 		return i
@@ -245,37 +286,35 @@ func TestTesterGroupsHTTP(t *testing.T) {
 		}
 	}
 	i := newInvite()
-	groupUsed(1, i.Token)
+	groupUsed(0, i.Token)
 	check(accept(user{}, i), 401)
 	check(accept(owner, i), 409)
 	check(accept(recipient, link{Token: "BAD"}), 409)
-	race(func() *httptest.ResponseRecorder { return accept(recipient, i) }, func() *httptest.ResponseRecorder { return accept(other, i) })
-	var winner int64
-	if err := db.QueryRow("SELECT redeemed_by FROM developer_test_invites WHERE id=$1", i.ID).Scan(&winner); err != nil {
-		t.Fatal(err)
-	}
-	win, lose := recipient, other
-	if win.id != winner {
-		win, lose = lose, win
-	}
-	check(accept(win, i), 200)
-	check(accept(lose, i), 409)
-	revoked := newInvite()
-	check(act(owner, "revokeInvite", fields{"job": revoked.ID}), 200)
-	check(accept(lose, revoked), 409)
-	expired := newInvite()
-	exec("UPDATE developer_test_invites SET expires_at=now()-interval '1 hour' WHERE id=$1", expired.ID)
-	check(accept(lose, expired), 409)
-	held := newInvite()
-	for range 29 {
+	check(accept(recipient, i), 200)
+	check(accept(other, i), 200)
+	check(accept(recipient, i), 200)
+	groupUsed(2, i.Token)
+	check(act(owner, "revokeInvite", fields{"job": i.ID}), 200)
+	check(accept(other, i), 409)
+	groupUsed(2, "") // Revoking a link does not remove accepted people.
+	active := newInvite()
+	check(accept(tester, active), 409) // Removed user cannot rejoin with any bearer link.
+	check(act(owner, "invite", fields{"text": tester.nick}), 200)
+	check(accept(tester, active), 200)
+	groupUsed(3, active.Token)
+	legacy := secret(32)
+	exec("INSERT INTO developer_test_invites(project,token_hash,expires_at) VALUES($1,$2,now()+interval '6 days')", game, digest(legacy))
+	check(accept(other, link{Token: legacy}), 409) // Never silently widen a legacy invite.
+	for range 28 {
 		exec("INSERT INTO developer_testers(project,account_id) VALUES($1,$2)", game, newUser().id)
 	}
-	groupUsed(31, held.Token)
-	race(func() *httptest.ResponseRecorder { return act(owner, "invite", fields{"text": tester.nick}) }, func() *httptest.ResponseRecorder { return act(owner, "createInvite", nil) })
-	groupUsed(32, held.Token)
-	check(accept(lose, held), 200)
-	check(act(owner, "createInvite", nil), 409)
-	check(act(owner, "uninvite", fields{"text": win.nick}), 200)
-	check(accept(win, i), 409)
-	_ = newInvite()
+	groupUsed(31, active.Token)
+	left, right := newUser(), newUser()
+	race(func() *httptest.ResponseRecorder { return accept(left, active) }, func() *httptest.ResponseRecorder { return accept(right, active) })
+	groupUsed(32, active.Token)
+	_ = newInvite() // Full membership does not block creating a link.
+	check(act(owner, "uninvite", fields{"text": recipient.nick}), 200)
+	check(accept(recipient, active), 409)
+	check(act(owner, "invite", fields{"text": recipient.nick}), 200)
+	groupUsed(32, active.Token)
 }

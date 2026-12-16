@@ -13,12 +13,27 @@ const storeReleasedBuild = `b.original_release OR EXISTS(
  SELECT FROM developer_submissions s WHERE s.project=b.project AND s.sha512=b.sha512
  AND NOT s.listing_only AND s.status='published')`
 const groupVisibleBuild = `b.test_shared OR ` + storeReleasedBuild
+const testPermitLive = `b.test_permit IS NOT NULL AND b.test_signed_at<=statement_timestamp()
+ AND b.test_expires_at>statement_timestamp()`
+const groupDownloadableBuild = `(b.test_shared AND ` + testPermitLive + `) OR ` + storeReleasedBuild
 
 func buildTestAccess(game, account, hash string) string {
+	return privateBuildAccess(game, account, hash, false)
+}
+
+func firmwareTestAccess(game, account, hash string) string {
+	return privateBuildAccess(game, account, hash, true)
+}
+
+func privateBuildAccess(game, account, hash string, requirePermit bool) string {
+	permit := ""
+	if requirePermit {
+		permit = " AND (" + testPermitLive + ")"
+	}
 	// All SQL fragments passed here are program constants, not input strings.
 	return `EXISTS(SELECT FROM developer_builds b JOIN developer_projects p ON p.game=b.project
- WHERE b.project=` + game + ` AND b.sha512=` + hash + ` AND (
- p.owner_id=` + account + ` OR ((` + groupVisibleBuild + `) AND
+ WHERE b.project=` + game + ` AND b.sha512=` + hash + permit + ` AND (
+ p.owner_id=` + account + ` OR ((` + groupDownloadableBuild + `) AND
  EXISTS(SELECT FROM developer_testers t WHERE t.project=b.project AND t.account_id=` + account + `))
  OR (EXISTS(SELECT FROM developer_reviewers r WHERE r.account_id=` + account + `) AND
  EXISTS(SELECT FROM developer_submissions s WHERE s.project=b.project AND s.sha512=b.sha512
@@ -26,33 +41,45 @@ func buildTestAccess(game, account, hash string) string {
 }
 
 var testAccess = buildTestAccess("$1", "$2", "$3")
+var testFirmwareAccess = firmwareTestAccess("$1", "$2", "$3")
 
 func queueTest(ctx context.Context, tx *sql.Tx, uid int64, in request, out *result) error {
 	if !projectID.MatchString(in.Game) || !buildHash.MatchString(in.Code) {
 		return errConflict
+	}
+	var authorized, signed bool
+	if err := tx.QueryRowContext(ctx, `SELECT `+testAccess+`,EXISTS(SELECT FROM developer_builds b
+ WHERE b.project=$1 AND b.sha512=$3 AND (`+testPermitLive+`))`, in.Game, uid, in.Code).Scan(&authorized, &signed); err != nil {
+		return err
+	}
+	if !authorized {
+		return errDenied
+	}
+	if !signed {
+		return errTestBuildSigning
 	}
 	// An unauthorized legacy job must not occupy the console's one active
 	// slot for this game when a freshly authorized build is queued.
 	if _, err := tx.ExecContext(ctx, `UPDATE commands q SET state='cancelled' FROM consoles c
  WHERE q.device=c.device AND c.number=$4 AND c.owner_id=$2 AND q.game=$1 AND q.requester=$2
  AND q.operation='test' AND q.state IN ('queued','running')
- AND (q.expires<=now() OR NOT `+buildTestAccess("q.game", "$2", "q.build_hash")+`) AND `+testAccess,
+ AND (q.expires<=now() OR NOT `+firmwareTestAccess("q.game", "$2", "q.build_hash")+`) AND `+testFirmwareAccess,
 		in.Game, uid, in.Code, in.Console); err != nil {
 		return err
 	}
 	return tx.QueryRowContext(ctx, `INSERT INTO commands(device,requester,game,operation,state,expires,build_hash)
- SELECT c.device,$2,$1,'test','queued',now()+interval '30 minutes',$3 FROM consoles c
+ SELECT c.device,$2,$1,'test','queued',least(now()+interval '30 minutes',b.test_expires_at),$3 FROM consoles c
  JOIN developer_builds b ON b.project=$1 AND b.sha512=$3
- WHERE c.number=$4 AND c.owner_id=$2 AND b.bytes<=2097152 AND `+testAccess+` RETURNING id`, in.Game, uid, in.Code, in.Console).Scan(&out.Next)
+ WHERE c.number=$4 AND c.owner_id=$2 AND b.bytes<=2097152 AND `+testFirmwareAccess+` RETURNING id`, in.Game, uid, in.Code, in.Console).Scan(&out.Next)
 }
 func testPackage(ctx context.Context, tx *sql.Tx, uid int64, device []byte, in request, out *result) error {
-	if !projectID.MatchString(in.Game) || !buildHash.MatchString(in.Code) {
+	if !in.testLease || !projectID.MatchString(in.Game) || !buildHash.MatchString(in.Code) {
 		return errDenied
 	}
 	var ok bool
 	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM commands JOIN consoles USING(device)
  WHERE game=$1 AND requester=$2 AND owner_id=$2 AND build_hash=$3 AND id=$4 AND device=$5
- AND state='running' AND operation='test' AND expires>now()) AND `+testAccess, in.Game, uid, in.Code, in.Job, device).Scan(&ok); err != nil {
+ AND state='running' AND operation='test' AND expires>statement_timestamp()) AND `+testFirmwareAccess, in.Game, uid, in.Code, in.Job, device).Scan(&ok); err != nil {
 		return err
 	}
 	if !ok {
@@ -126,7 +153,7 @@ func checkDevelopment(ctx context.Context, tx *sql.Tx, uid int64, in request) er
 	var denied bool
 	err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM development_modules d JOIN developer_projects p USING(game)
  JOIN developer_builds b ON b.project=d.game AND b.sha512=d.sha512
- WHERE d.game=$1 AND d.version=$2 AND owner_id<>$3 AND NOT ((`+groupVisibleBuild+`) AND
+ WHERE d.game=$1 AND d.version=$2 AND owner_id<>$3 AND NOT ((`+groupDownloadableBuild+`) AND
  EXISTS(SELECT FROM developer_testers WHERE project=d.game AND account_id=$3)))`, in.Game, *in.Version, uid).Scan(&denied)
 	if err != nil {
 		return err

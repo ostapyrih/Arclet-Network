@@ -1,3 +1,4 @@
+import {TestBuildDeadline,testBuildAccess,useTestBuildClock} from './test-build-expiry'
 import {TestGroup} from './test-group'
 import type {TestGroupState} from './test-group-api'
 import {AnalyticsOverview} from './analytics-overview'
@@ -67,6 +68,7 @@ async function project<T>(action:string, fields:Fields={}, signal?:AbortSignal):
 export function DeveloperProjects({game,analytics}:{game:string;analytics:ReactNode}) {
   const [dev,setDev]=useState(false)
   const [detail,setDetail]=useState<ProjectDetail>()
+  const testNow=useTestBuildClock(detail?.builds)
   const [projects,setProjects]=useState<Project[]>([])
   const [queue,setQueue]=useState<Review[]>([])
   const [reviewer,setReviewer]=useState(false)
@@ -594,9 +596,12 @@ export function DeveloperProjects({game,analytics}:{game:string;analytics:ReactN
             {builds.map(build=>{
               const submissions=buildReviews.filter(s=>s.sha512===build.sha512)
               const published=build.published
+              const testAccess=testBuildAccess(build,testNow)
               const state:State=published
                 ?{text:build.version===publishedVersion?t('In Store','У магазині'):t('Previous release','Попередній реліз'),tone:'live'}
                 :submissions[0]?reviewState(submissions[0])
+                :testAccess==='expired'?{text:t('Test expired','Тест прострочено'),tone:'wait'}
+                :build.test_shared&&testAccess==='unavailable'?{text:t('Test signature unavailable','Тестовий підпис недоступний'),tone:'wait'}
                 :build.test_shared?{text:t('Shared with test group','Доступна тестовій групі'),tone:'live'}
                 :{text:t('Private build','Приватна збірка'),tone:'draft'}
               const anchor='build-'+build.sha512
@@ -612,9 +617,10 @@ export function DeveloperProjects({game,analytics}:{game:string;analytics:ReactN
                     <PolicyLabel flags={build.policy}/>
                   </p>
                   <BuildCompatibilityFacts data={build.compatibility}/>
+                  <TestBuildDeadline build={build} now={testNow}/>
                   <div className="release-actions">
                     {published&&<a className="release-action" href={storeURL}>{t('Open in Store','Відкрити в магазині')} →</a>}
-                    <a className="release-action" href={buildURL(game,build.sha512)}>{t('Download','Завантажити')}</a>
+                    {(detail.owned||testAccess==='active'||published)&&<a className="release-action" href={buildURL(game,build.sha512)}>{t('Download','Завантажити')}</a>}
                     {canSubmit(build)&&<button type="button" className="release-action primary" disabled={busy||screenshotCount<2||!isStoreGenre(savedGenre)}
                       onClick={()=>void perform(async()=>{await project('submit',{game,code:build.sha512})},t('Build submitted for review.','Збірку подано на перевірку.'))}>{t('Submit for review','Подати на перевірку')}</button>}
                   </div>
@@ -623,7 +629,7 @@ export function DeveloperProjects({game,analytics}:{game:string;analytics:ReactN
                     {s.comment&&<p>{s.comment}</p>}
                     {s.status==='published'&&s.wasm_registered!=null&&<p>WASM: {s.wasm_registered?t('registered','зареєстровано'):t('registration pending','очікує реєстрації')}</p>}
                   </li>)}</ul>}
-                  {!published&&<TestBuild game={game} build={build} development={dev&&detail.owned}/>}
+                  {testAccess==='active'&&<TestBuild game={game} build={build} development={dev&&detail.owned}/>}
                 </div>
               </details>})}
           </>}
@@ -641,7 +647,7 @@ export function DeveloperProjects({game,analytics}:{game:string;analytics:ReactN
         </section>
       </div>}
       {tab==='access'&&detail.owned&&<TestGroup game={game} group={detail.test_group}
-        members={detail.testers} builds={detail.builds} refresh={()=>setRevision(n=>n+1)}/>}
+        members={detail.testers} builds={detail.builds} now={testNow} refresh={()=>setRevision(n=>n+1)}/>}
     </div>}
     </>
   }

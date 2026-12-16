@@ -160,6 +160,8 @@ func developerProject(ctx context.Context, tx *sql.Tx, uid int64, in request, ou
 		   FROM developer_testers t JOIN accounts a ON a.id=t.account_id WHERE t.project=p.game),'[]') ELSE '[]' END,
 		 'builds',COALESCE((SELECT json_agg(b ORDER BY b.created_at DESC) FROM
 		   (SELECT b.sha512,b.version,b.bytes,b.architectures,b.policy,b.created_at,b.original_release,b.compatibility,b.test_shared,
+		      CASE WHEN NOT (`+storeReleasedBuild+`) THEN to_char(b.test_expires_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS"Z"') END AS test_expires_at,
+		      CASE WHEN NOT (`+storeReleasedBuild+`) THEN NOT (`+testPermitLive+`) END AS test_expired,
 		      (`+storeReleasedBuild+`) AS published
 		    FROM developer_builds b WHERE b.project=$1 AND (p.owner_id=$2 OR (`+groupVisibleBuild+`))) b),'[]'),
 		 'submissions',CASE WHEN owner_id=$2 THEN COALESCE((SELECT json_agg(s ORDER BY s.id DESC) FROM

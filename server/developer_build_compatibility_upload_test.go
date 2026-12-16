@@ -10,6 +10,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 )
 
 // Use only a disposable, freshly migrated database. All package storage calls
@@ -80,6 +81,7 @@ func TestDeveloperBuildUploadCompatibility(t *testing.T) {
 	if err := db.QueryRow("SELECT count(*) FROM developer_builds WHERE project=$1", game).Scan(&count); err != nil || count != 0 {
 		t.Fatalf("invalid upload was persisted: %d %v", count, err)
 	}
+	t.Setenv("ARCLET_TEST_SIGNING_SEED", strings.Repeat("26", 32))
 	valid := post(compatibilityFixture(true, nil))
 	var body struct {
 		SHA512        string              `json:"sha512"`
@@ -91,6 +93,28 @@ func TestDeveloperBuildUploadCompatibility(t *testing.T) {
 	var stored string
 	if err := db.QueryRow("SELECT compatibility->>'sdk_version' FROM developer_builds WHERE project=$1 AND sha512=$2", game, body.SHA512).Scan(&stored); err != nil || stored != "0.1.2" {
 		t.Fatalf("metadata not attached to its exact digest: %s %v", stored, err)
+	}
+	permit := func() ([]byte, time.Time, time.Time) {
+		t.Helper()
+		var value []byte
+		var issued, expires time.Time
+		if err := db.QueryRow(`SELECT test_permit,test_signed_at,test_expires_at FROM developer_builds
+ WHERE project=$1 AND sha512=$2`, game, body.SHA512).Scan(&value, &issued, &expires); err != nil {
+			t.Fatal(err)
+		}
+		return value, issued, expires
+	}
+	before, start, end := permit()
+	if len(before) != 180 || end.Sub(start) != 28*24*time.Hour {
+		t.Fatalf("upload missed the exact 28-day signing period: %v / %d", end.Sub(start), len(before))
+	}
+	t.Setenv("ARCLET_TEST_SIGNING_SEED", strings.Repeat("27", 32))
+	if retry := post(compatibilityFixture(true, nil)); retry.Code != 200 {
+		t.Fatalf("identical retry failed: %s", retry.Body)
+	}
+	after, start2, end2 := permit()
+	if !bytes.Equal(before, after) || !start.Equal(start2) || !end.Equal(end2) {
+		t.Fatal("retrying the same uploaded bytes extended or reissued their permit")
 	}
 	ctx := context.Background()
 	tx, err := db.BeginTx(ctx, nil)

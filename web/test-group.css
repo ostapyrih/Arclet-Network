@@ -56,3 +56,6 @@
  .test-group-link-option{align-items:flex-start;flex-direction:column}
  .test-group-dialog .test-group-input{flex-wrap:wrap}
 }
+.test-build-expiry[data-expired=true]{color:#eac082}
+.test-group-build-deadlines li{min-height:34px;justify-content:flex-start;align-items:baseline;flex-wrap:wrap}
+.test-group-build-deadlines li p{margin:0}

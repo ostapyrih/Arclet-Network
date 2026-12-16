@@ -43,8 +43,12 @@ func syncAwards(ctx context.Context, tx *sql.Tx, uid int64, in request, out *res
 	return err
 }
 
-func listAwards(ctx context.Context, tx *sql.Tx, uid, cursor int64, out *result) error {
-	rows, err := tx.QueryContext(ctx, `SELECT revision,game,title||' · '||progress||'/'||goal FROM achievements WHERE account_id=$1 AND revision>$2 ORDER BY revision LIMIT 21`, uid, cursor)
+func listAwards(ctx context.Context, tx *sql.Tx, uid, cursor int64, profile bool, out *result) error {
+	source := "achievements"
+	if profile {
+		source = "profile_visible_awards"
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT revision,game,title||' · '||progress||'/'||goal FROM `+source+` WHERE account_id=$1 AND revision>$2 ORDER BY revision LIMIT 21`, uid, cursor)
 	if err != nil {
 		return err
 	}

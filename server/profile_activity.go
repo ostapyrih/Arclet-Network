@@ -14,16 +14,20 @@ func privateProfileActivity(ctx context.Context, tx *sql.Tx, account int64, out 
 // last_played. Achievement definitions are not known from client progress.
 // All rows come from the browser session's account, not a nick in the body.
 const profileActivitySQL = `
-WITH launches AS (
+WITH baseline AS (
+ SELECT launch_id,session_revision FROM profile_history_baselines WHERE account_id=$1
+), launches AS (
  SELECT DISTINCT ON (game) id,game,title,created
- FROM activity WHERE player=$1
+ FROM activity WHERE player=$1 AND id>coalesce((SELECT launch_id FROM baseline),0)
  ORDER BY game,created DESC,id DESC
 ), times AS (
  SELECT game,sum(minutes) AS play_minutes,max(day) AS report_day
- FROM play_sessions WHERE player=$1 GROUP BY game
+ FROM play_sessions WHERE player=$1
+  AND (NOT EXISTS (SELECT FROM baseline) OR profile_revision>(SELECT session_revision FROM baseline))
+ GROUP BY game
 ), awards AS (
  SELECT game,count(*) FILTER (WHERE progress=goal) AS unlocked_count,count(*) AS reports,max(revision) AS award_revision
- FROM achievements WHERE account_id=$1 GROUP BY game
+ FROM profile_visible_awards WHERE account_id=$1 GROUP BY game
 ), recent AS (
  SELECT game,l.title,l.created,l.id,t.play_minutes,a.unlocked_count,a.award_revision,t.report_day
  FROM launches l FULL JOIN times t USING(game) FULL JOIN awards a USING(game)
@@ -44,7 +48,7 @@ FROM recent r
 CROSS JOIN LATERAL (
  SELECT json_agg(json_build_object('code',code,'title',title,'goal',goal,'progress',progress)
   ORDER BY revision DESC,code) AS badges
- FROM (SELECT code,title,goal,progress,revision FROM achievements
+ FROM (SELECT code,title,goal,progress,revision FROM profile_visible_awards
   WHERE account_id=$1 AND game=r.game AND progress=goal
   ORDER BY revision DESC,code LIMIT 6) displayed
 ) b`

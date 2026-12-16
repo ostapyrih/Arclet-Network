@@ -267,12 +267,24 @@ func developerBuildsWithStore(db *sql.DB, slots chan struct{}, store githubBuild
 			return
 		}
 		hash = fmt.Sprintf("%x", sha512.Sum512(blob))
+		testSeed, err := testSigningSeed()
+		if err != nil {
+			http.Error(w, "test signing unavailable", http.StatusServiceUnavailable)
+			return
+		}
 		if err := store.put(ctx, "/contents/builds/"+game+"/"+hash+".arc", blob); err != nil {
 			http.Error(w, "GitHub could not store the build; retry shortly", http.StatusBadGateway)
 			return
 		}
-		_, err = db.ExecContext(ctx, `INSERT INTO developer_builds(project,sha512,version,bytes,architectures,policy,compatibility)
-		 VALUES($1,$2,$3,$4,$5,$6,$7::jsonb) ON CONFLICT DO NOTHING`, game, hash, pkg.version, len(blob), pkg.arches, pkg.policy, string(compatibility))
+		permit, signedAt, expiresAt, err := issueTestPermit(testSeed, game, hash, time.Now())
+		if err != nil {
+			http.Error(w, "test signing unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		_, err = db.ExecContext(ctx, `INSERT INTO developer_builds
+ (project,sha512,version,bytes,architectures,policy,compatibility,test_permit,test_signed_at,test_expires_at)
+ VALUES($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9,$10) ON CONFLICT DO NOTHING`,
+			game, hash, pkg.version, len(blob), pkg.arches, pkg.policy, string(compatibility), permit, signedAt, expiresAt)
 		if err != nil {
 			http.Error(w, "could not record build; retry shortly", http.StatusServiceUnavailable)
 			return

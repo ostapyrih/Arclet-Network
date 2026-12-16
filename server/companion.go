@@ -158,9 +158,13 @@ func companion(ctx context.Context, tx *sql.Tx, uid int64, device []byte, op str
 			}
 		}
 		return tx.QueryRowContext(ctx, `WITH picked AS (UPDATE commands SET state='running' WHERE id=(
- SELECT id FROM commands WHERE device=$1 AND ($2 OR operation<>'import') AND (operation<>'test' OR ($3 AND requester=$4 AND $4=$5 AND `+buildTestAccess("commands.game", "$4", "commands.build_hash")+`)) AND (expires IS NULL OR expires>now()) AND state IN ('queued','running') ORDER BY (state='running') DESC,id LIMIT 1) RETURNING *)
- SELECT coalesce((SELECT `+commandFields+`::jsonb||json_build_object('hash',q.build_hash)::jsonb FROM picked q JOIN accounts a ON a.id=q.requester),'{}'),
- `+consoleLabel+` FROM consoles WHERE device=$1`, device, in.java, in.PrivateTests && in.Action == "home", uid, owner).Scan(&out.Command, &out.Value)
+ SELECT id FROM commands WHERE device=$1 AND ($2 OR operation<>'import') AND (operation<>'test' OR ($3 AND requester=$4 AND $4=$5 AND `+firmwareTestAccess("commands.game", "$4", "commands.build_hash")+`)) AND (expires IS NULL OR expires>now()) AND state IN ('queued','running') ORDER BY (state='running') DESC,id LIMIT 1) RETURNING *)
+ SELECT coalesce((SELECT `+commandFields+`::jsonb||jsonb_build_object('hash',q.build_hash)
+ || CASE WHEN q.operation='test' THEN jsonb_build_object(
+ 'testPermit',encode((SELECT b.test_permit FROM developer_builds b WHERE b.project=q.game AND b.sha512=q.build_hash),'hex'),
+ 'serverTime',floor(extract(epoch FROM statement_timestamp()))::bigint) ELSE '{}'::jsonb END
+ FROM picked q JOIN accounts a ON a.id=q.requester),'{}'),
+ `+consoleLabel+` FROM consoles WHERE device=$1`, device, in.java, in.PrivateTests && in.testLease && in.Action == "home", uid, owner).Scan(&out.Command, &out.Value)
 	}
 	return errDenied
 }

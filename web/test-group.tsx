@@ -1,10 +1,11 @@
-import {useEffect,useRef,useState} from 'react'
+import {useRef,useState} from 'react'
 import {AsyncState} from './async-state'
 import {Dropdown} from './dropdown'
 import {ReleaseChip,type Build} from './developer-releases'
 import {formatGameVersion} from './game-version'
 import {language,t} from './language'
 import {ModalFrame} from './modal-frame'
+import {TestBuildDeadline,testBuildAccess} from './test-build-expiry'
 import {invitePath,testGroupAction,validTestInvite,type CreatedInvite,type TestGroupState} from './test-group-api'
 import './test-group.css'
 
@@ -17,7 +18,7 @@ const nickPattern=/^[a-zA-Z0-9_]{3,20}$/
 const version=(b:Build)=>'v'+formatGameVersion(b.version)
 const errorText=(e:unknown)=>e instanceof Error?e.message:t('Request failed.','Запит не вдався.')
 
-export function TestGroup({game,group,members,builds,refresh}:{game:string;group?:TestGroupState;members:string[];builds:Build[];refresh:()=>void}){
+export function TestGroup({game,group,members,builds,now,refresh}:{game:string;group?:TestGroupState;members:string[];builds:Build[];now:number;refresh:()=>void}){
  const [nick,setNick]=useState('')
  const [dialog,setDialog]=useState<Dialog>()
  const [selected,setSelected]=useState('')
@@ -29,19 +30,12 @@ export function TestGroup({game,group,members,builds,refresh}:{game:string;group
  const [issued,setIssued]=useState<ReadonlyMap<number,string>>(()=>new Map())
  const opener=useRef<HTMLElement|null>(null)
  const urlField=useRef<HTMLInputElement>(null)
- const full=!!group&&group.used>=group.limit
- const shared=builds.filter(b=>b.test_shared&&!b.published)
- const eligible=builds.filter(b=>!b.published&&!b.test_shared)
+ const full=!!group&&group.members>=group.limit
+ const shared=builds.filter(b=>b.test_shared&&testBuildAccess(b,now)==='active')
+ const inactive=builds.filter(b=>b.test_shared&&!b.published&&testBuildAccess(b,now)!=='active')
+ const eligible=builds.filter(b=>!b.test_shared&&testBuildAccess(b,now)==='active')
  const selectedBuild=eligible.find(b=>b.sha512===selected)
  const actionArgs=useRef(false)
- const onRefresh=useRef(refresh)
- onRefresh.current=refresh
- useEffect(()=>{
-  const next=group?.invites.reduce((at,i)=>Math.min(at,Date.parse(i.expires_at)),Infinity)
-  if(next===undefined||!Number.isFinite(next))return
-  const timer=setTimeout(()=>onRefresh.current(),Math.max(1_000,next-Date.now()+1_000))
-  return ()=>clearTimeout(timer)
- },[group])
  function open(next:Dialog,trigger:HTMLElement){
   opener.current=trigger
   setDialog(next)
@@ -88,10 +82,10 @@ export function TestGroup({game,group,members,builds,refresh}:{game:string;group
  const dialogTitle=dialog?.kind==='share'?shareLabel:dialog?.kind==='member'?t('Revoke tester access?','Відкликати доступ?'):
   dialog?.kind==='revoke'?t('Revoke invitation link?','Відкликати посилання?'):t('Invitation link','Посилання на запрошення')
  const dialogCopy=dialog?.kind==='share'?
-  t('Members can download this build once you share it. It will not be published in the Store.','Учасники групи зможуть завантажити цю збірку після надсилання. У магазині вона не з’явиться.'):
+  t('The group can download the build until its test signature expires. Sharing will not renew the signature or publish it in the Store.','Група зможе завантажити збірку, доки діє тестовий підпис. Надсилання не подовжить його дію й не опублікує збірку в магазині.'):
   dialog?.kind==='member'?t(`@${dialog.nick} will no longer be able to download group builds.`,`@${dialog.nick} більше не зможе завантажувати збірки групи.`):
   dialog?.kind==='revoke'?t('Nobody can join using this link after you revoke it.','Після відкликання за цим посиланням уже не можна буде приєднатися.'):
-  t('Share this link privately. One Arclet ID can use it within 7 days.','Поділіться посиланням приватно. Один Arclet ID може використати його протягом 7 днів.')
+  t('Share this reusable link privately. It stays valid until revoked. Only people who accept it join the group.','Поділіться цим багаторазовим посиланням приватно. Воно діє до відкликання, а до групи приєднаються лише ті, хто прийме запрошення.')
  const url=dialog?.kind==='link'?location.origin+invitePath+'#'+dialog.token:''
  const actionClass='release-action'
  return <section className="dev-panel test-group" aria-labelledby="test-group-title">
@@ -108,20 +102,23 @@ export function TestGroup({game,group,members,builds,refresh}:{game:string;group
       {shared[0]?<div className="test-group-shared">
        <strong>{version(shared[0])}</strong>
        <ReleaseChip state={{tone:'live',text:t('Available to the group','Доступна групі')}}/>
-      </div>:<p>{t('No private build shared yet.','Ще жодну приватну збірку не надіслано.')}</p>}
+      </div>:<p>{t('No active private build shared.','Немає активних приватних збірок для групи.')}</p>}
      </div>
      <button type="button" className={actionClass+' primary'} disabled={pending||!eligible.length} onClick={e=>{
       setSelected(eligible[0].sha512);open({kind:'share'},e.currentTarget)
      }}>{send}</button>
     </div>
     <p>{t('Uploaded builds are hidden from testers until you share them. Sharing does not publish to the Store.','Завантажені збірки приховані від тестувальників, доки ви не надішлете їх групі. У магазині вони не з’являться.')}</p>
-    {!eligible.length&&<p>{t('Upload a build from Builds to share a new version.','Завантажте нову версію у вкладці «Збірки», щоб надіслати її групі.')}</p>}
-    {shared.length>1&&<p>{t('Other shared private builds: ','Інші надіслані приватні збірки: ')}{shared.slice(1).map(version).join(', ')}</p>}
+    <p>{t('Test signatures last up to 28 days from signing. Sharing does not extend them.','Тестові підписи діють до 28 днів із моменту підписання. Надсилання не подовжує цей строк.')}</p>
+    {!eligible.length&&<p>{t('Upload a newly signed build from Builds to share another version.','Завантажте нову підписану збірку у вкладці «Збірки», щоб надіслати її групі.')}</p>}
+    {!!(shared.length||inactive.length)&&<ul className="test-group-build-deadlines">{[...shared,...inactive].map(b=><li key={b.sha512}>
+     <strong>{version(b)}</strong><TestBuildDeadline build={b} now={now}/>
+    </li>)}</ul>}
    </div>
    <div className="release-card test-group-invitations">
     <div className="test-group-heading">
      <h3>{t('Invite a tester','Запросити тестувальника')}</h3>
-     <span className="test-group-seats" role="status"><strong>{group.used} {t('of','із')} {group.limit}</strong> {t('seats used','місць зайнято')}</span>
+     <span className="test-group-seats" role="status"><strong>{group.members} {t('of','із')} {group.limit}</strong> {t('members','учасників')}</span>
     </div>
     <div className="test-group-options">
      <form onSubmit={e=>{
@@ -143,12 +140,12 @@ export function TestGroup({game,group,members,builds,refresh}:{game:string;group
       </div>
      </form>
      <div className="test-group-link-option">
-      <div><strong>{t('By invitation link','За посиланням')}</strong><p>{t('Single use. Expires in 7 days.','Одна активація. Діє 7 днів.')}</p></div>
-      <button type="button" className={actionClass} disabled={pending||full} onClick={e=>create(e.currentTarget)}>＋ {t('Create link','Створити посилання')}</button>
+      <div><strong>{t('By invitation link','За посиланням')}</strong><p>{t('Reusable until revoked.','Багаторазове, діє до відкликання.')}</p></div>
+      <button type="button" className={actionClass} disabled={pending} onClick={e=>create(e.currentTarget)}>＋ {t('Create link','Створити посилання')}</button>
      </div>
     </div>
-    <p>{t('An active link reserves one seat until it is used, expires or is revoked.','Активне посилання резервує одне місце до використання, завершення строку дії або відкликання.')}</p>
-    {full&&<p className="test-group-full">{t('The group is full. Revoke a link or remove a tester to free a seat.','Група заповнена. Відкличте посилання або доступ тестувальника, щоб звільнити місце.')}</p>}
+    <p>{t('Links do not reserve seats. Only group members count toward the limit.','Посилання не резервують місць. До ліміту зараховуються лише учасники групи.')}</p>
+    {full&&<p className="test-group-full">{t('The group is full. Remove a member before anyone else can join.','Група заповнена. Відкличте доступ учасника, щоб хтось інший міг приєднатися.')}</p>}
     {notice&&<p role="status">{notice}</p>}
     {!dialog&&error&&<AsyncState kind="error" retry={{label:t('Refresh','Оновити'),className:actionClass,onClick:()=>{setError('');refresh()}}}>{error}</AsyncState>}
    </div>
@@ -166,7 +163,7 @@ export function TestGroup({game,group,members,builds,refresh}:{game:string;group
      const token=issued.get(invite.id)
      return <li key={invite.id}>
       <div><strong>{t('Invitation #','Запрошення №')}{invite.id}</strong>
-       <small>{t('Expires ','Діє до ')}<time dateTime={invite.expires_at}>{new Date(invite.expires_at).toLocaleString(language,{dateStyle:'medium',timeStyle:'short'})}</time></small>
+       <small>{t('No expiry','Без строку дії')}</small>
       </div>
       <div className="test-group-actions">
        {token&&<button type="button" className={actionClass} aria-label={t('Copy invitation #','Копіювати запрошення №')+invite.id}
@@ -187,6 +184,8 @@ export function TestGroup({game,group,members,builds,refresh}:{game:string;group
      <span>{buildLabel}</span>
      <Dropdown label={buildLabel} value={selected} onChange={setSelected} disabled={pending}
       options={eligible.map(b=>({value:b.sha512,label:version(b)+' · '+t('Not shared','Ще не надіслано')}))}/>
+     {selectedBuild?<TestBuildDeadline build={selectedBuild} now={now}/>:
+      <p role="status">{t('This build can no longer be shared. Select another newly signed build.','Цю збірку вже не можна надіслати. Виберіть іншу підписану збірку.')}</p>}
     </div>}
     {dialog.kind==='link'&&<label className="test-group-dialog-field">
      {t('Invitation link','Посилання на запрошення')}
