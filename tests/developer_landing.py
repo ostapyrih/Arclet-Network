@@ -102,13 +102,43 @@ with sync_playwright() as pw:
     expect(page.get_by_text('Збірка на перевірці')).to_be_visible()
     mobile_nav=page.get_by_role('navigation',name='Кабінет розробника')
     assert tab_style(mobile_nav)==style
-    assert mobile_nav.evaluate("el => getComputedStyle(el).flexWrap") == 'nowrap'
+    def tabs_fit(nav,count):
+        expect(nav.get_by_role('link')).to_have_count(count)
+        assert nav.evaluate("""nav => {
+          const box=nav.getBoundingClientRect()
+          return nav.scrollWidth<=nav.clientWidth+1 && nav.scrollLeft===0 &&
+            [...nav.querySelectorAll('a')].every(a=>{
+              const r=a.getBoundingClientRect()
+              return r.height>=44 && a.scrollWidth<=a.clientWidth+1 &&
+                     r.left>=box.left && r.right<=box.right && r.bottom<=box.bottom
+            })
+        }""")
+    def project_controls_fit():
+        return page.locator('.projects-table tbody').evaluate("""table => [...table.querySelectorAll('tr')].every(row=>{
+          const rect=(sel)=>row.querySelector(sel).getBoundingClientRect()
+          const cx=r=>(r.left+r.right)/2, cy=r=>(r.top+r.bottom)/2
+          const tap=rect('.projects-open a'),box=rect('.projects-open-glyph'),arrow=rect('.projects-open-glyph svg')
+          const badge=rect('.projects-status .release-chip'), title=rect('td:first-child'), version=rect('.projects-version')
+          return tap.width>=44 && tap.height>=44 && box.width===32 && box.height===32 &&
+            Math.abs(cx(box)-cx(arrow))<=.5 && Math.abs(cy(box)-cy(arrow))<=.5 &&
+            Math.abs(cx(tap)-cx(box))<=.5 && Math.abs(cy(tap)-cy(row.getBoundingClientRect()))<=1 &&
+            badge.left>=title.right && badge.right<=tap.left && badge.bottom<=version.top+1
+        })""")
+    tabs_fit(mobile_nav,4)
+    assert project_controls_fit()
+    page.get_by_role('link',name='Відкрити ArduBreakout',exact=True).click()
+    expect(page).to_have_url(base+'/developer/games/ardubreakout/')
+    page.go_back()
+    expect(page.get_by_role('heading',name='Ваші проєкти')).to_be_visible()
     assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), page.evaluate("""[...document.querySelectorAll("body *")].filter(e=>e.getBoundingClientRect().right>innerWidth).map(e=>[e.className,e.getBoundingClientRect().right])""")
     if os.getenv('ARCLET_PROJECTS_SCREENSHOTS'):
-        expect(mobile_nav).to_have_attribute('data-more','true')
-        assert mobile_nav.evaluate("el => getComputedStyle(el).maskImage.startsWith('linear-gradient')")
-        page.set_viewport_size(dict(width=360,height=920))
-        page.screenshot(path='/tmp/arclet-projects-edge-mobile.png',full_page=False)
+        for width in (320,360):
+            page.mouse.move(0,0)
+            page.evaluate("document.activeElement?.blur()")
+            page.set_viewport_size(dict(width=width,height=920))
+            page.screenshot(path=f'/tmp/arclet-mobile-project-controls-{width}.png',full_page=False)
+    mode['projects'].append(dict(game='long-title', title='Довга назва гри зі статусом на перевірці', owned=True,
+                                review_kind='listing',review_status='review'))
     for locale,toolbar_label,project_label,last in (
         ('en','Developer Console','Project sections','Services'),
         ('uk','Кабінет розробника','Розділи проєкту','Сервіси'),
@@ -119,8 +149,8 @@ with sync_playwright() as pw:
             page.goto(base+'/developer/',wait_until='domcontentloaded')
             toolbar=page.get_by_role('navigation',name=toolbar_label)
             expect(toolbar).to_be_visible()
-            assert toolbar.evaluate("""nav => [...nav.querySelectorAll('a')].every(a =>
-              a.offsetHeight >= 44 && a.offsetTop===nav.firstElementChild.offsetTop)""")
+            tabs_fit(toolbar,4)
+            assert project_controls_fit(),(locale,width)
             expect(page.locator('.projects-version').first).to_contain_text('v0.1.1')
             assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'),(locale,width,'landing')
             assert page.evaluate('''() => {
@@ -133,14 +163,7 @@ with sync_playwright() as pw:
             page.goto(base+'/developer/games/ardubreakout/?view=services',wait_until='domcontentloaded')
             nav=page.get_by_role('navigation',name=project_label)
             expect(nav.get_by_role('link',name=last)).to_have_attribute('aria-current','page')
-            page.wait_for_function("""() => {
-              const nav=document.querySelector('.dev-release-header .release-tabs')
-              const active=nav?.querySelector('[aria-current="page"]')
-              if(!active)return false
-              const box=nav.getBoundingClientRect(), a=active.getBoundingClientRect()
-              return a.left>=box.left-1 && a.right<=box.right+1
-            }""",timeout=6000)
-            assert nav.evaluate("nav => nav.scrollWidth <= nav.clientWidth || nav.scrollLeft > 0"), (locale,width)
+            tabs_fit(nav,6)
             nav.get_by_role('link').first.focus()
             for _ in range(5):page.keyboard.press('Tab')
             expect(nav.get_by_role('link',name=last)).to_be_focused()

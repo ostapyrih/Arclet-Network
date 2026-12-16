@@ -62,8 +62,11 @@ export function ProjectsLanding({projects,loaded,error,notice,navigation}:{
               title={<a className="projects-title-link" href={href}>{p.title}</a>}
               meta={<small className="projects-meta">{p.game} · {p.owned?t('Owner','Власник'):t('Tester','Тестувальник')}</small>}/></td>
             <td className="projects-version" role="cell"><span className="projects-version-label">{t('Store','Магазин')} · </span>{published?.version?'v'+published.version:'—'}</td>
-            <td role="cell"><ReleaseChip state={state}/></td>
-            <td role="cell" className="projects-open"><a className="release-action" aria-label={t("Open ","Відкрити ")+p.title} href={href}><span>{t('Open','Відкрити')} </span>→</a></td>
+            <td role="cell" className="projects-status"><ReleaseChip state={state}/></td>
+            <td role="cell" className="projects-open"><a className="release-action" aria-label={t("Open ","Відкрити ")+p.title} href={href}><span className="projects-open-caption">{t('Open','Відкрити')} →</span>
+              <span className="projects-open-glyph" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor"
+                strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><path d="M3 8h10m-4-4 4 4-4 4"/></svg></span>
+            </a></td>
           </tr>
         })}</tbody>
       </table>}

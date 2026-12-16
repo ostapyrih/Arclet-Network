@@ -29,6 +29,7 @@ main:has(.projects-landing){width:min(1196px,100%)}
 .projects-version{font-size:12px;font-variant-numeric:tabular-nums}
 .projects-open{text-align:right}
 .projects-open a{white-space:nowrap}
+.projects-open-glyph{display:none}
 @media(max-width:730px){
  .projects-heading{gap:8px;align-items:flex-start;margin-bottom:12px}
  .projects-heading p{display:none}
@@ -38,18 +39,33 @@ main:has(.projects-landing){width:min(1196px,100%)}
  .projects-list{padding:10px 11px 3px}
  .projects-table,.projects-table tbody{display:block}
  .projects-table thead{display:none}
- .projects-table tr{display:grid;grid-template-columns:minmax(0,1fr) auto 44px;align-items:center;
+ .projects-table tr{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,min(31%,110px)) 44px;align-items:center;
    gap:5px 8px;border-top:1px solid #303845;padding:8px 0;overflow-wrap:anywhere}
  .projects-table td{border:0;padding:0;min-width:0}
- .projects-table td:first-child{grid-area:1/1/2/3}
- .projects-table .projects-open{grid-area:1/3}
- .projects-table .projects-open span{display:none}
- .developer .projects-open a.release-action{display:grid;place-items:center;min-width:44px;min-height:44px;padding:3px}
- .projects-table .projects-version{grid-area:2/1;padding-left:43px;color:#a9b5c6;font-size:11px}
+ .projects-table td:first-child{grid-area:1/1}
+ .projects-table .projects-open{grid-area:1/3/3/4;align-self:center}
+ .projects-table .projects-open-caption{display:none}
+ .developer .projects-table .projects-open a.release-action{display:grid;place-items:center;width:44px;height:44px;
+   padding:0;border:0;background:transparent}
+ .projects-open-glyph{display:grid;place-items:center;width:32px;height:32px;border:1px solid #303845;
+   border-radius:8px;background:#202730}
+ .projects-open-glyph svg{width:16px;height:16px}
+ .developer .projects-open a:is(:hover,:focus-visible) .projects-open-glyph{border-color:#91ac78}
+ .projects-table .projects-version{grid-area:2/1/3/3;padding-left:35px;color:#a9b5c6;font-size:11px}
  .projects-version-label{display:inline}
- .projects-table td:nth-child(3){grid-area:2/2/3/4;justify-self:end}
- .projects-icon{width:34px;height:34px}
- .projects-icon .game-icon{width:23px;height:23px}
- .projects-table .release-chip{max-width:148px;white-space:normal}
+ .projects-table .projects-status{grid-area:1/2;align-self:start;justify-self:stretch;display:block;text-align:right}
+ .projects-name{gap:7px}
+ .developer .projects-name a.projects-title-link{font-size:13px}
+ .projects-icon{width:28px;height:28px}
+ .projects-icon .game-icon{width:20px;height:20px}
+ .projects-table .release-chip{width:fit-content;max-width:100%;white-space:normal;overflow-wrap:break-word;text-align:center;padding:3px 5px;gap:3px;font-size:10px}
 }
 .projects-filters output{flex:none}
+@media(max-width:340px){
+ .projects-table tr{grid-template-columns:minmax(0,1fr) minmax(0,29%) 44px}
+ .projects-name{gap:5px}
+ .projects-icon{width:24px;height:24px}
+ .projects-icon .game-icon{width:17px;height:17px}
+ .developer .projects-name a.projects-title-link{font-size:12px}
+ .projects-table .projects-version{padding-left:29px}
+}

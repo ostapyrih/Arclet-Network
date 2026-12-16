@@ -50,10 +50,10 @@ function ProductDetails({game:g}:{game:Game}){
   [t('Publisher','Видавець'),g.publisher],
   [t('Genre','Жанр'),category(g)],
   [t('Version','Версія'),g.version],
+  [t('System version','Версія системи'),g.systemVersion?t(`Arclet OS ${g.systemVersion} or newer`,`Arclet OS ${g.systemVersion} або новіша`):undefined],
   [t('Download size','Розмір файлу'),size(g.size)],
   [t('Game ID','ID гри'),g.id],
   [t('Capabilities','Можливості'),capabilities(g)],
-  [t('Minimum Arclet OS','Мінімальна версія Arclet OS'),g.min_system==='0.0.0'?undefined:g.min_system],
   [t('License','Ліцензія'),g.license],
  ]
  const source=g.source_url

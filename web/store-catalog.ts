@@ -1,3 +1,4 @@
+import {storeSystemVersion} from './store-system-version'
 import {parseGameVersion} from './game-version'
 import {useEffect,useSyncExternalStore} from 'react'
 import {iconPaths,mediaURL,screenshotURLs,storeBase} from './store-media'
@@ -6,7 +7,7 @@ type Copy={en:string;uk:string}
 export type CatalogGame={
  id:string; name:Copy;description:Copy;genre:string;author:string;size:number
  version?:string;versionCode?:number;cover?:string;icon_base64?:string;screenshots:string[]
- publisher?:string;license?:string;source_url?:string;min_system?:string
+ publisher?:string;license?:string;source_url?:string;systemVersion?:string
  display:string[];requires?:{axes?:number;features:string[]};uses?:{features:string[]};match?:string
 }
 
@@ -34,10 +35,9 @@ export function parseCatalog(payload:unknown):ReadonlyMap<string,CatalogGame>{
   const requires=record(g.requires),uses=record(g.uses),versionCode=parseGameVersion(g.version),icon=str(g.icon_base64)
   const name=copy(g.name)
   result.set(id,{
-   id,name:name.en||name.uk?name:{en:id,uk:id},description:copy(g.description),
+   id,name:name.en||name.uk?name:{en:id,uk:id},...storeSystemVersion(g,copy(g.description)),
    genre:str(g.genre)??'',author:str(g.author)??'',size:nums(g.size)??0,
    version:versionCode===undefined?undefined:str(g.version),versionCode,
-   min_system:parseGameVersion(g.min_system)===undefined?undefined:str(g.min_system),
    cover:mediaURL(str(g.cover)),icon_base64:iconPaths(icon)?icon:undefined,screenshots:screenshotURLs(strings(g.screenshots)),
    publisher:str(g.publisher),license:str(g.license),source_url:sourceURL(g.source_url),
    display:strings(g.display),requires:requires&&{axes:nums(requires.axes),features:strings(requires.features)},
