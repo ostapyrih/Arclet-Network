@@ -135,7 +135,13 @@ func developerProject(ctx context.Context, tx *sql.Tx, uid int64, in request, ou
 	case "list":
 		err = tx.QueryRowContext(ctx, `SELECT COALESCE(json_agg(p ORDER BY p.game),'[]')
 		 FROM (SELECT game,coalesce(nullif(title_en,''),title) AS title,
-		  coalesce(nullif(description_en,''),description) AS description,owner_id=$1 AS owned FROM developer_projects p
+		  coalesce(nullif(description_en,''),description) AS description,owner_id=$1 AS owned,
+		  open_review.review_kind,open_review.review_status
+		  FROM developer_projects p LEFT JOIN LATERAL (
+		   SELECT CASE WHEN s.listing_only THEN 'listing' ELSE 'build' END AS review_kind,s.status AS review_status
+		   FROM developer_submissions s WHERE p.owner_id=$1 AND s.project=p.game
+		   AND (s.status='review' OR (s.status='approved' AND (NOT s.listing_only OR s.dispatch_at IS NOT NULL)))
+		  ) open_review ON true
 		  WHERE owner_id=$1 OR EXISTS(SELECT FROM developer_testers WHERE project=p.game AND account_id=$1)) p`, uid).Scan(&data)
 	case "get":
 		err = tx.QueryRowContext(ctx, `SELECT json_build_object('game',p.game,'title',p.title,'description',p.description,

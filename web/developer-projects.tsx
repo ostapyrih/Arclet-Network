@@ -1,4 +1,5 @@
 import {GameIcon} from './cover'
+import {ProjectsLanding,type Project} from './developer-landing'
 import {openDeveloperPage} from './developer-navigation'
 import {iconPaths,mediaURL,storeBase} from './store-media'
 import {Dropdown} from './dropdown'
@@ -16,7 +17,6 @@ import type {Build,State,Submission} from './developer-releases'
 import './developer-releases.css'
 import './developer-listing.css'
 
-type Project = {game:string; title:string; description:string; owned:boolean}
 type Listing = {genre?:string|null; title_en:string; description_en:string; assets:Record<string,string>}
 const changeLabels = {
   title:t('Title','Назва'),description:t('Description','Опис'),genre:t('Category','Категорія'),
@@ -371,7 +371,7 @@ export function DeveloperProjects({game,analytics}:{game:string;analytics:ReactN
 
   const status=<>{error&&<p className="dev-notice" role="alert">{error}</p>}{info&&<p className="dev-notice" role="status">{info}</p>}</>
   const home=<a className="dev-back" href="/developer/">← {t('Projects','Проєкти')}</a>
-  const toolbar=<nav className="dev-nav" aria-label={t('Developer Console','Кабінет розробника')}>
+  const toolbar=<nav className="dev-nav release-tabs projects-tabs" aria-label={t('Developer Console','Кабінет розробника')}>
     <a href="/developer/" aria-current={!analyticsPage?'page':undefined}>{t('Projects','Проєкти')}</a>
     <a href="/developer/analytics/" aria-current={analyticsPage?'page':undefined}>{t('Analytics','Аналітика')}</a>
     {reviewer&&<a href="/developer/review/">{t('Review queue','Черга перевірки')}</a>}
@@ -672,20 +672,7 @@ export function DeveloperProjects({game,analytics}:{game:string;analytics:ReactN
         <button disabled={busy}>{t('Create project','Створити проєкт')}</button>
       </form>
     </div>
-  return <>
-    {toolbar}
-    <div className="dev-panel">
-      <header className="dev-heading"><h2>{t('Your projects','Ваші проєкти')}</h2><a className="cta" href="/developer/new/">{t('New project','Новий проєкт')}</a></header>
-      {status}
-      {!loaded&&!error&&<p>{t('Loading…','Завантаження…')}</p>}
-      {loaded&&!projects.length&&<div className="dev-empty"><h3>{t('No projects yet','Проєктів ще немає')}</h3>
-        <p>{t('Create a project, upload a private build, and submit it for review when it is ready.','Створіть проєкт, завантажте приватну збірку й подайте її на перевірку, коли вона буде готова.')}</p>
-      </div>}
-      <div className="dev-cards">{projects.map(p=><a key={p.game} href={projectURL(p.game)}>
-        <strong>{p.title}</strong><span className="dev-id">{p.game}</span><small>{p.owned?t('Owner','Власник'):t('Tester','Тестувальник')}</small>
-      </a>)}</div>
-    </div>
-  </>
+  return <ProjectsLanding projects={projects} loaded={loaded} error={!!error} notice={status} navigation={toolbar}/>
 }
 
 type Console={number:number;name?:string;owner:boolean;online:boolean;free:number;queue:{id:number;state:string;detail:string}[]}

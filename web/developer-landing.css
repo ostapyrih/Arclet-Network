@@ -1,0 +1,46 @@
+main:has(.projects-landing){width:min(1196px,100%)}
+.profile-page:has(.projects-landing)>.profile-heading{display:none}
+.projects-landing{min-width:0;padding:0;border:0;background:transparent}
+.projects-heading{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:16px}
+.projects-heading h1{font-size:clamp(29px,4vw,48px);letter-spacing:-.05em;line-height:1.04;margin:7px 0}
+.projects-heading p{color:#a9b5c6;margin:4px 0 0}
+.developer .projects-heading .release-action{padding:10px 14px;white-space:nowrap}
+.developer .projects-landing>.dev-nav.projects-tabs{margin-bottom:16px}
+.projects-list{padding-bottom:3px}
+.projects-filters{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:8px;color:#a9b5c6;font-size:12px}
+.projects-filters label{display:flex;align-items:center;padding:0 9px;min-width:0;background:#141920;border:1px solid #303845;border-radius:8px}
+.projects-filters svg{width:16px;flex:none;fill:none;stroke:currentColor;stroke-width:1.4}
+.projects-filters input{margin:0;padding:7px 5px;width:min(180px,100%);min-width:0;background:transparent;border:0;color:#f2f5f8;font:inherit}
+.projects-filters label:focus-within{outline:2px solid #bdfb73;outline-offset:2px}
+.projects-filters input:focus{outline:none}
+.projects-table{width:100%;border-collapse:collapse;table-layout:fixed;text-align:left}
+.projects-table th{color:#a9b5c6;font-size:11px;font-weight:600;padding:6px 0}
+.projects-table th:first-child{width:45%}
+.projects-table th:nth-child(2){width:23%}
+.projects-table th:last-child{width:90px}
+.projects-table td{border-top:1px solid #303845;padding:11px 6px 11px 0}
+.projects-name{display:flex;align-items:center;gap:9px;min-width:0}
+.projects-icon{width:42px;height:42px;display:grid;place-items:center;flex:none;border-radius:10px;background:#263b42;border:1px solid #435c67;color:#b9e6d5;font:750 13px ui-monospace,monospace}
+.projects-icon .game-icon{width:28px;height:28px}
+.developer a.projects-title-link{color:#f2f5f8;font-size:14px;font-weight:700;text-decoration:none}
+.developer a.projects-title-link:hover{text-decoration:underline}
+.projects-meta{display:block;color:#a9b5c6;font-size:11px}
+.projects-version{font-size:12px;font-variant-numeric:tabular-nums}
+.projects-open{text-align:right}
+.projects-open a{white-space:nowrap}
+@media(max-width:730px){
+ .projects-heading{gap:8px;align-items:flex-start}
+ .projects-heading p{display:none}
+ .developer .projects-heading .release-action{font-size:11px;padding:8px;white-space:normal}
+ .projects-list{padding-inline:13px}
+ .projects-table,.projects-table tbody{display:block}
+ .projects-table thead,.projects-table .projects-open,.projects-table .projects-version{display:none}
+ .projects-table tr{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,auto);align-items:center;gap:8px;border-top:1px solid #303845;padding:8px 0}
+ .projects-table td{border:0;padding:0}
+ .projects-icon{width:34px;height:34px}
+ .projects-icon .game-icon{width:23px;height:23px}
+ .projects-table .release-chip{max-width:124px;white-space:normal}
+}
+.projects-filters output{flex:none}
+@media(max-width:730px){
+}

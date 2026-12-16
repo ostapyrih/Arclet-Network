@@ -1,0 +1,119 @@
+"""Projects landing browser regression. npm run build in web/ first."""
+import base64
+import os
+from pathlib import Path
+
+from playwright.sync_api import expect, sync_playwright
+
+web = Path(__file__).resolve().parents[1] / 'web'
+base = 'http://127.0.0.1:8787'
+icon = base64.b64encode(bytes([225, 47, 28, 255] * 64)).decode()
+projects = [
+    dict(game='ardubreakout', title='ArduBreakout', owned=True, review_kind='build', review_status='review'),
+    dict(game='arduventure', title='Arduventure', owned=False),
+    dict(game='microcity', title='MicroCity', owned=True, review_kind='listing', review_status='approved'),
+    dict(game='tinydungeon', title='Tiny Dungeon', owned=True),
+]
+catalog = [
+    dict(id='ardubreakout', version='0.1.1', icon_base64=icon),
+    dict(id='arduventure', version='1.0.2', icon_base64=icon),
+    dict(id='microcity', version='1.1.0', icon_base64=icon),
+]
+with sync_playwright() as pw:
+    browser = pw.chromium.launch(executable_path=os.getenv('CHROMIUM', '/usr/bin/chromium'),
+        args=['--no-sandbox','--disable-gpu','--no-zygote','--single-process'])
+    page = browser.new_page(viewport=dict(width=1120,height=740))
+    page.set_default_timeout(5000)
+    page.add_init_script("if (!localStorage.getItem('arclet-language'))localStorage.setItem('arclet-language','en')")
+    mode = {'projects':projects,'reviewer':True,'catalog':True}
+    reads = []
+    def route(r):
+        url = r.request.url
+        if url.startswith(base+'/developer/'):
+            r.fulfill(path=web/'index.html')
+        elif url in (base+'/id/app.js',base+'/id/app.css'):
+            r.fulfill(path=web/'dist'/url.split('/')[-1])
+        elif url==base+'/api/v1/id/me':
+            r.fulfill(json={'nick':'Example'})
+        elif url==base+'/api/v1/id/store-analytics':
+            r.fulfill(json={'storeAnalytics':[]})
+        elif url==base+'/api/v1/id/developer':
+            req=r.request.post_data_json
+            action=req['action']
+            reads.append(action)
+            if action=='get':
+                p=next(x for x in mode['projects'] if x['game']==req['game'])
+                r.fulfill(json=dict(developer=dict(p,assets={},builds=[],submissions=[],testers=[],listing_review_allowed=False,listing_has_changes=False)))
+            elif action=='create':
+                mode['projects']=[*mode['projects'],dict(game=req['game'],title=req['titleEN'],owned=True)]
+                r.fulfill(json={})
+            else:
+                r.fulfill(json=dict(reviewer=mode['reviewer'],developer=mode['projects'] if action=='list' else []))
+        elif url=='https://ostapyrih.github.io/Arclet-Store/catalog.json':
+            reads.append('catalog')
+            r.fulfill(status=200 if mode['catalog'] else 503,json={'games':catalog},
+                headers={'access-control-allow-origin':'*'})
+        else:
+            r.fulfill(status=404,body='')
+    page.route('**/*',route)
+    page.goto(base+'/developer/')
+    expect(page.get_by_text('v0.1.1')).to_be_visible()
+    expect(page.get_by_text('Build in review')).to_be_visible()
+    expect(page.get_by_text('Listing approved')).to_be_visible()
+    expect(page.get_by_text('In Store',exact=True)).to_be_visible()
+    expect(page.get_by_text('Not in Store',exact=True)).to_be_visible()
+    expect(page.locator('.projects-icon svg')).to_have_count(3)
+    assert reads==['list','catalog'],reads
+    toolbar=page.get_by_role('navigation',name='Developer Console')
+    def tab_style(nav):
+        return nav.evaluate('''nav => {
+          const s=getComputedStyle(nav), a=getComputedStyle(nav.querySelector('a[aria-current="page"]'))
+          return [s.paddingTop,s.paddingBottom,s.borderTopColor,s.borderBottomColor,s.backgroundColor,a.backgroundColor]
+        }''')
+    style=tab_style(toolbar)
+    assert style[0]==style[1]=='4px' and style[2]==style[3]
+    for target,label in [('analytics/','Analytics'),('review/','Review queue'),('cli/','CLI access')]:
+        expect(page.get_by_role('link',name=label)).to_have_attribute('href','/developer/'+target)
+    search=page.get_by_role('searchbox')
+    search.fill('CITY')
+    expect(page.locator('.projects-table tbody tr')).to_have_count(1)
+    expect(page.locator('output')).to_have_text('Projects: 1')
+    search.fill('not-here')
+    expect(page.get_by_text('No matching projects.')).to_be_visible()
+    search.fill('')
+    expect(page.locator('.projects-table tbody tr')).to_have_count(4)
+    if os.getenv('ARCLET_PROJECTS_SCREENSHOTS'):
+        page.screenshot(path='/tmp/arclet-projects-landing-desktop.png',full_page=True)
+    page.get_by_role('link',name='ArduBreakout',exact=True).click()
+    expect(page.get_by_role('link',name='Store listing')).to_be_visible()
+    assert style==tab_style(page.get_by_role('navigation',name='Project sections'))
+    page.go_back()
+    expect(page.get_by_role('heading',name='Your projects')).to_be_visible()
+    page.get_by_role('link',name='New project').click()
+    page.get_by_label('English title').fill('Orbit')
+    page.get_by_label('Game ID').fill('orbit')
+    page.get_by_role('button',name='Create project').click()
+    expect(page).to_have_url(base+'/developer/games/orbit/')
+    assert 'create' in reads
+    page.evaluate("localStorage.setItem('arclet-language','uk')")
+    page.set_viewport_size(dict(width=360,height=800))
+    page.goto(base+'/developer/')
+    expect(page.get_by_role('heading',name='Ваші проєкти')).to_be_visible()
+    expect(page.get_by_text('Збірка на перевірці')).to_be_visible()
+    mobile_nav=page.get_by_role('navigation',name='Кабінет розробника')
+    assert tab_style(mobile_nav)==style
+    assert mobile_nav.evaluate("el => getComputedStyle(el).gridTemplateColumns.split(' ').length") == 2
+    assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), page.evaluate("""[...document.querySelectorAll("body *")].filter(e=>e.getBoundingClientRect().right>innerWidth).map(e=>[e.className,e.getBoundingClientRect().right])""")
+    if os.getenv('ARCLET_PROJECTS_SCREENSHOTS'):
+        page.screenshot(path='/tmp/arclet-projects-landing-mobile.png',full_page=True)
+    mode.update(projects=[projects[1]],reviewer=False,catalog=False)
+    page.reload()
+    expect(page.get_by_role('link',name='Черга перевірки')).to_have_count(0)
+    expect(page.get_by_text('Магазин недоступний')).to_be_visible()
+    expect(page.get_by_text('arduventure · Тестувальник')).to_be_visible()
+    mode['projects']=[]
+    page.reload()
+    expect(page.get_by_role('heading',name='Проєктів ще немає')).to_be_visible()
+    browser.close()
+
+print('ok   projects landing, responsive UI, catalog/error, owner/tester labels, routes, search, creation')
