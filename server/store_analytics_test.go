@@ -90,4 +90,31 @@ func TestStoreAnalyticsDailySeries(t *testing.T) {
 		len(days[1].Active) != 0 || len(days[0].Console) != 0 || days[0].WebInstalls != 0 {
 		t.Fatalf("incorrect lookback or zero-fill: first=%+v second=%+v", days[0], days[1])
 	}
+	exec("INSERT INTO store_downloads_daily VALUES ($1,$2::date,8,2)", game, today.AddDate(0, 0, -7).Format("2006-01-02"))
+	exec("INSERT INTO console_downloads(game,day,version,installs,updates) VALUES ($1,$2::date,768,1,1)", game, today.AddDate(0, 0, -7).Format("2006-01-02"))
+	var short result
+	if err := storeAnalytics(ctx, tx, owner, request{Game: game, Period: 7}, &short); err != nil || len(short.StoreAnalytics) != 1 {
+		t.Fatalf("short analytics: %+v %v", short.StoreAnalytics, err)
+	}
+	g = short.StoreAnalytics[0]
+	if g.Installs != 3 || g.Active7 != 2 || g.Active30 != 3 {
+		t.Fatalf("incorrect short totals: %+v", g)
+	}
+	if err := json.Unmarshal(g.Days, &days); err != nil || len(days) != 7 || days[0].Day != today.AddDate(0, 0, -6).Format("2006-01-02") || len(days[0].Active) != 2 {
+		t.Fatalf("expected 7 days and their lookback: %s %v", g.Days, err)
+	}
+	var versions []struct{ Version, Installs, Updates, Plays int }
+	if err := json.Unmarshal(g.Versions, &versions); err != nil {
+		t.Fatal(err)
+	}
+	for _, v := range versions {
+		if v.Version == 768 && (v.Plays != 1 || v.Installs != 0 || v.Updates != 0) ||
+			v.Version == 512 && v.Plays != 1 {
+			t.Fatalf("out-of-period events in version %d: %+v", v.Version, v)
+		}
+	}
+	var invalid result
+	if err := storeAnalytics(ctx, tx, owner, request{Game: game, Period: 8}, &invalid); err != errConflict {
+		t.Fatalf("incorrect invalid-period result: %v", err)
+	}
 }

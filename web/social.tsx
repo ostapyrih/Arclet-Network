@@ -2,6 +2,7 @@ import {avatarPalette,PixelAvatar} from './pixel-avatar'
 import {ByteLimit,utf8Bytes} from './utf8-limit'
 import {AsyncState} from './async-state'
 import {Actions} from './actions'
+import {ProfileActivity} from './profile-activity'
 import './profile-community.css'
 import {Dropzone} from './dropzone'
 import {Dropdown} from './dropdown'
@@ -82,26 +83,22 @@ function Pager({data,cursor,go,chat=false}:{data?:Page,cursor:number,go:(c:numbe
 }
 function Heading({profile=false}){
  return <header><span>Arclet ID</span><h1>{profile?labels.self:community}</h1>
-  <p>{profile?t('Your avatar, game progress and achievements.','Твій аватар, ігровий прогрес і досягнення.'):t('Friends, requests and messages.','Друзі, запити та повідомлення.')}</p>
+  <p>{profile?t('Your game progress and achievements.','Твій ігровий прогрес і досягнення.'):t('Friends, requests and messages.','Друзі, запити та повідомлення.')}</p>
  </header>
 }
-function Progress({awards=false}){
+function AchievementHistory(){
  const [cursor,go]=useState(0)
  const [revision,reload]=useState(0)
- const [expanded,expand]=useState(false)
- const {page,error}=usePage(awards?'awards':'activity','',cursor,revision)
- return <section>
-  <h2>{awards?tabs.awards:t('Recent games','Нещодавні ігри')}</h2>
-  {error?<AsyncState kind="error" retry={{label:retry,onClick:()=>reload(v=>v+1),className:"id-btn"}}>{error}</AsyncState>:!page?<AsyncState kind="loading">{loading}</AsyncState>:
-   !page.items.length?<AsyncState kind="empty">{awards?t('No achievements yet.','Досягнень ще немає.'):t('No game history yet.','Історії ігор ще немає.')}</AsyncState>:
-   page.items.slice(0,expanded?undefined:3).map((item,i)=><div className="id-row id-game" key={item.id}>
-    <span className="id-icon" aria-hidden="true">{awards?(i%2?'◆':'✦'):(item.title||item.game)[0].toUpperCase()}</span>
-    <div><strong>{awards?item.text:item.title||item.game}</strong><small>{awards?item.game:t('Launched','Запуск')}</small></div>
-    {item.at&&<time dateTime={item.at}>{stamp(item.at)}</time>}
+ const {page,error}=usePage('awards','',cursor,revision)
+ return <div className="activity-achievement-history">
+  {error?<AsyncState kind="error" retry={{label:retry,onClick:()=>reload(v=>v+1),className:'id-btn'}}>{error}</AsyncState>:
+   !page?<AsyncState kind="loading">{loading}</AsyncState>:
+   !page.items.length?<AsyncState kind="empty">{t('No achievements yet.','Досягнень ще немає.')}</AsyncState>:
+   page.items.map(item=><div className="id-row id-game" key={item.id}>
+    <div><strong>{item.text}</strong><small>{item.game}</small></div>
    </div>)}
-  {!expanded&&page&&(page.next>0||page.items.length>3)&&<button className="id-btn" onClick={()=>expand(true)}>{awards?t('All achievements','Усі досягнення'):t('Full history','Повна історія')} →</button>}
-  {expanded&&<Pager data={page} cursor={cursor} go={go}/>}
- </section>
+  <Pager data={page} cursor={cursor} go={go}/>
+ </div>
 }
 export function MyProfile({me,onAvatarChange}:{me:string;onAvatarChange?: (code:string)=>void}){
  const [editing,edit]=useState(false)
@@ -134,13 +131,18 @@ export function MyProfile({me,onAvatarChange}:{me:string;onAvatarChange?: (code:
   finally{avatarInFlight.current=false;setAvatarLoading(false)}
  }
 
- return <div className="id-space">
+ return <div className="id-space my-profile">
   <Heading profile/>
   <section className="id-hero">
    {loadError?<AsyncState kind="error" retry={{label:retry,onClick:()=>reload(x=>x+1),className:"id-btn"}}>{loadError}</AsyncState>:!p?<AsyncState kind="loading">{loading}</AsyncState>:<>
     <div className="id-row">
-     <PixelAvatar code={p.avatar}/>
-     <div><h2>@{p.nick}</h2><small className={p.status==='online'?'id-online':''}>{labels[p.status]}</small></div>
+     <PixelAvatar code={p.avatar} decorative/>
+     <div>
+      <div className="profile-identity-title"><h2>@{p.nick}</h2>
+       {labels[p.status]&&<span className="profile-presence" data-status={p.status}>{labels[p.status]}</span>}
+      </div>
+      <small>Arclet ID</small>
+     </div>
      <button className="id-btn" aria-expanded={editing} onClick={()=>edit(!editing)}>{editing?t('Done','Готово'):t('Edit profile','Редагувати профіль')}</button>
     </div>
     {error&&<p role="alert">{error}</p>}
@@ -158,7 +160,7 @@ export function MyProfile({me,onAvatarChange}:{me:string;onAvatarChange?: (code:
     </div>}
    </>}
   </section>
-  <div className="id-columns"><Progress awards/><Progress/></div>
+  <ProfileActivity olderAchievements={()=> <AchievementHistory/>}/>
  </div>
 }
 const find=t('Find','Знайти')

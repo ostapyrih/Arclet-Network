@@ -97,7 +97,9 @@ type result struct {
 	Owner          bool            `json:"owner"`
 	Error          string          `json:"error,omitempty"`
 
-	NeedsFactorySerial bool `json:"needsFactorySerial,omitempty"`
+	NeedsFactorySerial   bool            `json:"needsFactorySerial,omitempty"`
+	Recent               json.RawMessage `json:"recent,omitempty"`
+	HasOlderAchievements bool            `json:"has_older_achievements,omitempty"`
 }
 
 func digest(value string) []byte {
@@ -243,7 +245,7 @@ func action(ctx context.Context, tx *sql.Tx, op string, in request, out *result)
 			return errDenied
 		}
 		return issue(ctx, tx, in, uid, out)
-	case "developer", "usage", "store-analytics", "store-analytics-overview", "me", "approve", "logout", "devices", "console-name", "enqueue", "accept", "reject", "cancel", "sync", "pending", "import", "package", "social", "links", "detach", "lobby":
+	case "developer", "usage", "store-analytics", "store-analytics-overview", "profile-activity", "me", "approve", "logout", "devices", "console-name", "enqueue", "accept", "reject", "cancel", "sync", "pending", "import", "package", "social", "links", "detach", "lobby":
 		if op == "links" && in.Device != "" {
 			var linked bool
 			if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT FROM profile_links WHERE device=$1 AND slot=$2)", digest(in.Device), in.Slot).Scan(&linked); err != nil || !linked {
@@ -268,6 +270,12 @@ func action(ctx context.Context, tx *sql.Tx, op string, in request, out *result)
 			}
 		} else if in.Device != "" {
 			return errDenied
+		}
+		if op == "profile-activity" {
+			if slot.Valid || in.Nick != "" {
+				return errDenied
+			}
+			return privateProfileActivity(ctx, tx, uid, out)
 		}
 		if op == "usage" {
 			return usageReport(ctx, tx, uid, in, out)

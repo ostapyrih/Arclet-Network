@@ -1,4 +1,3 @@
-import {Dropdown} from './dropdown'
 import {useId,useState,type KeyboardEvent} from 'react'
 import {language,t} from './language'
 
@@ -6,9 +5,10 @@ export type AnalyticsDay = {
   day:string; webInstalls:number; webUpdates:number
   console:{version:number; installs:number; updates:number}[]
   active:{version:number|null; players:number}[]
+  play_minutes?:number; timed_sessions?:number
 }
 
-const palette=['#bcfa75','#69cafa','#b49aff','#ffbd69','#64e3c3','#f78fb2']
+export const chartPalette=['#bcfa75','#69cafa','#b49aff','#ffbd69','#64e3c3','#f78fb2']
 const number=(n:number)=>n.toLocaleString(language)
 const dateLabel=(day:string, long=false)=>new Intl.DateTimeFormat(language,{
   month:'short',day:'numeric',year:long?'numeric':undefined,timeZone:'UTC'
@@ -20,8 +20,8 @@ const versionLabel=(v:string)=>{
   return [n>>16,n>>8&255,n&255].join('.')
 }
 
-type Series = {key:string; label:string; values:(number|undefined)[]}
-function versions(rows:Record<string,number>[]):Series[]{
+export type Series = {key:string; label:string; values:(number|undefined)[]}
+export function versionSeries(rows:Record<string,number>[]):Series[]{
   const totals=new Map<string,number>()
   for(const row of rows)for(const [v,n] of Object.entries(row)) totals.set(v,(totals.get(v)||0)+n)
   const sorted=[...totals].filter(([,n])=>n>0).sort((a,b)=>b[1]-a[1]||Number(b[0])-Number(a[0]))
@@ -32,12 +32,12 @@ function versions(rows:Record<string,number>[]):Series[]{
   ]
 }
 
-export function Chart({days,series,mode,label,overview=false,formatTick=number,formatValue=(value)=>value===undefined?'—':number(value)}:{
-  days:{day:string}[];series:Series[];mode:'bars'|'area';label:string;overview?:boolean
+export function Chart({days,series,mode,label,overview=false,touch=overview,formatTick=number,formatValue=(value)=>value===undefined?'—':number(value)}:{
+  days:{day:string}[];series:Series[];mode:'bars'|'area';label:string;overview?:boolean;touch?:boolean
   formatTick?:(value:number)=>string;formatValue?:(value:number|undefined)=>string
 }){
   const areaId=useId()
-  const colors=overview?['#bdfb73','#8cc9ef']:palette
+  const colors=overview?['#bdfb73','#8cc9ef']:chartPalette
   const [offset,setOffset]=useState(0)
   const n=days.length, index=Math.max(0,n-1-offset)
   if(!n)return null
@@ -82,11 +82,11 @@ export function Chart({days,series,mode,label,overview=false,formatTick=number,f
       </div>
       <div className="analytics-plot" role="slider" aria-label={label} aria-valuemin={1} aria-valuemax={n}
         aria-valuenow={index+1} aria-valuetext={ariaText} tabIndex={0} onKeyDown={key} onPointerMove={e=>{
-          if(e.pointerType==='touch'&&!overview)return
+          if(e.pointerType==='touch'&&!touch)return
           const box=e.currentTarget.getBoundingClientRect()
           select(Math.round((e.clientX-box.left)/box.width*(n-1+left*2)-left))
         }} onPointerDown={e=>{
-          if(overview&&e.pointerType==='touch')e.currentTarget.focus({preventScroll:true})
+          if(touch&&e.pointerType==='touch')e.currentTarget.focus({preventScroll:true})
           const box=e.currentTarget.getBoundingClientRect()
           select(Math.round((e.clientX-box.left)/box.width*(n-1+left*2)-left))
         }} onPointerLeave={e=>{if(e.pointerType!=='touch'&&document.activeElement!==e.currentTarget)setOffset(0)}}>
@@ -119,61 +119,4 @@ export function Chart({days,series,mode,label,overview=false,formatTick=number,f
         {s.label}<b>{formatValue(s.values[index])}</b></li>)}</ul>
     </div>
   </>
-}
-
-export function StoreCharts({days,active7,active30}:{days:AnalyticsDay[];active7:number;active30:number}){
-  const [period,setPeriod]=useState(30)
-  const [source,setSource]=useState(days.some(d=>d.console.some(v=>v.installs||v.updates))?'console':'web')
-  const [event,setEvent]=useState<'installs'|'updates'>('installs')
-  const [group,setGroup]=useState('version')
-  const shown=days.slice(-period)
-  const eventLabel=event==='installs'?t('Installs','Встановлення'):t('Updates','Оновлення')
-  const downloads=source==='console'
-    ?versions(shown.map(d=>Object.fromEntries(d.console.map(v=>[String(v.version),v[event]]))))
-    :[{key:'web',label:t('Web Store · version not reported','Вебмагазин · версія невідома'),
-      values:shown.map(d=>event==='installs'?d.webInstalls:d.webUpdates)}]
-  const players=group==='version'
-    ?versions(shown.map(d=>Object.fromEntries(d.active.map(v=>[v.version===null?'unknown':String(v.version),v.players]))))
-    :[{key:'unique',label:t('Unique players','Унікальні гравці'),values:shown.map(d=>d.active.reduce((sum,v)=>sum+v.players,0))}]
-  const downloadTotal=downloads.reduce((sum,s)=>sum+s.values.reduce<number>((a,b)=>a+(b??0),0),0)
-  const dailyDownloads=t('Daily downloads','Завантаження за день')
-  const weeklyPlayers=t('Weekly active players','Активні гравці за тиждень')
-  return <div className="analytics-timeseries">
-    <div className="analytics-period">
-      <label>{t('Chart period','Період графіків')}
-        <Dropdown label={t('Chart period','Період графіків')} value={String(period)} onChange={v=>setPeriod(Number(v))} options={[
-          {value:'30',label:t('Last 30 days','Останні 30 днів')},
-          {value:'7',label:t('Last 7 days','Останні 7 днів')}]}/>
-      </label>
-      <small>{t('UTC · today is in progress','UTC · поточний день ще триває')}</small>
-    </div>
-    <section className="analytics-card">
-      <header><div><h3>{dailyDownloads}</h3>
-        <p>{t('Confirmed downloads, split by source','Підтверджені завантаження окремо за джерелами')}</p></div>
-        <div className="analytics-metric"><strong>{number(downloadTotal)}</strong><small>{eventLabel}</small></div>
-      </header>
-      <div className="analytics-filters">
-        <label>{t('Source','Джерело')}<Dropdown label={t('Source','Джерело')} value={source} onChange={setSource} options={[
-          {value:'console',label:t('Console Store · by version','Магазин на консолі · за версією')},
-          {value:'web',label:t('Web Store','Вебмагазин')}]}/></label>
-        <label>{t('Event','Подія')}<Dropdown label={t('Event','Подія')} value={event} onChange={v=>setEvent(v==='updates'?'updates':'installs')} options={[
-          {value:'installs',label:t('Installs','Встановлення')},
-          {value:'updates',label:t('Updates','Оновлення')}]}/></label>
-      </div>
-      <Chart key={`${period}-${source}-${event}`} days={shown} series={downloads} mode="bars" label={dailyDownloads}/>
-    </section>
-    <section className="analytics-card">
-      <header><div><h3>{weeklyPlayers}</h3>
-        <p>{t('Unique Arclet IDs over the 7 days ending on each chart date','Унікальні Arclet ID за 7 днів до кожної дати включно')}</p></div>
-        <div className="analytics-metric"><strong>{number(active7)}</strong><small>{t('Last 7 days','За 7 днів')}</small></div>
-      </header>
-      <div className="analytics-filters">
-        <label>{t('Breakdown','Розбивка')}<Dropdown label={t('Breakdown','Розбивка')} value={group} onChange={setGroup} options={[
-          {value:'version',label:t('By version','За версією')},
-          {value:'total',label:t('All versions','Усі версії')}]}/></label>
-        <small>{t('Unique players over 30 days:','Унікальні гравці за 30 днів:')} <b>{number(active30)}</b></small>
-      </div>
-      <Chart key={`${period}-${group}`} days={shown} series={players} mode="area" label={weeklyPlayers}/>
-    </section>
-  </div>
 }

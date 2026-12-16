@@ -1,0 +1,39 @@
+.project-stats .overall-charts{grid-template-columns:repeat(2,minmax(0,1fr))}
+.project-stats .project-stat-head,.project-legend-row,.project-legend,.project-legend span{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.project-stats .project-stat-head,.project-legend-row{justify-content:space-between}
+.project-stats .project-stat-head h2{margin:0;letter-spacing:-.03em}
+.project-stats .project-stat-head span,.project-legend-row small,.project-stats .project-legend-row .link{font-size:12px;color:var(--muted)}
+.project-stats .overall-toggle button:not(.link){min-height:32px}
+.project-legend-row{margin:9px 0 12px;min-height:28px}
+.project-stats .project-legend-row .link{font-weight:550;padding:6px 0;color:#d4deed}
+.project-stats .project-legend-row .link span{color:#bcfa75}
+.project-legend{font-size:12px;color:var(--muted);gap:10px}
+.project-legend i{width:8px;height:8px;border-radius:2px;flex:none}
+.project-version-table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums;margin-top:12px}
+.project-version-table :is(td,th){text-align:right;padding:9px 4px}
+.project-version-table thead th{color:var(--muted);font-size:12px;font-weight:500}
+.project-version-table tr>:first-child{text-align:left;padding-left:0}
+.project-version-table tr>:last-child{padding-right:0}
+.project-version-table tbody tr{border-top:1px solid var(--edge);font-size:14px}
+.project-version-table tbody th{font:650 13px ui-monospace,monospace}
+.project-version-table tbody b{font-weight:550}
+.project-version-table td small{display:none}
+.project-version-table tbody tr:last-child>*{padding-bottom:0}
+.project-stats .overall-controls{margin-top:0}
+.project-stats .analytics-readout{z-index:3}
+.project-stats .analytics-axis span{white-space:nowrap}
+@media(max-width:940px){.project-stats .overall-charts{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:730px){
+ .project-stats .overall-toggle button:not(.link){min-height:36px;font-size:11px}
+ .project-stats .project-stat-head span,.project-legend-row small,.project-stats .project-legend-row .link,.project-legend{font-size:10px}
+ .project-legend-row{margin:4px 0 10px}
+ .project-stats .project-stat-head h2{font-size:15px}
+ .project-version-table,.project-version-table tbody{display:block}
+ .project-version-table thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+ .project-version-table tbody tr{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;line-height:1.35;font-size:13px;padding:8px 0}
+ .project-version-table :is(td,th){padding:0;text-align:left}
+ .project-version-table tbody th{grid-area:1/1}
+ .project-version-table td:nth-child(4){grid-area:2/1}
+ .project-version-table td small{display:block;color:var(--muted);font-size:10px;overflow-wrap:anywhere}
+}
+@media(max-width:380px){.project-stats .overall-toggle{margin-left:0}}

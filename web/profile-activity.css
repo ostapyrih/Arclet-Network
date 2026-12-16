@@ -1,0 +1,58 @@
+.my-profile{width:min(980px,100%);margin:0 auto}
+.my-profile>header{margin-bottom:16px}
+.my-profile .id-hero>.id-row{flex-wrap:nowrap}
+.my-profile .id-hero .id-btn{min-height:44px}
+.my-profile .profile-identity-title{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+.my-profile .profile-presence{display:inline-flex;align-items:center;gap:5px;border-radius:20px;padding:3px 8px;
+ background:#263240;color:#ced7e4;font-size:11px;font-weight:650}
+.my-profile .profile-presence[data-status=online]{background:#263f29;color:#c9f39d}
+.my-profile .profile-presence[data-status=online]::before{content:'';width:5px;height:5px;background:#a5ee74;border-radius:50%}
+.my-profile section.profile-recent{background:none;border:0;padding:0;margin-top:24px}
+.my-profile .profile-recent>header{margin-bottom:11px}
+.my-profile .profile-recent h2{font-size:clamp(20px,3vw,24px);letter-spacing:-.03em}
+.my-profile .activity-game{background:#191f27;border:1px solid #313b48;border-radius:13px;
+ margin:0 0 9px;padding:0;min-width:0}
+.activity-game-summary{display:grid;grid-template-columns:130px minmax(0,1fr) minmax(0,auto);
+ align-items:center;gap:16px;padding:12px 15px}
+.activity-art{aspect-ratio:2/1;background:#202936;color:#cbd9ee;border-radius:7px;display:grid;place-items:center;overflow:hidden;
+ font:700 14px/1 ui-monospace,monospace}
+.activity-art img{width:100%;height:100%;display:block;object-fit:cover}
+.activity-art .game-icon{height:55%;width:auto;aspect-ratio:1}
+.activity-game-name h3{margin:0;font-size:17px;line-height:1.2}
+.activity-game-name a{color:inherit;text-decoration:none}
+.activity-game-name a:is(:hover,:focus-visible){color:#bdfb73;text-decoration:underline}
+.activity-game-name small,.activity-game-total small{margin-top:3px}
+.activity-game-total{text-align:right;color:#bdfb73;font-size:17px;line-height:1.15;font-variant-numeric:tabular-nums}
+.activity-game-total[data-missing=true]{color:#a9b5c6}
+.activity-awards{border-top:1px solid #313b48;border-radius:0 0 12px 12px;background:#151b23}
+.activity-awards>summary{display:flex;align-items:center;justify-content:space-between;gap:8px;
+ min-height:44px;padding:6px 15px;color:#c3ccda;font-weight:400;font-size:12px}
+.activity-awards>summary::-webkit-details-marker{display:none}
+.activity-awards>summary:is(:hover,:focus-visible){color:#d4f5b5;border-radius:0 0 12px 12px;outline-offset:-3px}
+.activity-awards>summary:focus-visible{outline:2px solid #bcfa75}
+.activity-badges{display:flex;gap:4px;flex:none}
+.activity-badges>span{display:grid;place-items:center;width:22px;height:22px;font-size:13px;border:1px solid #49634a;
+ border-radius:4px;background:#293b2b;color:#c5f4aa}
+.activity-badges>span:nth-child(2){background:#423725;color:#ffd084;border-color:#665634}
+.activity-badges>span:nth-child(3){background:#25394e;color:#a6d9f1;border-color:#3a5774}
+.activity-awards ul{margin:0;padding:2px 15px 9px;list-style:none}
+.activity-awards li{display:flex;justify-content:space-between;gap:8px;border-top:1px solid #313b48;padding:6px 0}
+.activity-awards p{padding:0 15px 9px;margin:0;font-size:12px}
+.activity-archive{margin-top:10px;font-size:13px;color:#a9b5c6}
+.activity-archive summary{cursor:pointer;width:fit-content;padding:8px 0;text-underline-offset:3px;text-decoration:underline}
+.activity-achievement-history{padding:8px 12px;border:1px solid #313b48;border-radius:10px}
+@media(max-width:540px){
+ .my-profile .id-hero>.id-row{gap:7px}
+ .my-profile .profile-presence{font-size:10px;padding:2px 5px}
+ .my-profile section.profile-recent{margin-top:18px}
+ .activity-game-summary{grid-template-columns:min(70px,22%) minmax(0,1fr) minmax(0,auto);gap:8px;padding:9px}
+ .activity-game-name h3,.activity-game-total{font-size:14px}
+ .my-profile .activity-game small{font-size:10px}
+ .activity-awards>summary{padding:5px 9px}
+}
+@media(max-width:350px){
+ .my-profile .id-hero>.id-row>canvas{width:34px}
+ .my-profile .id-hero .id-btn{max-width:85px;padding:6px;font-size:11px}
+ .activity-game-summary{grid-template-columns:min(58px,22%) minmax(0,1fr) minmax(0,36%);gap:7px}
+ .activity-game-name h3,.activity-game-total{font-size:13px}
+}
