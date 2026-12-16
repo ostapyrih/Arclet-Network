@@ -72,7 +72,7 @@ with sync_playwright() as pw:
         }''')
     style=tab_style(toolbar)
     assert style[0]==style[1]=='4px' and style[2]==style[3]
-    for target,label in [('analytics/','Analytics'),('review/','Review queue'),('cli/','CLI access')]:
+    for target,label in [('analytics/','Analytics'),('review/','Review queue')]:
         expect(page.get_by_role('link',name=label)).to_have_attribute('href','/developer/'+target)
     search=page.get_by_role('searchbox')
     search.fill('CITY')
@@ -124,7 +124,7 @@ with sync_playwright() as pw:
             Math.abs(cx(tap)-cx(box))<=.5 && Math.abs(cy(tap)-cy(row.getBoundingClientRect()))<=1 &&
             badge.left>=title.right && badge.right<=tap.left && badge.bottom<=version.top+1
         })""")
-    tabs_fit(mobile_nav,4)
+    tabs_fit(mobile_nav,3)
     assert project_controls_fit()
     page.get_by_role('link',name='Відкрити ArduBreakout',exact=True).click()
     expect(page).to_have_url(base+'/developer/games/ardubreakout/')
@@ -149,7 +149,7 @@ with sync_playwright() as pw:
             page.goto(base+'/developer/',wait_until='domcontentloaded')
             toolbar=page.get_by_role('navigation',name=toolbar_label)
             expect(toolbar).to_be_visible()
-            tabs_fit(toolbar,4)
+            tabs_fit(toolbar,3)
             assert project_controls_fit(),(locale,width)
             expect(page.locator('.projects-version').first).to_contain_text('v0.1.1')
             assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'),(locale,width,'landing')

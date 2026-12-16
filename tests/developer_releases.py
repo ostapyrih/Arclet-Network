@@ -104,7 +104,7 @@ with sync_playwright() as pw:
     expect(page.get_by_role('status').get_by_text('Build uploaded.')).to_be_visible()
     assert uploads==[b'fixture']
     page.locator('.release-help summary').click()
-    expect(page.locator('.release-help')).to_contain_text('./arclet upload')
+    expect(page.locator('.release-help')).to_contain_text('./arclet services')
 
     sql(f"""UPDATE developer_submissions SET status='changes',comment='Adjust the menu'
              WHERE project='{game}' AND sha512='{newer}';""")

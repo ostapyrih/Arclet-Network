@@ -9,6 +9,8 @@ base = 'http://127.0.0.1:8787'
 long = 'LongArcletUsername99'
 mode = {'nick':long, 'avatar':'e'*144, 'signed_in':True}
 probe = []
+paths = ('/','/id/','/profile/','/social/','/id/account/','/developer/',
+         '/developer/games/demo/','/developer/cli/','/developer/analytics/','/developer/review/','/developer/tester-invite/')
 
 with sync_playwright() as pw:
     browser = pw.chromium.launch(executable_path=os.getenv('CHROMIUM', '/usr/bin/chromium'),
@@ -17,10 +19,12 @@ with sync_playwright() as pw:
     page.set_default_timeout(6000)
     def route(r):
         url = r.request.url
-        if url in (base+'/',base+'/id/',base+'/profile/',base+'/developer/',base+'/developer/games/demo/',base+'/developer/cli/',base+'/developer/analytics/',base+'/developer/review/'):
+        if url.split('?')[0] in tuple(base+p for p in paths):
             r.fulfill(path=root/'web/index.html')
         elif url in (base+'/id/app.js',base+'/id/app.css'):
             r.fulfill(path=root/'web/dist'/url.split('/')[-1])
+        elif url=='https://ostapyrih.github.io/Arclet-Store/catalog.json':
+            r.fulfill(headers={'access-control-allow-origin':'*'},json={'games':[dict(id='demo',name={'en':'Demo Game','uk':'Демо гра'})]})
         elif url.startswith(base+'/api/v1/id/'):
             op=url.split('/')[-1]
             probe.append(op)
@@ -148,21 +152,35 @@ with sync_playwright() as pw:
         page.evaluate("locale=>localStorage.setItem('arclet-language',locale)",locale)
         for width in (320,1120):
             page.set_viewport_size(dict(width=width,height=820))
-            page.goto(base+'/')
-            footer = page.get_by_role('contentinfo')
-            link = footer.get_by_role('link', name=name, exact=True)
-            expect(link).to_have_attribute('href', 'https://ostapyrih.github.io/Arclet-Docs/'+suffix)
-            expect(link).to_be_visible()
-            assert link.bounding_box()['height'] >= 44
-            expect(page.locator('.site-nav').get_by_role('link',name=name,exact=True)).to_have_count(0)
-            assert page.evaluate('document.documentElement.scrollWidth <= document.documentElement.clientWidth')
+            docs_home='https://ostapyrih.github.io/Arclet-Docs/'+suffix
+            for signed_in in (False,True):
+                mode['signed_in']=signed_in
+                for path in ('/','/#demo','/id/','/profile/','/social/','/id/account/',
+                             '/developer/','/developer/games/demo/?view=builds','/developer/cli/?code=deadbeef',
+                             '/developer/tester-invite/#'+'a'*64):
+                    page.goto(base+path)
+                    if path=='/#demo':
+                        expect(page.get_by_role('heading',name='Demo Game' if locale=='en' else 'Демо гра')).to_be_visible()
+                    if path not in ('/','/#demo'):
+                        expect(page.get_by_text('Loading…',exact=True)).to_have_count(0)
+                    footer=page.get_by_role('contentinfo')
+                    expect(footer).to_have_count(1)
+                    link=footer.get_by_role('link',name=name,exact=True)
+                    expect(link).to_have_attribute('href',docs_home)
+                    assert link.bounding_box()['height']>=44
+                    expect(footer.get_by_role('link',name='Docs' if locale=='en' else 'Документація',exact=True)).to_have_attribute('href',docs_home+'start/')
+                    expect(footer.get_by_role('link',name='GitHub')).to_have_attribute('href','https://github.com/ostapyrih/Arclet')
+                    expect(footer.get_by_role('link',name='Project log' if locale=='en' else 'Щоденник проєкту')).to_have_attribute(
+                        'href','https://hackaday.io/project/207746-arclet-an-open-source-gaming-platform-for-esp32')
+                    assert footer.get_by_role('link').evaluate_all("(links)=>links.every(a=>a.rel==='noreferrer'&&!a.search&&!a.hash)")
+                    assert page.evaluate('document.documentElement.scrollWidth <= document.documentElement.clientWidth')
+                    expect(page.locator('.site-nav').get_by_role('link',name=name,exact=True)).to_have_count(0)
             for path, container in (('/developer/', '.projects-heading'),
                                     ('/developer/games/demo/', '.dev-release-header'),
                                     ('/developer/analytics/', '.analytics-overview'),
-                                    ('/developer/review/', '.profile-heading'),
-                                    ('/developer/cli/', '.profile-heading')):
+                                    ('/developer/review/', '.profile-heading')):
                 page.goto(base+path)
-                docs = page.get_by_role('link', name='Docs' if locale=='en' else 'Документація', exact=True)
+                docs = page.locator(container).get_by_role('link', name='Docs' if locale=='en' else 'Документація', exact=True)
                 expect(docs).to_have_count(1)
                 expect(page.locator(container).locator('a.developer-docs-link')).to_be_visible()
                 expect(docs).to_have_attribute('href', 'https://ostapyrih.github.io/Arclet-Docs/'+suffix)

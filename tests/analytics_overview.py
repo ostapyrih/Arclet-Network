@@ -91,7 +91,7 @@ with sync_playwright() as pw:
     page.goto(base+'/developer/analytics/')
     nav = page.get_by_role('navigation', name='Developer Console')
     expect(nav.get_by_role('link', name='Analytics')).to_have_attribute('aria-current', 'page')
-    expect(nav.get_by_role('link')).to_have_count(4)
+    expect(nav.get_by_role('link')).to_have_count(3)
     expect(page.locator('.overall-icon svg')).to_have_count(1)
     expect(page.locator('.overall-totals dd:first-of-type')).to_have_text(['633', '161', '248', '—'])
     expect(page.locator('.overall-controls>span')).to_contain_text('Nov 17 – Dec 16 · UTC')

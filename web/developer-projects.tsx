@@ -3,6 +3,7 @@ import type {TestGroupState} from './test-group-api'
 import {AnalyticsOverview} from './analytics-overview'
 import {BuildCompatibilityFacts} from './build-compatibility'
 import {utf8Bytes} from './utf8-limit'
+import {BuildCLIUpload} from './developer-cli'
 import {GameTitle} from './game-title'
 import {formatGameVersion as version} from './game-version'
 import {AsyncState} from './async-state'
@@ -372,8 +373,7 @@ export function DeveloperProjects({game,analytics}:{game:string;analytics:ReactN
     active={analyticsPage?'analytics':'projects'} tabs={[
       {id:'projects',label:t('Projects','Проєкти'),href:'/developer/'},
       {id:'analytics',label:t('Analytics','Аналітика'),href:'/developer/analytics/'},
-      ...(reviewer?[{id:'review',label:t('Review queue','Черга перевірки'),href:'/developer/review/'}]:[]),
-      {id:'cli',label:t('CLI access','Доступ CLI'),href:'/developer/cli/'}
+      ...(reviewer?[{id:'review',label:t('Review queue','Черга перевірки'),href:'/developer/review/'}]:[])
     ]}/>
   if(analyticsPage)return <AnalyticsOverview navigation={toolbar}/>
   if(review)return <div className="dev-panel">
@@ -452,9 +452,9 @@ export function DeveloperProjects({game,analytics}:{game:string;analytics:ReactN
     return <>
       <header className="dev-project-heading dev-release-header">
         <a className="dev-back" href="/developer/">← {t('All projects','Усі проєкти')}</a>
+        <DeveloperWorkspaceLabel/>
         <div className="dev-release-top">
         <GameTitle className="dev-project-identity" textClassName="dev-project-name" heading="h1"
-          eyebrow={<DeveloperWorkspaceLabel/>}
           title={latest?.name.en||latest?.name.uk||entry?.title||game}
           meta={entry&&<p className="dev-id">{game} · {entry.owned?t('Project owner','Власник проєкту'):t('Tester','Тестувальник')}</p>}
           iconSlot={entry?.owned&&detail&&<div className="dev-game-icon">
@@ -472,7 +472,7 @@ export function DeveloperProjects({game,analytics}:{game:string;analytics:ReactN
           </div>}/>
         {entry&&<div className="release-actions">
           {listingPublished&&<a className="release-action" href={storeURL}>{t('Open in Store','Відкрити в магазині')} →</a>}
-          {entry.owned&&<a className="release-action primary" href={(tab==='builds'?'':buildsURL)+'#build-upload'}>{t('↑ Upload build','↑ Завантажити збірку')}</a>}
+          {entry.owned&&tab!=='builds'&&<a className="release-action primary" href={buildsURL+'#build-upload'}>{t('↑ Upload build','↑ Завантажити збірку')}</a>}
         </div>}
         </div>
         {(entry||!detail)&&<DeveloperTabs label={t('Project sections','Розділи проєкту')} active={tab}
@@ -571,6 +571,7 @@ export function DeveloperProjects({game,analytics}:{game:string;analytics:ReactN
             :listingPublished?t('Store version unavailable.','Версія в магазині недоступна.'):t('No Store release yet.','Релізу в магазині ще немає.')}</p>
           {detail.owned&&<>
             <Dropzone build busy={busy} onFiles={upload} className="release-upload"
+              uploadAction={open=><BuildCLIUpload game={game} networkArg={networkArg} busy={busy} onUpload={open}/>}
               title={progress?t('Uploading…','Завантаження…'):t('Drop your .arc build here','Перетягніть збірку .arc сюди')}
               hint={progress||t('One .arc package built with the pinned SDK, up to 100 MiB','Один пакет .arc до 100 МіБ, зібраний зафіксованою версією SDK')}/>
             <p className="release-info">{t('An upload stays private. Share it from Testers or submit it separately for Store review.','Завантажена збірка лишається приватною. Надішліть її у вкладці «Тестувальники» або окремо подайте на перевірку в магазин.')}</p>
@@ -633,8 +634,6 @@ export function DeveloperProjects({game,analytics}:{game:string;analytics:ReactN
              <code>{`"id": "${game}"`}</code>
              <code>{`./arclet login${networkArg}\n./arclet services games/${game}${networkArg}`}</code>
              <p>{t('Studio syncs while the game runs. For an external editor add --watch.','Studio синхронізує проєкт під час гри. Для зовнішнього редактора додайте --watch.')}</p>
-             <h4>{t('Upload a build','Завантажити збірку')}</h4>
-             <code>{`./arclet upload games/${game}${networkArg}`}</code>
              {sdk.config?.manifest&&<Capabilities data={sdk.config.manifest}/>}
            </>}
            <code>{`./arclet run ${game}.arc --test-build`}</code>

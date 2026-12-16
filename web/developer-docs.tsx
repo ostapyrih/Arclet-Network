@@ -2,6 +2,9 @@ import {t} from './language'
 
 export const developerDocsURL=t('https://ostapyrih.github.io/Arclet-Docs/','https://ostapyrih.github.io/Arclet-Docs/uk/')
 
+export const cliDocsURL=developerDocsURL+'cli/'
+export const cliShipURL=developerDocsURL+'cli-ship/'
+
 export function DeveloperDocsLink(){
   return <a className="developer-docs-link" href={developerDocsURL}>
     {t('Docs','Документація')} <span aria-hidden="true">↗</span>

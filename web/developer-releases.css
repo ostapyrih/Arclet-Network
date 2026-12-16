@@ -81,3 +81,11 @@ main:has(.dev-release-header){width:min(1196px,100%)}
 .build-compatibility{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,170px),1fr));gap:7px 12px;margin:9px 0}
 .build-compatibility dt{color:#a9b5c6;font-size:12px}
 .build-compatibility dd{margin:0;overflow-wrap:anywhere}
+.dev-release-header>.developer-workspace-links{margin-bottom:3px}
+.dev-release-header .dev-project-identity{display:grid;grid-template-columns:auto minmax(0,1fr);column-gap:12px;row-gap:5px}
+.dev-release-header .dev-project-name{display:contents}
+.dev-release-header .dev-project-name h1{grid-area:1/2;margin-block:0;overflow-wrap:anywhere}
+.dev-release-header .dev-project-name .dev-id{grid-area:2/2}
+.dev-release-header .dev-project-identity:not(:has(.dev-game-icon)){grid-template-columns:minmax(0,1fr)}
+.dev-release-header .dev-project-identity:not(:has(.dev-game-icon)) .dev-project-name :is(h1,.dev-id){grid-column:1}
+.dev-release-header .dev-game-icon{grid-area:1/1}

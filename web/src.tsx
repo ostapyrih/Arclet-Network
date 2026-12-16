@@ -5,7 +5,8 @@ import {hasPixelAvatar,PixelAvatar} from './pixel-avatar'
 import {ModalFrame} from './modal-frame'
 import {Developer} from './developer'
 import {followDeveloperLink,useDeveloperRoute} from './developer-navigation'
-import {developerDocsURL,DeveloperDocsLink} from './developer-docs'
+import {DeveloperDocsLink} from './developer-docs'
+import {SiteFooter} from './site-footer'
 import {DeveloperCLI} from './developer-cli'
 import {MyProfile,Social} from './social'
 import {Companion} from "./companion"
@@ -38,6 +39,8 @@ const inviteToken=testerInvite?location.hash.slice(1):''
 if(testerInvite&&location.hash)history.replaceState(history.state,'',location.pathname+location.search)
 const developer=!testerInvite&&location.pathname.startsWith('/developer/')
 const profile=location.pathname==='/profile/'
+const settings=location.pathname==='/id/account/'
+const accountSettingsTitle=t('Account settings','Налаштування акаунта')
 const social=location.pathname==='/social/'
 const shop=location.pathname==='/'
 const game=new URLSearchParams(location.search).get('game')
@@ -47,7 +50,7 @@ const profileTitle=t('My profile','Мій профіль')
 const communityTitle=t('Community','Спільнота')
 const consolesTitle=t('Consoles','Консолі')
 document.documentElement.lang=language
-document.title=shop?'Arclet Store':`${testerInvite?t('Test group invitation','Запрошення до тестової групи'):developer?developerTitle:profile?profileTitle:social?communityTitle:consolesTitle} · Arclet`
+document.title=shop?'Arclet Store':`${testerInvite?t('Test group invitation','Запрошення до тестової групи'):settings?accountSettingsTitle:developer?developerTitle:profile?profileTitle:social?communityTitle:consolesTitle} · Arclet`
 function changeLanguage(next:string){
  if(language===next)return
  // The deliberate locale switch reloads the document. Carry the in-flight
@@ -58,7 +61,8 @@ function changeLanguage(next:string){
 function App(){
   const route=useDeveloperRoute()
   const path=route.split('?')[0]
-  const cli=path==='/developer/cli/'
+  const legacyCLI=path==='/developer/cli/'
+  const cli=legacyCLI||settings
   const [linkOpen,setLinkOpen]=useState(false)
   const linkOpener=useRef<HTMLButtonElement>(null)
   const [mode,setMode]=useState<Mode>('login')
@@ -86,7 +90,7 @@ function App(){
   }
   useEffect(()=>{void checkSession()},[])
   useEffect(()=>{
-    if(!testerInvite&&!developer&&!shop&&!social&&!profile&&game&&user&&!user.recovery)location.replace(back)
+    if(!testerInvite&&!developer&&!shop&&!social&&!profile&&!settings&&game&&user&&!user.recovery)location.replace(back)
   },[user])
   async function submit(op:Mode, event?:FormEvent<HTMLFormElement>){
     event?.preventDefault()
@@ -106,7 +110,7 @@ function App(){
       <a className="brand" href="/" aria-label={shop?'Arclet Store':'Arclet ID'}><svg width="26" height="23" viewBox="0 0 10 8" aria-hidden="true"><path fill="currentColor" fillRule="evenodd" d="M3 0h4v1h1v2h1v2h1v3H7V6H3v2H0V5h1V3h1V1h1zM4 3v2h2V3z"/></svg>Arclet <span>{shop?'Store':'ID'}</span></a>
        <nav className="site-nav" aria-label={t('Main navigation','Головна навігація')}>
          <a href={shop?'/':back} aria-current={shop?'page':undefined}>{t('Store','Магазин')}</a>
-         <a href="/id/" aria-current={!testerInvite&&!developer&&!shop&&!social&&!profile?'page':undefined}>{consolesTitle}</a>
+         <a href="/id/" aria-current={!testerInvite&&!developer&&!shop&&!social&&!profile&&!settings?'page':undefined}>{consolesTitle}</a>
          <a href="/social/" aria-current={social?'page':undefined}>{communityTitle}</a>
        </nav>
        <Actions label={t('Account menu','Меню акаунта')+(user?' · @'+user.nick:'')} trigger={<>
@@ -117,7 +121,8 @@ function App(){
          <span className="arc-account-caret" aria-hidden="true">⌄</span>
        </>}>
         <a href="/profile/" aria-current={profile?'page':undefined}>{profileTitle}</a>
-        <a href="/developer/" aria-current={developer?'page':undefined}>{developerTitle}</a>
+        <a href="/developer/" aria-current={developer&&!legacyCLI?'page':undefined}>{developerTitle}</a>
+        {signedIn&&<a href="/id/account/" aria-current={cli?'page':undefined}>{accountSettingsTitle}</a>}
         <div className="arc-language-row">
           <span aria-hidden="true">{t('Language','Мова')}</span>
           <div className="arc-language-switch" role="group" aria-label={t('Website language','Мова сайту')}>
@@ -136,10 +141,10 @@ function App(){
        <button onClick={()=>void checkSession()}>{t('Retry','Повторити')}</button>
      </section></div>:
      testerInvite&&(!validTestInvite(inviteToken)||signedIn)?<TesterInvite key={user?.nick} nick={user?.nick} token={inviteToken}/>:
-     (developer||social||profile)&&user&&!user.recovery?<div className="profile-page" onClick={developer?followDeveloperLink:undefined}>
-       {developer&&<div className="profile-heading developer-profile-heading"><h1>{developerTitle}</h1><DeveloperDocsLink/></div>}
+     (developer||social||profile||settings)&&user&&!user.recovery?<div className="profile-page" onClick={developer?followDeveloperLink:undefined}>
+       {developer&&!legacyCLI&&<div className="profile-heading developer-profile-heading"><h1>{developerTitle}</h1><DeveloperDocsLink/></div>}
       {message&&<p role="alert">{message}</p>}
-      {cli?<DeveloperCLI key={user.nick} nick={user.nick}/>:developer?<Developer key={user.nick+":"+path}/>:profile?<MyProfile key={user.nick} me={user.nick}
+      {cli?<DeveloperCLI key={user.nick} nick={user.nick} legacy={legacyCLI}/>:developer?<Developer key={user.nick+":"+path}/>:profile?<MyProfile key={user.nick} me={user.nick}
         onAvatarChange={avatar=>setUser(current=>current?.nick===user.nick?{...current,avatar}:current)}/>:<Social key={user.nick} me={user.nick}/>}
     </div>:shop?<>{message&&<p role="alert">{message}</p>}<Companion key={user?.nick} nick={user?.nick} shop/></>:signedIn?<>
       {message&&<p className="console-error" role="alert">{message}</p>}
@@ -184,11 +189,7 @@ function App(){
       {message && <p role="alert">{message}</p>}
     </section>
     </div>}
-    {shop&&<footer className="store-footer" role="contentinfo">
-      <a href={developerDocsURL}>
-        {t('For developers','Для розробників')}
-      </a>
-    </footer>}
+    <SiteFooter/>
   </>
 }
 createRoot(document.getElementById('root')!).render(<App/>)

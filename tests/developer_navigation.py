@@ -95,10 +95,7 @@ with sync_playwright() as pw:
     expect(page.locator('#build-upload')).to_be_in_viewport()
     assert len(sessions)==2 and not page.evaluate('window.sawLogin')
     page.get_by_role('link',name='All projects').click()
-    page.get_by_role('link',name='CLI access').click()
-    expect(page.get_by_role('heading',name='CLI sign-in')).to_be_visible()
-    page.get_by_role('link',name='Projects',exact=False).first.click()
-    expect(page.get_by_role('heading',name='Your projects')).to_be_visible()
+    expect(page.get_by_role('navigation',name='Developer Console').get_by_role('link',name='CLI access')).to_have_count(0)
     assert len(sessions)==2
     page.route('**/api/v1/id/me',lambda route:route.fulfill(status=503,json={}),times=1)
     page.reload()

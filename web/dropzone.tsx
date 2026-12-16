@@ -14,9 +14,10 @@ type Props={
   multiple?:boolean
   icon?:ReactNode
   onFiles:(files:File[])=>void
+  uploadAction?: (open:()=>void)=>ReactNode
 }
 
-export function Dropzone({title,hint,busy,build,accept,actionLabel,className,multiple,icon,onFiles}:Props){
+export function Dropzone({title,hint,busy,build,accept,actionLabel,className,multiple,icon,onFiles,uploadAction}:Props){
   const picker=useRef<HTMLInputElement>(null)
   const [over,setOver]=useState(false)
   function receive(files:FileList|null){
@@ -28,6 +29,7 @@ export function Dropzone({title,hint,busy,build,accept,actionLabel,className,mul
         receive(event.currentTarget.files)
         event.currentTarget.value=''
       }}/>
+    {uploadAction?.(()=>picker.current?.click())}
     <button type="button" className={'file-drop'+(over?' over':'')+(hint?'':' compact')+(className?' '+className:'')}
       aria-label={icon?title:undefined} title={icon?title:undefined}
       disabled={busy} onClick={()=>picker.current?.click()}
