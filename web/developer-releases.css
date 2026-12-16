@@ -81,6 +81,10 @@ main:has(.dev-release-header){width:min(1196px,100%)}
 .build-compatibility{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,170px),1fr));gap:7px 12px;margin:9px 0}
 .build-compatibility dt{color:#a9b5c6;font-size:12px}
 .build-compatibility dd{margin:0;overflow-wrap:anywhere}
+.build-inspection{margin:12px 0}
+.build-inspection h4{margin:0 0 6px;font-size:14px}
+.build-inspection p.release-info{margin:6px 0;color:#a9b5c6;font-size:12px}
+.build-inspection-verified + .build-inspection-declared{margin-top:12px;padding-top:12px;border-top:1px solid #293345}
 .dev-release-header>.developer-workspace-links{margin-bottom:3px}
 .dev-release-header .dev-project-identity{display:grid;grid-template-columns:auto minmax(0,1fr);column-gap:12px;row-gap:5px}
 .dev-release-header .dev-project-name{display:contents}

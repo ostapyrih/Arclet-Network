@@ -297,3 +297,23 @@ serial. A new enrollment after rotation may show a different serial for the
 same hardware; keeping the original key is required for continuity across
 erases. Any future vendor-provisioned input should use a separate versioned
 domain so it cannot change the meaning of v1 serials.
+
+### What Store checks on upload
+
+Browser and CLI uploads run the same server-side package checks. The immutable
+build hash identifies the exact bytes that passed validation. A new accepted
+build includes a `package_inspection` report with the package format and native
+ABI, native segments and their resource modes, a checked WASM export interface,
+and any compatible Sessions policy. An export check does not execute the
+program or prove gameplay, server availability, or that a feature is usable on
+every console. A direct signature without an embedded key has only its
+envelope checked at upload; release signing and authorization are separate.
+
+Display modes, required versus optional controls/features, runtime memory
+requirements, and network hosts are package declarations. Store checks their
+format and structural consistency; it cannot tell from machine code what all
+game paths will do. In particular, inspection does not grant network access,
+infer required hardware, or use values from the editable Console draft.
+Build details and the review queue show **Checked package structure** separately
+from **Declared compatibility**. Older builds without a report show only any
+recorded compatibility. The report does not change public catalog fields.

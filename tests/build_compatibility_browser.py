@@ -11,8 +11,19 @@ compatibility = dict(
     sdk_version='0.1.2', min_system='0.1.36', min_system_floor='0.1.36', display=['mono','color'],
     requires=dict(axes=0,buttons=['a','b'],features=['audio']), uses=dict(axes=0,buttons=[],features=[]),
 )
+inspection = dict(
+    schema=1, format='ACL0', format_version=0, native_abi='0.1', package_api_mode='native',
+    targets=[dict(architecture='esp32', layout='ram', code_bytes=1000, data_bytes=200, bss_bytes=4, resource_bytes=0),
+             dict(architecture='esp32s3', layout='streamed_resources', code_bytes=1100, data_bytes=300, bss_bytes=4, resource_bytes=172)],
+    wasm=dict(version=1, bytes=900, rpc_export=True, world_export=True),
+    sessions_policy=dict(max_players=8, player_create=True, relay=True, wasm=True, save=True),
+    declared_network_hosts=['assets.example.test'],
+)
 build = dict(sha512=sha, version=256, architectures='ESP32, ESP32-S3', bytes=5444, published=False,
-             policy=0, compatibility=compatibility)
+             policy=0, compatibility=compatibility, package_inspection=inspection)
+legacy = dict(build, sha512='c'*128, version=2, package_inspection=None)
+pre_compatibility = dict(legacy, sha512='d'*128, version=1, compatibility=None)
+
 project = dict(game='jumper', title='Jumper', owned=True, title_en='Jumper', assets={}, submissions=[],
                testers=[], listing_review_allowed=False, listing_has_changes=False)
 show_new = False
@@ -29,7 +40,7 @@ def fixture(r):
     elif url == base+'/api/v1/id/developer':
         action = r.request.post_data_json['action']
         if action == 'get':
-            r.fulfill(json=dict(developer=dict(project, builds=[build] if show_new else [])))
+            r.fulfill(json=dict(developer=dict(project, builds=[build, legacy, pre_compatibility] if show_new else [])))
         elif action == 'queue':
             r.fulfill(json=dict(developer=[dict(build,id=2,project='jumper',title='Jumper',nick='Example',
                                                listing_only=False,status='review',assets={})]))
@@ -41,9 +52,11 @@ def fixture(r):
         uploads.append(r.request.post_data_buffer)
         if uploads[-1] == b'old':
             r.fulfill(status=422,body='Missing build compatibility metadata. Rebuild with the current pinned Arclet SDK.')
+        elif uploads[-1] == b'contradiction':
+            r.fulfill(status=422,body='Package multiplayer capabilities do not match its WASM segment or session policy. Rebuild with the current pinned Arclet SDK and upload the new .arc.')
         else:
             show_new = True
-            r.fulfill(status=200,json=dict(sha512=sha,compatibility=compatibility))
+            r.fulfill(status=200,json=dict(sha512=sha,compatibility=compatibility,package_inspection=inspection))
     elif url.startswith(store_base):
         docs=v1_documents(dict(games=[dict(id='jumper',name=dict(en='Jumper'),version='0.1.0',min_system='0.1.36',
                                           compatibility=compatibility)]))
@@ -65,16 +78,49 @@ with sync_playwright() as pw:
     uploader.set_input_files(dict(name='old.arc',mimeType='application/octet-stream',buffer=b'old'))
     expect(page.get_by_role('alert')).to_contain_text('Rebuild with the current pinned Arclet SDK.')
     expect(page.locator('.release-build')).to_have_count(0)
+    uploader.set_input_files(dict(name='bad.arc',mimeType='application/octet-stream',buffer=b'contradiction'))
+    expect(page.get_by_role('alert')).to_contain_text('do not match its WASM segment or session policy.')
+    expect(page.locator('.release-build')).to_have_count(0)
     uploader.set_input_files(dict(name='new.arc',mimeType='application/octet-stream',buffer=b'new'))
-    page.locator('.release-build > summary').click()
-    facts=page.locator('.release-build .build-compatibility')
+    builds=page.locator('.release-build')
+    expect(builds).to_have_count(3)
+    builds.nth(0).locator('summary').first.click()
+    verified=builds.nth(0).locator('.build-inspection-verified')
+    declared=builds.nth(0).locator('.build-inspection-declared')
+    expect(verified).to_contain_text('Checked package structure')
+    expect(verified).to_contain_text('ACL0')
+    expect(verified).to_contain_text('Streamed resources')
+    expect(verified).to_contain_text('172 B of resources')
+    expect(verified).to_contain_text('RPC export')
+    expect(verified).to_contain_text('Persistence export')
+    expect(verified).to_contain_text('Max players: 8')
+    expect(verified).to_contain_text('without running the game')
+    expect(verified).not_to_contain_text('assets.example.test')
+    expect(declared).to_contain_text('Declared compatibility')
+    expect(declared).to_contain_text('assets.example.test')
+    expect(declared).to_contain_text('does not verify how the game uses them or grant network access')
+    facts=declared.locator('.build-compatibility').first
     expect(facts).to_contain_text('Arclet OS 0.1.36 or newer')
     expect(facts).to_contain_text('0.1.2')
     expect(facts).to_contain_text('Audio · Buttons: A, B')
     expect(facts).to_contain_text('Optional capabilities')
     expect(facts).to_contain_text('None')
+    for i in [1,2]:
+        legacy_build=builds.nth(i)
+        legacy_build.locator('summary').first.click()
+        expect(legacy_build).to_contain_text('No server inspection report was recorded')
+        expect(legacy_build.locator('.build-inspection-verified')).to_have_count(0)
+        expect(legacy_build.locator('.build-inspection-declared')).to_contain_text('Declared compatibility')
+    expect(builds.nth(1)).to_contain_text('Arclet OS 0.1.36 or newer')
+    expect(builds.nth(2)).to_contain_text('did not record SDK compatibility details')
+    assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
     page.goto(base+'/developer/review/')
-    expect(page.locator('.dev-review .build-compatibility')).to_contain_text('0.1.2')
+    expect(page.locator('.dev-review .build-inspection-declared')).to_contain_text('0.1.2')
+    expect(page.locator('.dev-review .build-inspection-verified')).to_contain_text('Checked package structure')
+    page.goto(base+'/developer/games/jumper/?view=builds&test_language=uk')
+    page.locator('.release-build > summary').first.click()
+    expect(page.locator('.build-inspection-verified')).to_contain_text('Перевірено в пакеті')
+    expect(page.locator('.release-build .build-inspection-declared').first).to_contain_text('Заявлена сумісність')
     page.goto(base+'/store/?test_language=uk#jumper')
     info=page.locator('.product-details')
     expect(info).to_contain_text('Версія SDK')
@@ -83,6 +129,7 @@ with sync_playwright() as pw:
     expect(info).to_contain_text('Додаткові можливості')
     expect(info).to_contain_text('Немає')
     assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
-    assert uploads == [b'old',b'new']
+    expect(page.locator('.build-inspection')).to_have_count(0)
+    assert uploads == [b'old',b'contradiction',b'new']
     browser.close()
-print('ok: upload error and build facts, reviewer facts, and Ukrainian Store facts')
+print('ok: upload error copy, checked vs declared facts, legacy, review, EN/UK and unchanged public Store')

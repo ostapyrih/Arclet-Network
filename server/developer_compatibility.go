@@ -124,8 +124,14 @@ func readBuildCompatibility(blob []byte, end int, manifest []byte, abi uint32) (
 			return nil, buildCompatibilityError("Package signature does not match the uploaded build.")
 		}
 	}
+	// The catalog publisher emits additional optional axes, not a second
+	// copy of already required axes. Preserve the existing reviewed records.
+	var optionalAxes uint8
+	if aUse > aReq {
+		optionalAxes = aUse
+	}
 	return &buildCompatibility{SDKVersion: sdk, MinSystem: minimum, Floor: floor, Display: maskNames(uint32(mode), compatDisplays),
 		Requires: buildCapabilities{Buttons: maskNames(bReq, compatButtons), Features: maskNames(fReq, compatFeatures), Axes: aReq},
-		Uses:     buildCapabilities{Buttons: maskNames(bUse&^bReq, compatButtons), Features: maskNames(fUse&^fReq, compatFeatures), Axes: aUse},
+		Uses:     buildCapabilities{Buttons: maskNames(bUse&^bReq, compatButtons), Features: maskNames(fUse&^fReq, compatFeatures), Axes: optionalAxes},
 	}, nil
 }

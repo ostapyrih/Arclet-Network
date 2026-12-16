@@ -211,21 +211,27 @@ func (v *vm) hasRPC() bool {
 }
 
 func (v *vm) close() { v.rt.Close(context.Background()) }
-func newVM(code []byte) (*vm, error) {
+func allowedServiceWASM(code []byte) bool {
 	if len(code) < 8 || len(code) > 65536 {
-		return nil, invalidModule
+		return false
 	}
 	// Disallow imports, start functions and large tables before instantiation.
 	for b := code[8:]; len(b) > 0; {
 		size, k := binary.Uvarint(b[1:])
 		if k <= 0 || size > uint64(len(b)-1-k) {
-			return nil, invalidModule
+			return false
 		}
 		end := 1 + k + int(size)
 		if b[0] == 2 || b[0] == 8 || b[0] == 4 && !bytes.Equal(b[1+k:end], []byte{1, 112, 1, 1, 1}) {
-			return nil, invalidModule
+			return false
 		}
 		b = b[end:]
+	}
+	return true
+}
+func newVM(code []byte) (*vm, error) {
+	if !allowedServiceWASM(code) {
+		return nil, invalidModule
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()

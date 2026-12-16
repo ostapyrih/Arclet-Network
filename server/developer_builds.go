@@ -149,6 +149,10 @@ func developerAccount(w http.ResponseWriter, r *http.Request, db *sql.DB) (int64
 }
 
 func inspectNewBuildUpload(game string, blob []byte) (developerPackage, error) {
+	return inspectNewBuildUploadContext(context.Background(), game, blob)
+}
+
+func inspectNewBuildUploadContext(ctx context.Context, game string, blob []byte) (developerPackage, error) {
 	pkg, err := inspectDeveloperPackage(game, blob)
 	if err != nil {
 		var compatibilityErr buildCompatibilityError
@@ -163,7 +167,8 @@ func inspectNewBuildUpload(game string, blob []byte) (developerPackage, error) {
 	if pkg.version == 0 {
 		return pkg, errors.New("Missing game version. Set a nonzero version in game.json, rebuild and upload again.")
 	}
-	return pkg, nil
+	pkg.inspection, err = inspectUploadedPackage(ctx, blob, pkg)
+	return pkg, err
 }
 
 func developerBuilds(db *sql.DB, slots chan struct{}) http.Handler {
@@ -256,7 +261,7 @@ func developerBuildsWithStore(db *sql.DB, slots chan struct{}, store githubBuild
 			http.Error(w, "Could not read the uploaded package", http.StatusBadRequest)
 			return
 		}
-		pkg, err := inspectNewBuildUpload(game, blob)
+		pkg, err := inspectNewBuildUploadContext(ctx, game, blob)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusUnprocessableEntity)
 			return
@@ -264,6 +269,11 @@ func developerBuildsWithStore(db *sql.DB, slots chan struct{}, store githubBuild
 		compatibility, err := json.Marshal(pkg.compatibility)
 		if err != nil {
 			http.Error(w, "could not encode build compatibility", http.StatusInternalServerError)
+			return
+		}
+		inspection, err := json.Marshal(pkg.inspection)
+		if err != nil {
+			http.Error(w, "could not encode package inspection", http.StatusInternalServerError)
 			return
 		}
 		hash = fmt.Sprintf("%x", sha512.Sum512(blob))
@@ -282,14 +292,14 @@ func developerBuildsWithStore(db *sql.DB, slots chan struct{}, store githubBuild
 			return
 		}
 		_, err = db.ExecContext(ctx, `INSERT INTO developer_builds
- (project,sha512,version,bytes,architectures,policy,compatibility,test_permit,test_signed_at,test_expires_at)
- VALUES($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9,$10) ON CONFLICT DO NOTHING`,
-			game, hash, pkg.version, len(blob), pkg.arches, pkg.policy, string(compatibility), permit, signedAt, expiresAt)
+ (project,sha512,version,bytes,architectures,policy,compatibility,package_inspection,test_permit,test_signed_at,test_expires_at)
+ VALUES($1,$2,$3,$4,$5,$6,$7::jsonb,$8::jsonb,$9,$10,$11) ON CONFLICT DO NOTHING`,
+			game, hash, pkg.version, len(blob), pkg.arches, pkg.policy, string(compatibility), string(inspection), permit, signedAt, expiresAt)
 		if err != nil {
 			http.Error(w, "could not record build; retry shortly", http.StatusServiceUnavailable)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(map[string]any{"sha512": hash, "version": pkg.version, "architectures": pkg.arches, "compatibility": pkg.compatibility})
+		json.NewEncoder(w).Encode(map[string]any{"sha512": hash, "version": pkg.version, "architectures": pkg.arches, "compatibility": pkg.compatibility, "package_inspection": pkg.inspection})
 	})
 }

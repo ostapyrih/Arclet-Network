@@ -3,7 +3,7 @@ import {TestBuildDeadline,testBuildAccess,useTestBuildClock} from './test-build-
 import {TestGroup} from './test-group'
 import type {TestGroupState} from './test-group-api'
 import {AnalyticsOverview} from './analytics-overview'
-import {BuildCompatibilityFacts} from './build-compatibility'
+import {BuildDetailsFacts} from './build-inspection'
 import {utf8Bytes} from './utf8-limit'
 import {BuildCLIUpload} from './developer-cli'
 import {GameTitle} from './game-title'
@@ -250,7 +250,7 @@ export function DeveloperProjects({game,analytics,nick}:{game:string;nick:string
       setProgress(file.name)
       try{
         const response=await fetch(buildURL(game),{method:'POST',headers:{'Content-Type':'application/octet-stream'},body:file})
-        if(!response.ok)throw Error((await response.text()).trim())
+        if(!response.ok)throw Error((await response.text()).trim()||t(`Could not upload this build (HTTP ${response.status}).`,`Не вдалося завантажити збірку (HTTP ${response.status}).`))
       }finally{setProgress('')}
     },t('Build uploaded.','Збірку завантажено.'))
   }
@@ -397,7 +397,7 @@ export function DeveloperProjects({game,analytics,nick}:{game:string;nick:string
       <p>{item.project} · {item.nick}{item.listing_only?'':' · '+item.architectures}{isStoreGenre(item.genre)&&` · ${genreLabel(item.genre)}`}</p>
       {item.listing_only
         ?<p><a href={storeGamePath(item.project)}>{t('Compare with the published listing','Порівняти з опублікованою сторінкою')}</a></p>
-        :<><PolicyLabel flags={item.policy}/><BuildCompatibilityFacts data={item.compatibility}/><TestBuild game={item.project} build={item}/></>}
+        :<><PolicyLabel flags={item.policy}/><BuildDetailsFacts compatibility={item.compatibility} inspection={item.package_inspection}/><TestBuild game={item.project} build={item}/></>}
       <p>{item.description_en||item.description}</p>
       {item.title_en&&item.title&&item.title!==item.title_en&&<p lang="uk">{item.title}</p>}
       {item.description_en&&item.description&&<p lang="uk">{item.description}</p>}
@@ -616,7 +616,7 @@ export function DeveloperProjects({game,analytics,nick}:{game:string;nick:string
                     <span>{Math.ceil(build.bytes/1024)} KiB</span><code title={build.sha512}>{build.sha512.slice(0,12)}</code>
                     <PolicyLabel flags={build.policy}/>
                   </p>
-                  <BuildCompatibilityFacts data={build.compatibility}/>
+                  <BuildDetailsFacts compatibility={build.compatibility} inspection={build.package_inspection}/>
                   <TestBuildDeadline build={build} now={testNow}/>
                   <div className="release-actions">
                     {published&&<a className="release-action" href={storeURL}>{t('Open in Store','Відкрити в магазині')} →</a>}

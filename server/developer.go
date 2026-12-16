@@ -159,7 +159,7 @@ func developerProject(ctx context.Context, tx *sql.Tx, uid int64, in request, ou
 		 'testers',CASE WHEN owner_id=$2 THEN COALESCE((SELECT json_agg(a.nick ORDER BY a.nick)
 		   FROM developer_testers t JOIN accounts a ON a.id=t.account_id WHERE t.project=p.game),'[]') ELSE '[]' END,
 		 'builds',COALESCE((SELECT json_agg(b ORDER BY b.created_at DESC) FROM
-		   (SELECT b.sha512,b.version,b.bytes,b.architectures,b.policy,b.created_at,b.original_release,b.compatibility,b.test_shared,
+		   (SELECT b.sha512,b.version,b.bytes,b.architectures,b.policy,b.created_at,b.original_release,b.compatibility,b.package_inspection,b.test_shared,
 		      CASE WHEN NOT (`+storeReleasedBuild+`) THEN to_char(b.test_expires_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS"Z"') END AS test_expires_at,
 		      CASE WHEN NOT (`+storeReleasedBuild+`) THEN NOT (`+testPermitLive+`) END AS test_expired,
 		      (`+storeReleasedBuild+`) AS published
@@ -326,7 +326,7 @@ func developerProject(ctx context.Context, tx *sql.Tx, uid int64, in request, ou
 		}
 		err = tx.QueryRowContext(ctx, `SELECT COALESCE(json_agg(s ORDER BY s.id),'[]') FROM
 		 (SELECT s.id,s.project,s.sha512,s.listing_only,s.title,s.description,s.title_en,s.description_en,s.assets,s.status,s.dispatch_at,s.workflow_run,s.workflow_failed,s.removed_assets,s.genre,
-		  b.version,b.bytes,b.architectures,b.policy,b.compatibility,a.nick
+		  b.version,b.bytes,b.architectures,b.policy,b.compatibility,b.package_inspection,a.nick
 		  FROM developer_submissions s JOIN developer_projects p ON p.game=s.project
 		  LEFT JOIN developer_builds b ON b.project=s.project AND b.sha512=s.sha512
 		  JOIN accounts a ON a.id=p.owner_id WHERE s.status='review' OR (s.status='approved' AND
@@ -414,6 +414,7 @@ type developerPackage struct {
 	version       int
 	arches        string
 	compatibility *buildCompatibility
+	inspection    *packageInspection
 }
 
 // Check the immutable header and native segment ranges before accepting a

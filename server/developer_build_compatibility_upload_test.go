@@ -42,6 +42,8 @@ func TestDeveloperBuildUploadCompatibility(t *testing.T) {
 	const game = "test-game"
 	token := strings.Repeat("a", 64)
 	exec("INSERT INTO sessions(digest,account_id,expires) VALUES($1,$2,now()+interval '1 hour')", digest(token), owner)
+	cli := strings.Repeat("b", 64)
+	exec("INSERT INTO developer_cli_tokens(digest,account_id) VALUES($1,$2)", digest(cli), owner)
 	exec("INSERT INTO developer_reviewers VALUES($1)", reviewer)
 	exec(`INSERT INTO developer_projects(game,owner_id,title,genre,assets)
   VALUES($1,$2,'Test','puzzle','{"screen1":"one","screen2":"two"}')`, game, owner)
@@ -64,35 +66,49 @@ func TestDeveloperBuildUploadCompatibility(t *testing.T) {
 	}))
 	defer mock.Close()
 	handler := developerBuildsWithStore(db, make(chan struct{}, 1), githubBuilds{api: mock.URL, token: "local-test-only", client: mock.Client()})
-	post := func(blob []byte) *httptest.ResponseRecorder {
+	post := func(blob []byte, useCLI bool) *httptest.ResponseRecorder {
 		req := httptest.NewRequest(http.MethodPost, "/api/v1/developer/builds/"+game, bytes.NewReader(blob))
 		req.SetPathValue("game", game)
 		req.Header.Set("Content-Type", "application/octet-stream")
-		req.AddCookie(&http.Cookie{Name: cookieName, Value: token})
+		if useCLI {
+			req.Header.Set("Authorization", "Bearer "+cli)
+		} else {
+			req.AddCookie(&http.Cookie{Name: cookieName, Value: token})
+		}
 		out := httptest.NewRecorder()
 		handler.ServeHTTP(out, req)
 		return out
 	}
-	invalid := post(compatibilityFixture(false, nil)[:compatTestEnd])
+	invalid := post(compatibilityFixture(false, nil)[:compatTestEnd], false)
 	if invalid.Code != 422 || !strings.Contains(invalid.Body.String(), "Missing build compatibility") || calls != 0 {
 		t.Fatalf("invalid upload reached storage or lacked actionable error: %d %q / %d calls", invalid.Code, invalid.Body, calls)
+	}
+	for _, useCLI := range []bool{false, true} {
+		contradictory := post(inspectedPackageFixture(0, nil, packageFeatureMatch|packageFeatureServer, 0, nil), useCLI)
+		if contradictory.Code != 422 || !strings.Contains(contradictory.Body.String(), "do not match its WASM segment") || calls != 0 {
+			t.Fatalf("contradictory upload using CLI=%v reached storage: %d %q / %d calls", useCLI, contradictory.Code, contradictory.Body, calls)
+		}
 	}
 	var count int
 	if err := db.QueryRow("SELECT count(*) FROM developer_builds WHERE project=$1", game).Scan(&count); err != nil || count != 0 {
 		t.Fatalf("invalid upload was persisted: %d %v", count, err)
 	}
 	t.Setenv("ARCLET_TEST_SIGNING_SEED", strings.Repeat("26", 32))
-	valid := post(compatibilityFixture(true, nil))
+	valid := post(compatibilityFixture(true, nil), false)
 	var body struct {
 		SHA512        string              `json:"sha512"`
 		Compatibility *buildCompatibility `json:"compatibility"`
+		Inspection    *packageInspection  `json:"package_inspection"`
 	}
 	if err := json.Unmarshal(valid.Body.Bytes(), &body); err != nil || valid.Code != 200 || calls != 2 || body.Compatibility == nil || body.Compatibility.MinSystem != "0.1.37" || !buildHash.MatchString(body.SHA512) {
 		t.Fatalf("valid upload did not reach storage: %d %q / %d calls (%v)", valid.Code, valid.Body, calls, err)
 	}
-	var stored string
-	if err := db.QueryRow("SELECT compatibility->>'sdk_version' FROM developer_builds WHERE project=$1 AND sha512=$2", game, body.SHA512).Scan(&stored); err != nil || stored != "0.1.2" {
-		t.Fatalf("metadata not attached to its exact digest: %s %v", stored, err)
+	if body.Inspection == nil || body.Inspection.NativeABI != "0.1" || body.Inspection.Signature != "embedded_key_verified" {
+		t.Fatalf("upload omitted server inspection: %+v", body.Inspection)
+	}
+	var stored, inspected string
+	if err := db.QueryRow("SELECT compatibility->>'sdk_version',package_inspection->>'native_abi' FROM developer_builds WHERE project=$1 AND sha512=$2", game, body.SHA512).Scan(&stored, &inspected); err != nil || stored != "0.1.2" || inspected != "0.1" {
+		t.Fatalf("metadata not attached to its exact digest: %s %s %v", stored, inspected, err)
 	}
 	permit := func() ([]byte, time.Time, time.Time) {
 		t.Helper()
@@ -109,7 +125,7 @@ func TestDeveloperBuildUploadCompatibility(t *testing.T) {
 		t.Fatalf("upload missed the exact 28-day signing period: %v / %d", end.Sub(start), len(before))
 	}
 	t.Setenv("ARCLET_TEST_SIGNING_SEED", strings.Repeat("27", 32))
-	if retry := post(compatibilityFixture(true, nil)); retry.Code != 200 {
+	if retry := post(compatibilityFixture(true, nil), true); retry.Code != 200 {
 		t.Fatalf("identical retry failed: %s", retry.Body)
 	}
 	after, start2, end2 := permit()
@@ -132,7 +148,7 @@ func TestDeveloperBuildUploadCompatibility(t *testing.T) {
 		}
 		return out
 	}
-	if out := call(owner, request{Action: "get", Game: game}); !bytes.Contains(out.Developer, []byte("0.1.2")) {
+	if out := call(owner, request{Action: "get", Game: game}); !bytes.Contains(out.Developer, []byte("0.1.2")) || !bytes.Contains(out.Developer, []byte("package_inspection")) {
 		t.Fatal("owner build details omitted compatibility")
 	}
 	call(owner, request{Action: "submit", Game: game, Code: body.SHA512})
