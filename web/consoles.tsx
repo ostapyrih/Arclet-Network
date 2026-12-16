@@ -36,17 +36,20 @@ function ConsoleSerial({serial}:{serial:string}){
  const label=t('Copy serial number','Скопіювати серійний номер')
  return <div className="console-serial">
   <span>{t('Serial number','Серійний номер')}</span>
-  <code>{serial}</code>
-  <button type="button" className="b" aria-label={label} title={label} onClick={async()=>{
+  <button type="button" className="serial-copy" aria-label={label} title={label} onClick={async()=>{
    try{await navigator.clipboard.writeText(serial);setCopy('done')}
    catch{setCopy('error')}
   }}>
-   <svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.25">
-    <rect x="5" y="5" width="8" height="8" rx="1"/><path d="M3 10V4a1 1 0 0 1 1-1h6"/>
-   </svg>
-   {t('Copy','Копіювати')}
+   <span className="serial-pill">
+    <code>{serial}</code>
+    <svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.25"
+     className={copy==='done'?'serial-check':undefined}>
+     {copy==='done'?<path d="m3 8 3 3 7-7"/>:
+      <><rect x="5" y="5" width="8" height="8" rx="1"/><path d="M3 10V4a1 1 0 0 1 1-1h6"/></>}
+    </svg>
+   </span>
   </button>
-  <span className="serial-status" role="status">{copy==='done'?t('Copied','Скопійовано'):copy==='error'?
+  <span className={'serial-status'+(copy==='error'?' serial-error':'')} role="status">{copy==='done'?t('Copied','Скопійовано'):copy==='error'?
     t('Could not copy. Select the serial number to copy it.','Не вдалося скопіювати. Виділіть серійний номер і скопіюйте його.'):''}</span>
  </div>
 }

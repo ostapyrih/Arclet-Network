@@ -165,14 +165,19 @@
  .arc-header:has(.arc-account-nick) .site-nav a{font-size:11px}
 }
 .consoles .console-serial{display:flex;align-items:center;flex-wrap:wrap;gap:0 6px;color:var(--muted);font-size:12px;margin:2px 0 0}
-.consoles .console-serial code{border:0;background:#11151b;color:var(--ink);border-radius:6px;max-width:100%;width:auto;
- margin:0;padding:4px 6px;font:600 11px/1.35 ui-monospace,monospace}
-.consoles .console-serial button.b{display:inline-flex;align-items:center;gap:4px;min-width:44px;min-height:44px;padding:3px 6px;
- color:var(--ink);font-size:11px}
-.consoles .console-serial button.b:is(:hover,:focus-visible){color:var(--lime);border-color:#455d43}
-.consoles .console-serial button svg{width:14px;flex:none}
-.consoles .serial-status{flex-basis:100%}
-.consoles .serial-status:empty{height:0}
+.consoles .serial-copy{display:inline-flex;align-items:center;min-height:44px;max-width:100%;padding:0;
+ background:none;color:var(--muted);text-align:left;border-radius:6px}
+.consoles .serial-pill{display:inline-flex;align-items:center;gap:6px;max-width:100%;padding:5px 7px;
+ background:#11151b;border:1px solid var(--edge);border-radius:6px}
+.consoles .serial-pill code{border:0;background:none;color:var(--ink);min-width:0;width:auto;
+ margin:0;padding:0;font:600 11px/1.35 ui-monospace,monospace;user-select:all}
+.consoles .serial-copy:hover{filter:none}
+.consoles .serial-copy:is(:hover,:focus-visible) .serial-pill{border-color:#66855b;color:var(--lime)}
+.consoles .serial-copy svg{width:14px;flex:none}
+.consoles .serial-copy .serial-check{color:var(--lime)}
+.consoles .serial-status:not(.serial-error){position:absolute;width:1px;height:1px;padding:0;margin:-1px;
+ overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.consoles .serial-error{flex-basis:100%;color:var(--amber)}
 @media(max-width:730px){
  .consoles .hero:has(.console-serial) :is(.cardHead,.heroMain){align-items:flex-start}
  .consoles .console-serial>span:first-child{flex-basis:100%}

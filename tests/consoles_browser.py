@@ -50,7 +50,7 @@ with sync_playwright() as pw:
     errors = []
     p.on('pageerror', lambda e: errors.append(str(e)))
     p.route('**/*', handle)
-    p.add_init_script("localStorage.setItem('arclet-language','uk')")
+    p.add_init_script("if (!localStorage.getItem('arclet-language')) localStorage.setItem('arclet-language','uk')")
     p.add_init_script("""Object.defineProperty(navigator,'clipboard',{value:{
         async writeText(value){if(window.denyCopy)throw Error('denied'); window.copiedSerial=value}
       }});""")
@@ -76,16 +76,37 @@ with sync_playwright() as pw:
     snapshot('mobile')
     for w in [320,360,375,390,730,731,1240]:
         fit(w)
-    serial_copy=button('Скопіювати серійний номер')
-    expect(p.locator('.console-serial code')).to_have_text(owner['serial'])
-    assert serial_copy.bounding_box()['height'] >= 44
-    serial_copy.press('Enter')
-    assert p.evaluate('window.copiedSerial') == owner['serial']
-    expect(p.locator('.serial-status')).to_have_text('Скопійовано')
-    p.evaluate('window.denyCopy=true')
-    serial_copy.click()
-    expect(p.locator('.serial-status')).to_contain_text('Не вдалося скопіювати')
-    expect(p.locator('.console-serial code')).to_be_visible()
+    for lang,label,copied,copy_error in [
+        ('en','Copy serial number','Copied','Could not copy'),
+        ('uk','Скопіювати серійний номер','Скопійовано','Не вдалося скопіювати'),
+    ]:
+        p.evaluate("lang=>localStorage.setItem('arclet-language',lang)",lang)
+        p.reload()
+        serial_copy=button(label)
+        expect(serial_copy).to_have_attribute('title',label)
+        expect(serial_copy).to_have_text(owner['serial'])
+        expect(p.locator('.console-serial button')).to_have_count(1)
+        for w in [320,390,1240]:
+            fit(w)
+            assert serial_copy.bounding_box()['height'] >= 44
+            assert serial_copy.locator('.serial-pill').bounding_box()['height'] <= 32
+            assert serial_copy.locator('.serial-pill').evaluate(
+                "(pill)=>{const a=pill.getBoundingClientRect(),b=pill.closest('.hero').getBoundingClientRect();return a.left>=b.left && a.right<=b.right}"
+            ), w
+            p.evaluate('window.denyCopy=false; window.copiedSerial=null')
+            serial_copy.locator('code').click()
+            assert p.evaluate('window.copiedSerial') == owner['serial']
+            expect(serial_copy.locator('.serial-check')).to_be_visible()
+            expect(p.locator('.serial-status[role=status]')).to_have_text(copied)
+            p.evaluate('window.copiedSerial=null')
+            serial_copy.press('Enter')
+            expect(serial_copy).to_be_focused()
+            assert p.evaluate('window.copiedSerial') == owner['serial']
+            p.evaluate('window.denyCopy=true')
+            serial_copy.press('Space')
+            expect(p.locator('.serial-status')).to_contain_text(copy_error)
+            expect(serial_copy.locator('.serial-check')).to_have_count(0)
+            expect(serial_copy.locator('code')).to_be_visible()
     p.get_by_label('Меню акаунта').click()
     expect(p.locator('.arc-header .arc-actions a[href="/profile/"]')).to_be_visible()
     expect(p.locator('.arc-header a[href="/developer/"]')).to_be_visible()
