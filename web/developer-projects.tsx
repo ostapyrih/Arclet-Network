@@ -59,6 +59,13 @@ async function project<T>(action:string, fields:Fields={}, signal?:AbortSignal):
     method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({action,...fields}), signal
   })
   if(action==='create'&&response.status===409) throw new ProjectIDConflict()
+  if((action==='submit'||action==='publish')&&response.status===422){
+    const failure=await response.json().catch(()=>null)
+    const upgrade=typeof failure?.error==='string'&&failure.error.match(/^New uploads and build releases require Arclet SDK (\d+\.\d+\.\d+)\./)
+    if(upgrade)throw Error(t(`This build needs Arclet SDK ${upgrade[1]}. Rebuild and upload it again before submitting for review.`,
+      `Для цієї збірки потрібен Arclet SDK ${upgrade[1]}. Перезберіть і завантажте її знову перед поданням на перевірку.`))
+  }
+
   if(response.status===409) throw Error(action==='submit'
     ?t('Check that the build has a newer version and the listing has a category and two different screenshots.','Перевірте, чи збірка має новішу версію, а лістинг має категорію та два різні скріншоти.')
     :action==='submitListing'?t('Refresh the listing. Only saved changes to a published game can be submitted when no review is open.','Оновіть лістинг. Подати можна лише збережені зміни до опублікованої гри без активного рев’ю.')

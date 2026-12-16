@@ -2,7 +2,7 @@
 import base64
 import os
 import secrets
-from catalog_browser_fixture import use_legacy_catalog
+from catalog_browser_fixture import use_v1_catalog
 from playwright.sync_api import sync_playwright
 from identity import PORT, send
 
@@ -29,11 +29,9 @@ with sync_playwright() as pw:
         args=['--no-sandbox','--disable-gpu','--no-zygote','--single-process'])
     page = browser.new_page(viewport={"width": 360, "height": 740})
     page.add_init_script("localStorage.setItem('arclet-language','uk')")
-    page.route("https://ostapyrih.github.io/Arclet-Store/catalog.json", lambda route:
-               route.fulfill(json=catalog, headers={"Access-Control-Allow-Origin":"*"}))
     origin = f"http://127.0.0.1:{PORT}"
     home = origin + "/store/"
-    use_legacy_catalog(page)
+    use_v1_catalog(page, catalog['games'])
     page.goto(home)
     banner_icon = page.locator(".banner .icon-art svg.game-icon")
     banner_icon.wait_for()

@@ -102,6 +102,22 @@ func legacyListingBaseline(game string) string {
 	}
 }
 
+// Confirm the SDK on the authenticated, immutable build row, never on a listing draft.
+func requireCurrentBuildSDK(ctx context.Context, tx *sql.Tx, query string, args ...any) error {
+	var pin sql.NullString
+	err := tx.QueryRowContext(ctx, query, args...).Scan(&pin)
+	if err == sql.ErrNoRows {
+		return errConflict
+	}
+	if err != nil {
+		return err
+	}
+	if !pin.Valid || pin.String != currentGameSDK {
+		return currentGameSDKRequired
+	}
+	return nil
+}
+
 func developerProject(ctx context.Context, tx *sql.Tx, uid int64, in request, out *result) error {
 	if os.Getenv("ARCLET_ENV") == "development" {
 		out.Environment = "development"
@@ -279,6 +295,11 @@ func developerProject(ctx context.Context, tx *sql.Tx, uid int64, in request, ou
 		if !buildHash.MatchString(in.Code) {
 			return errConflict
 		}
+		if err := requireCurrentBuildSDK(ctx, tx, `SELECT b.compatibility->>'sdk_version' FROM developer_builds b
+		 JOIN developer_projects p ON p.game=b.project WHERE p.game=$1 AND p.owner_id=$2 AND b.sha512=$3`,
+			in.Game, uid, in.Code); err != nil {
+			return err
+		}
 		var id int64
 		err = tx.QueryRowContext(ctx, `INSERT INTO developer_submissions(project,sha512,title,description,title_en,description_en,assets,genre)
 		 SELECT p.game,b.sha512,p.title,p.description,p.title_en,p.description_en,p.assets,p.genre
@@ -338,6 +359,11 @@ func developerProject(ctx context.Context, tx *sql.Tx, uid int64, in request, ou
 		}
 		if os.Getenv("ARCLET_ENV") == "development" || !storePublishingConfigured() {
 			return errPublishUnavailable
+		}
+		if err := requireCurrentBuildSDK(ctx, tx, `SELECT b.compatibility->>'sdk_version' FROM developer_submissions s
+		 JOIN developer_builds b ON b.project=s.project AND b.sha512=s.sha512
+		 WHERE s.id=$1 AND NOT s.listing_only AND s.status IN ('review','approved')`, in.Job); err != nil {
+			return err
 		}
 		err = tx.QueryRowContext(ctx, `UPDATE developer_submissions SET status='approved',reviewer_id=$2,
 		 decided_at=coalesce(decided_at,now()),dispatch_at=now(),workflow_failed=false,workflow_run=NULL

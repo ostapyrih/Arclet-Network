@@ -2,7 +2,7 @@
 import os
 from pathlib import Path
 
-from catalog_browser_fixture import use_legacy_catalog
+from catalog_browser_fixture import base as store_base, fulfill_v1, v1_documents
 from playwright.sync_api import expect, sync_playwright
 
 root = Path(__file__).resolve().parents[1]
@@ -10,6 +10,7 @@ base = 'http://127.0.0.1:8787'
 long = 'LongArcletUsername99'
 mode = {'nick':long, 'avatar':'e'*144, 'signed_in':True}
 probe = []
+files = v1_documents(dict(games=[dict(id='demo', version='1.0.0', name={'en':'Demo Game','uk':'Демо гра'})]))
 paths = ('/store/','/id/','/profile/','/social/','/id/account/','/developer/',
          '/developer/games/demo/','/developer/cli/','/developer/analytics/','/developer/review/','/developer/tester-invite/')
 
@@ -24,8 +25,8 @@ with sync_playwright() as pw:
             r.fulfill(path=root/'web/index.html')
         elif url in (base+'/id/app.js',base+'/id/app.css'):
             r.fulfill(path=root/'web/dist'/url.split('/')[-1])
-        elif url=='https://ostapyrih.github.io/Arclet-Store/catalog.json':
-            r.fulfill(headers={'access-control-allow-origin':'*'},json={'games':[dict(id='demo',name={'en':'Demo Game','uk':'Демо гра'})]})
+        elif url.startswith(store_base+'v1/'):
+            fulfill_v1(r, files)
         elif url.startswith(base+'/api/v1/id/'):
             op=url.split('/')[-1]
             probe.append(op)
@@ -55,7 +56,6 @@ with sync_playwright() as pw:
             else: r.fulfill(json={})
         else: r.fulfill(status=404,body='')
     page.route('**/*',route)
-    use_legacy_catalog(page)
     trigger=page.locator('.arc-header summary')
     popup=page.locator('.arc-header .arc-actions-popup')
     label=page.locator('.arc-account-nick')

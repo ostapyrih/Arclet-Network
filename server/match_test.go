@@ -7,7 +7,6 @@ import (
 	"crypto/sha512"
 	"database/sql"
 	"encoding/hex"
-	"encoding/json"
 	"net"
 	"os"
 	"testing"
@@ -94,13 +93,11 @@ func TestDevCatalog(t *testing.T) {
 	if err = db.QueryRow("SELECT wasm FROM match_modules WHERE game='online-race' AND version=256").Scan(&code); err != nil {
 		t.Fatal(err)
 	}
-	data, _ := get(context.Background(), "catalog.json", 0)
-	var catalog struct{ Games []catalogGame }
-	json.Unmarshal(data, &catalog)
-	for _, g := range catalog.Games {
-		if g.Server == 0 {
-			continue
-		}
+	games, err := readStoreGames(context.Background(), root, get, func(g catalogSummary) bool { return g.Server == 1 })
+	if err != nil || len(games) == 0 {
+		t.Fatalf("expected signed v1 game details: %v", err)
+	}
+	for _, g := range games {
 		b, _ := get(context.Background(), "games/"+g.ID+"-"+g.Version+".arc", 0)
 		if _, _, err := extract(g, b); err != nil {
 			t.Fatal(err)

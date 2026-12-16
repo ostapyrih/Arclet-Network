@@ -39,7 +39,7 @@ async function checkOldLink() {
  try {
   const {games,revision} = await readStoreCatalog(controller.signal)
   const game = games.get(target)
-  if (game && revision) await readStoreGame(revision,game,controller.signal)
+  if (game) await readStoreGame(revision,game,controller.signal)
   // Replace rather than push; Back should leave the old deep link instead
   // of landing in a redirect loop. Do not steal a newer landing anchor.
   if (!controller.signal.aborted && target === candidate() && game)

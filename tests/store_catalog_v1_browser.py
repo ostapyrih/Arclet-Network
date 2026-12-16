@@ -14,7 +14,7 @@ prefix = f'v1/{revision}'
 index = 'v1/index.json'
 detail = prefix+'/games/orbit.json'
 hero = prefix+'/games/lab0.json'
-temporary = {'mode':'v1'}
+temporary = {'mode':'v1', 'signed_in':True}
 catalog_reads, commands, errors = [], [], []
 icon = base64.b64encode(bytes([0xE0])*256).decode()
 game = dict(id='orbit', name=dict(en='Orbit', uk='Орбіта'), version='1.2.3', genre='simulation',
@@ -40,14 +40,11 @@ def serve(route):
         catalog_reads.append(path)
         headers = {'access-control-allow-origin':'*'}
         mode = temporary['mode']
-        if path=='catalog.json':
-            assert mode=='legacy', (mode, path)
-            return route.fulfill(json=catalog, headers=headers)
-        if path==index and mode=='legacy':
-            return route.fulfill(status=404, headers=headers)
-        if mode=='badpage' and path.endswith('/pages/2.json') or mode=='baddetail' and path==detail:
-            return route.fulfill(json=dict(docs[path],revision='2'*64), headers=headers)
         assert path in docs, path
+        if mode=='missing' and path==index:
+            return route.fulfill(status=404, headers=headers)
+        if (mode=='badpage' and path.endswith('/pages/2.json')) or (mode=='baddetail' and path==detail):
+            return route.fulfill(json=dict(docs[path],revision='2'*64), headers=headers)
         return route.fulfill(json=docs[path], headers=headers)
     if not url.startswith(base+'/'):
         return route.abort()
@@ -62,7 +59,7 @@ def serve(route):
         if file.is_file():
             return route.fulfill(path=file)
     if loc.path=='/api/v1/id/me':
-        return route.fulfill(json={'nick':'Example'})
+        return route.fulfill(status=200 if temporary['signed_in'] else 401,json={'nick':'Example'} if temporary['signed_in'] else {})
     if loc.path=='/api/v1/id/devices':
         return route.fulfill(json={'devices':[device]})
     if loc.path=='/api/v1/id/enqueue':
@@ -100,7 +97,14 @@ with sync_playwright() as pw:
             # fetches a complete listing, to preserve its full description.
             expect(p.locator('.banner p')).to_have_text(labs[0]['description']['en'])
             assert sorted(catalog_reads)==sorted([index,hero,prefix+'/pages/1.json',prefix+'/pages/2.json']),catalog_reads
-            # The second page carries the selected game.
+            # The second page carries the selected game. Search and category
+            # filter must include later pages before opening the full listing.
+            p.get_by_role('searchbox').fill(name)
+            expect(p.locator('.shelf article')).to_have_count(1)
+            p.get_by_role('searchbox').fill('')
+            p.get_by_role('combobox').click()
+            p.get_by_role('option',name='Simulation' if locale=='en' else 'Симулятор',exact=True).click()
+            expect(p.locator('.shelf article')).to_have_count(1)
             catalog_reads.clear()
             p.locator('.shelf a[href="#orbit"]').click()
             expect(p.locator('.product-title h1')).to_have_text(name)
@@ -121,21 +125,35 @@ with sync_playwright() as pw:
         temporary['mode']='baddetail'
         p.reload()
         expect(p.get_by_role('alert')).to_be_visible()
-        assert 'catalog.json' not in catalog_reads
+        assert all(path in docs for path in catalog_reads)
         temporary['mode']='v1'
         p.get_by_role('button',name=try_again).click()
         expect(p.locator('.product-title h1')).to_have_text(name)
+        temporary['signed_in']=False
+        p.reload()
+        expect(p.get_by_role('link',name='Sign in to install' if locale=='en' else 'Увійти, щоб встановити')).to_have_attribute('href','/id/?game=orbit')
+        temporary['signed_in']=True
     temporary['mode']='badpage'
     catalog_reads.clear()
     p.goto(base+'/store/')
     expect(p.get_by_role('alert')).to_be_visible()
     expect(p.locator('.shelf article')).to_have_count(0)
-    assert 'catalog.json' not in catalog_reads
-    temporary['mode']='legacy'
+    assert all(path in docs for path in catalog_reads)
+    temporary['mode']='missing'
+    catalog_reads.clear()
+    p.reload()
+    expect(p.get_by_role('alert')).to_be_visible()
+    expect(p.locator('.shelf article')).to_have_count(0)
+    assert set(catalog_reads)=={index}, catalog_reads
+    catalog_reads.clear()
     p.goto(base+'/?lang=en#orbit')
+    expect(p.locator('#legacy-link')).to_be_visible()
+    assert p.url==base+'/?lang=en#orbit'
+    assert set(catalog_reads)=={index}, catalog_reads
+    temporary['mode']='v1'
+    p.locator('#retry-legacy').click()
     expect(p).to_have_url(base+'/store/#orbit')
     expect(p.locator('.product-title h1')).to_have_text('Orbit')
-    assert catalog_reads.count('catalog.json')==2
     assert not errors, errors
     browser.close()
-    print('ok  v1 catalog: two pages, one game detail, compatibility and install update, en/uk 320/1280, home/deep links, mixed revision and 404-only fallback')
+    print('ok  v1 catalog: two pages, one game detail, compatibility and install update, en/uk 320/1280, home/deep links, mixed revision and missing-index error')

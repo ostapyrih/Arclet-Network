@@ -46,21 +46,20 @@ assert.throws(()=>parseCatalog({games:{}}))
   reads++
   assert.equal(options.credentials,'omit')
   assert.equal(options.cache,'no-cache')
-  if(url.endsWith('/v1/index.json'))return new Response(null,{status:404})
-  assert.match(url,/\/catalog\.json$/)
-  return broken?new Response(null,{status:503}):new Response(JSON.stringify(input))
+  assert.match(url,/\/v1\/index\.json$/)
+  return broken?new Response(null,{status:503}):new Response(JSON.stringify({format:1,revision:'1'.repeat(64),pages:0,total:0}))
  }
  const first=refreshStoreCatalog(false)
  assert.equal(first,refreshStoreCatalog(true))
  await first
- assert.equal(reads,2)
+ assert.equal(reads,1)
  await refreshStoreCatalog(false)
- assert.equal(reads,2)
+ assert.equal(reads,1)
  broken=true
  await refreshStoreCatalog()
- assert.equal(reads,4)
+ assert.equal(reads,2)
  broken=false
  await refreshStoreCatalog(false)
- assert.equal(reads,6)
+ assert.equal(reads,3)
  console.log('ok: packed versions, UTF-8 bytes, catalog parsing, in-flight dedupe, freshness and offline retry')
 })().catch(error=>{console.error(error);process.exitCode=1})

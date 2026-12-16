@@ -38,7 +38,7 @@ func compatibilityFixture(certified bool, mutate func([]byte)) []byte {
 	le.PutUint16(b[326:], 60)
 	le.PutUint16(b[328:], 0)
 	le.PutUint16(b[330:], 1)
-	le.PutUint16(b[332:], 2)
+	le.PutUint16(b[332:], 3)
 	le.PutUint16(b[336:], 1)
 	le.PutUint16(b[338:], 37)
 	le.PutUint16(b[342:], 1)
@@ -70,7 +70,7 @@ func TestBuildCompatibilityUpload(t *testing.T) {
 		t.Fatal(err)
 	}
 	c := pkg.compatibility
-	if c.SDKVersion != "0.1.2" || c.MinSystem != "0.1.37" || c.Floor != "0.1.36" || c.Requires.Axes != 2 || c.Uses.Axes != 4 ||
+	if c.SDKVersion != currentGameSDK || c.MinSystem != "0.1.37" || c.Floor != "0.1.36" || c.Requires.Axes != 2 || c.Uses.Axes != 4 ||
 		strings.Join(c.Display, ",") != "mono,color" || strings.Join(c.Requires.Features, ",") != "audio" ||
 		strings.Join(c.Uses.Features, ",") != "net" || strings.Join(c.Requires.Buttons, ",") != "a" || strings.Join(c.Uses.Buttons, ",") != "b" {
 		t.Fatalf("unexpected immutable report %+v", c)
@@ -126,41 +126,56 @@ func TestBuildCompatibilityUpload(t *testing.T) {
 func TestSignedSDKCompatibilityFixture(t *testing.T) {
 	path := os.Getenv("ARCLET_COMPAT_FIXTURE")
 	if path == "" {
-		t.Skip("set ARCLET_COMPAT_FIXTURE to a dev-signed SDK 0.1.2 jumper .arc")
+		t.Skip("set ARCLET_COMPAT_FIXTURE to a dev-signed SDK 0.1.3 jumper .arc")
 	}
 	blob, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	pkg, err := inspectNewBuildUpload("jumper", blob)
-	if err != nil || pkg.compatibility == nil || pkg.compatibility.SDKVersion != "0.1.2" || pkg.compatibility.MinSystem != "0.1.36" || len(pkg.compatibility.Display) != 2 || pkg.arches != "ESP32, ESP32-S3" {
+	if err != nil || pkg.compatibility == nil || pkg.compatibility.SDKVersion != currentGameSDK || pkg.compatibility.MinSystem != "0.1.36" || len(pkg.compatibility.Display) != 2 || pkg.arches != "ESP32, ESP32-S3" {
 		t.Fatalf("real SDK artifact did not satisfy upload contract: %+v %v", pkg, err)
 	}
 }
 
 func TestGameSDK013UploadCompatibility(t *testing.T) {
 	for _, c := range []struct {
-		name, want string
+		name, want      string
 		pin, abi, floor uint16
 	}{
-		{"existing SDK","",2,1,36},
-		{"SDK manager v0.1.4 payload","",3,1,36},
-		{"mismatched ABI","ABI does not match",3,2,36},
-		{"unverified floor","compatibility floor is too low",3,1,35},
-		{"unknown game SDK","Unsupported pinned SDK version",4,1,36},
+		{"retired SDK", "require Arclet SDK 0.1.3", 2, 1, 36},
+		{"SDK manager v0.1.4 payload", "", 3, 1, 36},
+		{"mismatched ABI", "ABI does not match", 3, 2, 36},
+		{"unverified floor", "compatibility floor is too low", 3, 1, 35},
+		{"unknown game SDK", "Unsupported pinned SDK version", 4, 1, 36},
 	} {
-		t.Run(c.name,func(t *testing.T) {
-			b:=compatibilityFixture(true,func(b []byte){
-				le.PutUint16(b[332:],c.pin)
-				le.PutUint16(b[290:],c.abi)
-				le.PutUint16(b[344:],c.floor)
+		t.Run(c.name, func(t *testing.T) {
+			b := compatibilityFixture(true, func(b []byte) {
+				le.PutUint16(b[332:], c.pin)
+				le.PutUint16(b[290:], c.abi)
+				le.PutUint16(b[344:], c.floor)
 			})
-			p,err:=inspectNewBuildUpload("test-game",b)
-			if c.want!="" {
-				if err==nil||!strings.Contains(err.Error(),c.want) { t.Fatalf("got %v, want %s",err,c.want) }
+			p, err := inspectNewBuildUpload("test-game", b)
+			if c.want != "" {
+				if err == nil || !strings.Contains(err.Error(), c.want) {
+					t.Fatalf("got %v, want %s", err, c.want)
+				}
 				return
 			}
-			if err!=nil||p.compatibility==nil||p.compatibility.SDKVersion!=fmt.Sprintf("0.1.%d",c.pin) || p.compatibility.Floor!="0.1.36" { t.Fatalf("%+v %v",p,err) }
+			if err != nil || p.compatibility == nil || p.compatibility.SDKVersion != fmt.Sprintf("0.1.%d", c.pin) || p.compatibility.Floor != "0.1.36" {
+				t.Fatalf("%+v %v", p, err)
+			}
 		})
+	}
+}
+
+func TestRetainedSDKPackageMayBeInspectedButNotUploaded(t *testing.T) {
+	b := compatibilityFixture(true, func(b []byte) { le.PutUint16(b[332:], 2) })
+	p, err := inspectDeveloperPackage("test-game", b)
+	if err != nil || p.compatibility == nil || p.compatibility.SDKVersion != "0.1.2" {
+		t.Fatalf("%+v %v", p, err)
+	}
+	if _, err = inspectNewBuildUpload("test-game", b); err != currentGameSDKRequired {
+		t.Fatal(err)
 	}
 }

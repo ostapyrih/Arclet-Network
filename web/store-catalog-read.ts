@@ -2,13 +2,12 @@ import {parseCatalog,type CatalogGame} from './store-catalog-data'
 import {parseGameVersion} from './game-version'
 import {storeBase} from './store-media'
 
-export type CatalogEdition={games:ReadonlyMap<string,CatalogGame>;revision?:string}
+export type CatalogEdition={games:ReadonlyMap<string,CatalogGame>;revision:string}
 type Scope=Record<string,unknown>
 const idPattern=/^[a-z0-9][a-z0-9_-]{0,26}$/
 const revisionPattern=/^[0-9a-f]{64}$/
 const indexPath='v1/index.json'
 const invalid=()=>Error('Invalid Store catalog')
-const notFound=Symbol('missing Store index')
 const object=(value:unknown):Scope=>{
  if(!value||typeof value!=='object'||Array.isArray(value))throw invalid()
  return value as Scope
@@ -22,7 +21,6 @@ async function document(path:string,limit:number,signal:AbortSignal){
   credentials:'omit',cache:path.startsWith('v1/')&&path!==indexPath?'default':'no-cache',
   redirect:'error',signal,
  })
- if(path===indexPath&&response.status===404)return notFound
  if(response.status!==200||!response.body)throw Error('Store catalog unavailable')
  const length=Number(response.headers.get('Content-Length'))
  if(length>limit)throw invalid()
@@ -51,16 +49,14 @@ async function requests<T>(signal:AbortSignal|undefined,callback:(local:AbortSig
  try{return await callback(controller.signal)}
  finally{clearTimeout(timer);signal?.removeEventListener('abort',cancel);cancel()}
 }
-function catalogScope(data:Scope|symbol,revision:string):Scope{
- if(typeof data==='symbol'||data.format!==1||data.revision!==revision)throw invalid()
+function catalogScope(data:Scope,revision:string):Scope{
+ if(data.format!==1||data.revision!==revision)throw invalid()
  return data
 }
 
 export function readStoreCatalog(signal?:AbortSignal):Promise<CatalogEdition>{
  return requests(signal,async local=>{
   const index=await document(indexPath,1024,local)
-  // Missing (during transition) is different from any damage to a v1 edition.
-  if(index===notFound)return {games:parseCatalog(await document('catalog.json',512<<10,local))}
   const {revision,pages,total}=index
   if(index.format!==1||typeof revision!=='string'||!revisionPattern.test(revision)||
      typeof pages!=='number'||typeof total!=='number'||!Number.isInteger(pages)||!Number.isInteger(total)||

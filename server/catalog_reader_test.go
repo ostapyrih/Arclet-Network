@@ -125,14 +125,17 @@ func TestVerifiedV1StoreSnapshot(t *testing.T) {
 			t.Fatal(games, err)
 		}
 	})
-	t.Run("legacy supported only before v1", func(t *testing.T) {
+	t.Run("a legacy artifact is never used", func(t *testing.T) {
 		get := makeFetcher(func(path string, data []byte) ([]byte, error) {
 			if path == index {
 				return nil, errStoreNotFound
 			}
+			if path == "catalog.json" {
+				t.Error("catalog reader used removed legacy endpoint")
+			}
 			return data, nil
 		})
-		if games, err := readStoreGames(context.Background(), pub, get, isOnline); err != nil || len(games) != 1 || games[0].ID != "legacy-only" {
+		if games, err := readStoreGames(context.Background(), pub, get, isOnline); !errors.Is(err, errStoreNotFound) || len(games) != 0 {
 			t.Fatal(games, err)
 		}
 	})

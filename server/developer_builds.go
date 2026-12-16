@@ -164,6 +164,9 @@ func inspectNewBuildUploadContext(ctx context.Context, game string, blob []byte)
 	if pkg.compatibility == nil {
 		return pkg, missingCompatibility
 	}
+	if pkg.compatibility.SDKVersion != currentGameSDK {
+		return pkg, currentGameSDKRequired
+	}
 	if pkg.version == 0 {
 		return pkg, errors.New("Missing game version. Set a nonzero version in game.json, rebuild and upload again.")
 	}

@@ -2,10 +2,15 @@
 base = 'https://ostapyrih.github.io/Arclet-Store/'
 
 
-def use_legacy_catalog(page):
-    # Old fixtures intentionally exercise the one transitional fallback.
-    page.route(base+'v1/index.json', lambda r:
-               r.fulfill(status=404, headers={'access-control-allow-origin': '*'}))
+def fulfill_v1(route, files, status=200):
+    path = route.request.url.removeprefix(base)
+    assert path in files, path
+    return route.fulfill(status=status, json=files[path], headers={'access-control-allow-origin': '*'})
+
+
+def use_v1_catalog(page, games=()):
+    files = v1_documents(dict(games=games))
+    page.route(base+'v1/**', lambda route: fulfill_v1(route, files))
 
 
 def v1_documents(catalog, revision='1'*64):

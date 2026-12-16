@@ -60,5 +60,5 @@ export function useStoreGame(revision:string|undefined,summary:CatalogGame|undef
   return ()=>controller.abort()
  },[revision,summary,attempt])
  const selected=result?.revision===revision&&result?.summary===summary&&result?.attempt===attempt?result:undefined
- return {game:revision?selected?.game:summary,failed:!!selected&&!selected.game,retry:()=>retry(n=>n+1)}
+ return {game:selected?.game,failed:!!selected&&!selected.game,retry:()=>retry(n=>n+1)}
 }

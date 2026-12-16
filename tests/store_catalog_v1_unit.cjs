@@ -17,7 +17,6 @@ const docs={
  [second]:{...scope,page:2,games:[orbit]},
  [full]:{...scope,game:{...orbit,description:{uk:'Довгий опис повної версії гри'},cover:'games/orbit/cover.png',
                        screenshots:['games/orbit/shot.png'],source_url:'https://example.com/arclet-demo'}},
- 'catalog.json':{games:[{id:'legacy',version:'0.0.1'}]},
 }
 let reads=[],edits={}
 global.fetch=async (url,options)=>{
@@ -45,25 +44,22 @@ global.fetch=async (url,options)=>{
  assert.equal(game.cover,root+'games/orbit/cover.png')
  assert.equal(game.source_url,'https://example.com/arclet-demo')
  for(const patch of [
-  {[indexPath]:503},{[indexPath]:'no JSON'},{[indexPath]:JSON.stringify(docs[indexPath])+' '.repeat(1024)},
+  {[indexPath]:404},{[indexPath]:503},{[indexPath]:'no JSON'},{[indexPath]:JSON.stringify(docs[indexPath])+' '.repeat(1024)},
   {[indexPath]:{...docs[indexPath],total:4097}},{[indexPath]:{...docs[indexPath],total:8}},
   {[second]:404},{[second]:{...docs[second],revision:other}},{[second]:{...docs[second],page:1}},
   {[second]:{...docs[second],games:[docs[first].games[0]]}},
  ]){
   reads=[];edits=patch
   await assert.rejects(readStoreCatalog())
-  assert.ok(!reads.includes('catalog.json'))
+  assert.ok(reads.every(path=>Object.hasOwn(docs,path)))
  }
  for(const body of [404,{...docs[full],revision:other},{...docs[full],game:{...orbit,version:'1.2.4'}}]){
   reads=[];edits={[full]:body}
   await assert.rejects(readStoreGame(revision,catalog.games.get('orbit')))
   assert.deepEqual(reads,[full])
  }
- reads=[];edits={[indexPath]:404}
- assert.deepEqual([...(await readStoreCatalog()).games.keys()],['legacy'])
- assert.deepEqual(reads,[indexPath,'catalog.json'])
  reads=[];edits={[indexPath]:{...scope,pages:0,total:0}}
  assert.equal((await readStoreCatalog()).games.size,0)
  assert.deepEqual(reads,[indexPath])
- console.log('ok: v1 wire shape, ordered summaries, lazy full details, limits, edition consistency and 404-only fallback')
+ console.log('ok: v1 wire shape, ordered summaries, lazy full details, limits, edition consistency and missing-index error')
 })().catch(error=>{console.error(error);process.exitCode=1})

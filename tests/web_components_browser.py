@@ -1,7 +1,7 @@
 """Browser fixtures through the production web entry point; no external writes."""
 import os
 from pathlib import Path
-from catalog_browser_fixture import use_legacy_catalog
+from catalog_browser_fixture import fulfill_v1, v1_documents
 from playwright.sync_api import expect, sync_playwright
 
 base = 'http://127.0.0.1:8787'
@@ -13,15 +13,17 @@ device = dict(number=1, name='Desk', owner=True, online=True, firmware='0.1.1', 
 product = dict(id='orbit', name={'en':'Orbit'}, description={'en':'A game'}, version='0.1.0',
                screenshots=['screens/a.png','screens/b.png'])
 
+files = v1_documents(dict(games=[product]))
+
 def route(r):
     url = r.request.url
     if url in (base+'/',base+'/id/',base+'/store/',base+'/store/#orbit',base+'/social/'):
         r.fulfill(path=web/'index.html')
     elif url in (base+'/id/app.js',base+'/id/app.css'):
         r.fulfill(path=web/'dist'/url.split('/')[-1])
-    elif url == store+'catalog.json':
+    elif url.startswith(store+'v1/'):
         requests.append('catalog')
-        r.fulfill(status=responses['catalog'], json={'games':[product]}, headers={'access-control-allow-origin':'*'})
+        fulfill_v1(r, files, responses['catalog'])
     elif url.startswith(store+'screens/'):
         r.fulfill(body='<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100"/>',content_type='image/svg+xml')
     elif url.startswith(base+'/api/v1/id/'):
@@ -50,7 +52,6 @@ with sync_playwright() as pw:
     page=browser.new_page(viewport=dict(width=360,height=740))
     page.set_default_timeout(5000)
     page.route('**/*',route)
-    use_legacy_catalog(page)
     page.goto(base+'/store/')
     expect(page.locator('.arc-initial')).to_have_text('E')
     expect(page.get_by_role('alert')).to_contain_text('The catalog is unavailable.')

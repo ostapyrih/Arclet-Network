@@ -53,6 +53,14 @@ a development catalog from the Arclet root with
 
     python3 os/tools/arccatalog.py --key keys/dev.key --out /tmp/site84 build/toolchain/sdk/sdk/examples/online-race=build/games/online-race.arc build/toolchain/sdk/sdk/examples/tap-race=build/games/tap-race.arc
 
+The command above generates an intermediate catalog. Sign its v1 projection
+before testing Network (set `ARCLET_STORE` to a checkout of Arclet-Store from
+the Arclet root):
+
+    PYTHONPATH="$ARCLET_STORE/tools:os/tools" python3 -c 'import json; from pathlib import Path; import arcrelease, catalog_v1; site=Path("/tmp/site84"); catalog_v1.write(site, json.loads((site/"catalog.json").read_bytes()), Path("keys/dev.key"), b"", arcrelease.sign)'
+
+Network reads only the signed v1 catalog.
+
 From Arclet-Network use the test-only dev key path on a disposable DB.
 This registers a development module and must never target production.
 

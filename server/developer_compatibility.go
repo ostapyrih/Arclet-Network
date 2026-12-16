@@ -51,6 +51,9 @@ func (e buildCompatibilityError) Error() string {
 	return string(e) + " Rebuild with the current pinned Arclet SDK and upload the new .arc."
 }
 
+const currentGameSDK = "0.1.3"
+const currentGameSDKRequired buildCompatibilityError = "New uploads and build releases require Arclet SDK " + currentGameSDK + "."
+
 const missingCompatibility buildCompatibilityError = "Missing build compatibility metadata (minimum OS, SDK version, and capabilities)."
 
 // Keep in lockstep with the Store publisher's independently checked SDK
@@ -59,8 +62,8 @@ var supportedBuildSDK = map[string]struct {
 	floor uint64
 	abi   uint32
 }{
-	"0.1.2": {1<<16 | 36, 1 << 16}, // Arclet OS 0.1.36; ABI major 0, minor 1.
-	"0.1.3": {1<<16 | 36, 1 << 16}, // Game SDK distributed by SDK Manager v0.1.4.
+	"0.1.2":        {1<<16 | 36, 1 << 16}, // Read-only validation of retained, digest-addressed packages.
+	currentGameSDK: {1<<16 | 36, 1 << 16}, // Game SDK distributed by SDK Manager v0.1.4.
 }
 
 func readBuildCompatibility(blob []byte, end int, manifest []byte, abi uint32) (*buildCompatibility, error) {

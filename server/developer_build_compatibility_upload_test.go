@@ -89,6 +89,12 @@ func TestDeveloperBuildUploadCompatibility(t *testing.T) {
 			t.Fatalf("contradictory upload using CLI=%v reached storage: %d %q / %d calls", useCLI, contradictory.Code, contradictory.Body, calls)
 		}
 	}
+	for _, useCLI := range []bool{false, true} {
+		retired := post(compatibilityFixture(true, func(b []byte) { le.PutUint16(b[332:], 2) }), useCLI)
+		if retired.Code != 422 || !strings.Contains(retired.Body.String(), "require Arclet SDK 0.1.3") || calls != 0 {
+			t.Fatalf("retired build reached storage via CLI=%v: %d %q", useCLI, retired.Code, retired.Body)
+		}
+	}
 	var count int
 	if err := db.QueryRow("SELECT count(*) FROM developer_builds WHERE project=$1", game).Scan(&count); err != nil || count != 0 {
 		t.Fatalf("invalid upload was persisted: %d %v", count, err)
@@ -107,7 +113,7 @@ func TestDeveloperBuildUploadCompatibility(t *testing.T) {
 		t.Fatalf("upload omitted server inspection: %+v", body.Inspection)
 	}
 	var stored, inspected string
-	if err := db.QueryRow("SELECT compatibility->>'sdk_version',package_inspection->>'native_abi' FROM developer_builds WHERE project=$1 AND sha512=$2", game, body.SHA512).Scan(&stored, &inspected); err != nil || stored != "0.1.2" || inspected != "0.1" {
+	if err := db.QueryRow("SELECT compatibility->>'sdk_version',package_inspection->>'native_abi' FROM developer_builds WHERE project=$1 AND sha512=$2", game, body.SHA512).Scan(&stored, &inspected); err != nil || stored != currentGameSDK || inspected != "0.1" {
 		t.Fatalf("metadata not attached to its exact digest: %s %s %v", stored, inspected, err)
 	}
 	permit := func() ([]byte, time.Time, time.Time) {
@@ -148,8 +154,28 @@ func TestDeveloperBuildUploadCompatibility(t *testing.T) {
 		}
 		return out
 	}
-	if out := call(owner, request{Action: "get", Game: game}); !bytes.Contains(out.Developer, []byte("0.1.2")) || !bytes.Contains(out.Developer, []byte("package_inspection")) {
+	if out := call(owner, request{Action: "get", Game: game}); !bytes.Contains(out.Developer, []byte(currentGameSDK)) || !bytes.Contains(out.Developer, []byte("package_inspection")) {
 		t.Fatal("owner build details omitted compatibility")
+	}
+	// Old rows are retained, but a new review or publish may not consume them.
+	oldHash := strings.Repeat("c", 128)
+	if _, err := tx.Exec(`INSERT INTO developer_builds(project,sha512,version,bytes,architectures,compatibility)
+	 VALUES($1,$2,131072,1,'ESP32','{"sdk_version":"0.1.2"}')`, game, oldHash); err != nil {
+		t.Fatal(err)
+	}
+	if err := developerProject(ctx, tx, owner, request{Action: "submit", Game: game, Code: oldHash}, &result{}); err != currentGameSDKRequired {
+		t.Fatalf("old submission: %v", err)
+	}
+	var oldReview int64
+	if err := tx.QueryRow(`INSERT INTO developer_submissions(project,sha512,title,description,title_en,description_en,assets)
+	 VALUES($1,$2,'Old','','Old','','{}') RETURNING id`, game, oldHash).Scan(&oldReview); err != nil {
+		t.Fatal(err)
+	}
+	if err := developerProject(ctx, tx, reviewer, request{Action: "publish", Job: oldReview}, &result{}); err != currentGameSDKRequired {
+		t.Fatalf("old approval: %v", err)
+	}
+	if _, err := tx.Exec("UPDATE developer_submissions SET status='changes' WHERE id=$1", oldReview); err != nil {
+		t.Fatal(err)
 	}
 	call(owner, request{Action: "submit", Game: game, Code: body.SHA512})
 	var queue []struct {
@@ -160,7 +186,7 @@ func TestDeveloperBuildUploadCompatibility(t *testing.T) {
 	if err := json.Unmarshal(call(reviewer, request{Action: "queue"}).Developer, &queue); err != nil || len(queue) != 1 || queue[0].SHA512 != body.SHA512 || queue[0].Compatibility == nil || queue[0].Compatibility.MinSystem != "0.1.37" {
 		t.Fatalf("review omitted immutable metadata: %+v (%v)", queue, err)
 	}
-	if err := json.Unmarshal(call(reviewer, request{Action: "publish", Job: queue[0].ID}).Developer, &body); err != nil || body.SHA512 != queue[0].SHA512 || body.Compatibility == nil || body.Compatibility.SDKVersion != "0.1.2" {
+	if err := json.Unmarshal(call(reviewer, request{Action: "publish", Job: queue[0].ID}).Developer, &body); err != nil || body.SHA512 != queue[0].SHA512 || body.Compatibility == nil || body.Compatibility.SDKVersion != currentGameSDK {
 		t.Fatalf("Store dispatch omitted frozen compatibility: %+v (%v)", body, err)
 	}
 }

@@ -518,6 +518,8 @@ func identity(db *sql.DB, matches *hub) http.Handler {
 			switch {
 			case errors.Is(err, errJavaMediaCapacity), errors.Is(err, errTesterCapacity), errors.Is(err, errTesterInvite), errors.Is(err, errTestInviteLimit), errors.Is(err, errTestBuildSigning):
 				fail(409, err.Error())
+			case errors.Is(err, currentGameSDKRequired):
+				fail(422, err.Error())
 			case errors.Is(err, errPublishUnavailable):
 				fail(503, "GitHub Store publishing is not configured")
 			case errors.Is(err, errDenied) || errors.Is(err, sql.ErrNoRows):

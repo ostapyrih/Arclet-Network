@@ -4,7 +4,7 @@ import secrets
 from pathlib import Path
 
 from identity import PORT, send
-from catalog_browser_fixture import use_legacy_catalog
+from catalog_browser_fixture import use_v1_catalog
 from playwright.sync_api import expect, sync_playwright
 from services import sql
 
@@ -33,7 +33,6 @@ sql(f"""UPDATE developer_projects SET genre='simulation',assets='{{"screen1":"{s
           VALUES('{game}','{newer}','','','Orbital Garden','','{{"screen1":"{shot1}","screen2":"{shot2}"}}','review','simulation');""")
 base = f'http://127.0.0.1:{PORT}'
 project = f'{base}/developer/games/{game}/'
-catalog = 'https://ostapyrih.github.io/Arclet-Store/catalog.json'
 cover = 'https://ostapyrih.github.io/Arclet-Store/games/orbital-garden/store-cover.svg'
 fixture_art = os.getenv('ARCLET_TEST_COVER')
 art = Path(fixture_art).read_text() if fixture_art else '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 16"><rect width="32" height="16" fill="#314442"/></svg>'
@@ -44,8 +43,6 @@ with sync_playwright() as pw:
     page = browser.new_page()
     page.add_init_script("localStorage.setItem('arclet-language','en')")
     page.set_default_timeout(6000)
-    page.route(catalog,lambda route:route.fulfill(json={'games':[dict(id=game,version='0.1.1',cover=cover)]},
-        headers={'access-control-allow-origin':'*'}))
 
     page.route(cover,lambda route:route.fulfill(content_type='image/svg+xml',body=art))
     page.route('**/api/v1/developer/assets/**',lambda route:route.fulfill(content_type='image/svg+xml',body=art))
@@ -66,7 +63,7 @@ with sync_playwright() as pw:
             expect(page.locator('#build-'+digest+' .dev-test')).to_have_count(1)
 
     login(owner_cookie)
-    use_legacy_catalog(page)
+    use_v1_catalog(page, [dict(id=game,version='0.1.1',cover=cover)])
     page.goto(base+'/developer/')
     expect(page.get_by_role('link',name='Review queue')).to_be_visible()
     page.get_by_role('link',name='Orbital Garden',exact=False).click()

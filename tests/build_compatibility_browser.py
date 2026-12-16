@@ -8,7 +8,7 @@ base = 'http://127.0.0.1:8787'
 web = Path(__file__).resolve().parents[1] / 'web'
 sha = 'b'*128
 compatibility = dict(
-    sdk_version='0.1.2', min_system='0.1.36', min_system_floor='0.1.36', display=['mono','color'],
+    sdk_version='0.1.3', min_system='0.1.36', min_system_floor='0.1.36', display=['mono','color'],
     requires=dict(axes=0,buttons=['a','b'],features=['audio']), uses=dict(axes=0,buttons=[],features=[]),
 )
 inspection = dict(
@@ -21,13 +21,14 @@ inspection = dict(
 )
 build = dict(sha512=sha, version=256, architectures='ESP32, ESP32-S3', bytes=5444, published=False,
              policy=0, compatibility=compatibility, package_inspection=inspection)
-legacy = dict(build, sha512='c'*128, version=2, package_inspection=None)
+legacy = dict(build, sha512='c'*128, version=2, package_inspection=None,
+              compatibility=dict(compatibility,sdk_version='0.1.2'))
 pre_compatibility = dict(legacy, sha512='d'*128, version=1, compatibility=None)
 
-project = dict(game='jumper', title='Jumper', owned=True, title_en='Jumper', assets={}, submissions=[],
+project = dict(game='jumper', title='Jumper', owned=True, title_en='Jumper', genre='arcade', assets={'screen1':'one','screen2':'two'}, submissions=[],
                testers=[], listing_review_allowed=False, listing_has_changes=False)
 show_new = False
-uploads = []
+uploads, rejected_review_actions = [], []
 def fixture(r):
     global show_new
     url = r.request.url
@@ -39,7 +40,10 @@ def fixture(r):
         r.fulfill(json={'nick':'Example'})
     elif url == base+'/api/v1/id/developer':
         action = r.request.post_data_json['action']
-        if action == 'get':
+        if action in ('submit','publish'):
+            rejected_review_actions.append(action)
+            r.fulfill(status=422,json={'error':'New uploads and build releases require Arclet SDK 0.1.3. Rebuild with the current pinned Arclet SDK and upload the new .arc.'})
+        elif action == 'get':
             r.fulfill(json=dict(developer=dict(project, builds=[build, legacy, pre_compatibility] if show_new else [])))
         elif action == 'queue':
             r.fulfill(json=dict(developer=[dict(build,id=2,project='jumper',title='Jumper',nick='Example',
@@ -58,7 +62,7 @@ def fixture(r):
             show_new = True
             r.fulfill(status=200,json=dict(sha512=sha,compatibility=compatibility,package_inspection=inspection))
     elif url.startswith(store_base):
-        docs=v1_documents(dict(games=[dict(id='jumper',name=dict(en='Jumper'),version='0.1.0',min_system='0.1.36',
+        docs=v1_documents(dict(games=[dict(id='jumper',name=dict(en='Jumper'),version='0.0.1',min_system='0.1.36',
                                           compatibility=compatibility)]))
         path=url.removeprefix(store_base)
         assert path in docs,path
@@ -101,7 +105,7 @@ with sync_playwright() as pw:
     expect(declared).to_contain_text('does not verify how the game uses them or grant network access')
     facts=declared.locator('.build-compatibility').first
     expect(facts).to_contain_text('Arclet OS 0.1.36 or newer')
-    expect(facts).to_contain_text('0.1.2')
+    expect(facts).to_contain_text('0.1.3')
     expect(facts).to_contain_text('Audio · Buttons: A, B')
     expect(facts).to_contain_text('Optional capabilities')
     expect(facts).to_contain_text('None')
@@ -112,11 +116,15 @@ with sync_playwright() as pw:
         expect(legacy_build.locator('.build-inspection-verified')).to_have_count(0)
         expect(legacy_build.locator('.build-inspection-declared')).to_contain_text('Declared compatibility')
     expect(builds.nth(1)).to_contain_text('Arclet OS 0.1.36 or newer')
+    builds.nth(1).get_by_role('button',name='Submit for review').click()
+    expect(page.get_by_role('alert')).to_contain_text('This build needs Arclet SDK 0.1.3.')
     expect(builds.nth(2)).to_contain_text('did not record SDK compatibility details')
     assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
-    page.goto(base+'/developer/review/')
-    expect(page.locator('.dev-review .build-inspection-declared')).to_contain_text('0.1.2')
-    expect(page.locator('.dev-review .build-inspection-verified')).to_contain_text('Checked package structure')
+    page.goto(base+'/developer/review/?test_language=uk')
+    expect(page.locator('.dev-review .build-inspection-declared')).to_contain_text('0.1.3')
+    expect(page.locator('.dev-review .build-inspection-verified')).to_contain_text('Перевірено в пакеті')
+    page.get_by_role('button',name='Опублікувати в магазині').click()
+    expect(page.get_by_role('alert')).to_contain_text('Для цієї збірки потрібен Arclet SDK 0.1.3.')
     page.goto(base+'/developer/games/jumper/?view=builds&test_language=uk')
     page.locator('.release-build > summary').first.click()
     expect(page.locator('.build-inspection-verified')).to_contain_text('Перевірено в пакеті')
@@ -131,5 +139,6 @@ with sync_playwright() as pw:
     assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
     expect(page.locator('.build-inspection')).to_have_count(0)
     assert uploads == [b'old',b'contradiction',b'new']
+    assert rejected_review_actions==['submit','publish']
     browser.close()
 print('ok: upload error copy, checked vs declared facts, legacy, review, EN/UK and unchanged public Store')

@@ -109,8 +109,7 @@ func collectCatalog[T any](ctx context.Context, count int, read func(context.Con
 
 // readStoreGames loads a verified snapshot for the caller. Every summary page
 // and each selected detail must match the signed index revision. Nothing is
-// returned on a partial failure, and legacy is consulted only if v1 is absent
-// (never on bad signatures, mixed revisions or missing pages or details).
+// returned on a partial failure. There is no legacy endpoint or fallback.
 func readStoreGames(ctx context.Context, root ed25519.PublicKey, get fetchFile, selectGame func(catalogSummary) bool) ([]catalogGame, error) {
 	readSigned := func(path string, data, sig []byte, limit int, dst any) error {
 		if len(data) == 0 || len(data) > limit {
@@ -123,28 +122,13 @@ func readStoreGames(ctx context.Context, root ed25519.PublicKey, get fetchFile, 
 	}
 	const indexPath = "v1/index.json"
 	data, sig, err, sigErr := fetchSignedPair(ctx, get, indexPath, catalogIndexBytes)
-	if errors.Is(err, errStoreNotFound) {
-		const path = "catalog.json"
-		const limit = 512 << 10
-		data, sig, err, sigErr := fetchSignedPair(ctx, get, path, limit)
-		if err != nil {
-			return nil, err
-		}
-		if sigErr != nil {
-			return nil, sigErr
-		}
-		var legacy struct{ Games []catalogGame }
-		if err := readSigned(path, data, sig, limit, &legacy); err != nil {
-			return nil, err
-		}
-		return legacy.Games, nil
-	}
 	if err != nil {
 		return nil, err
 	}
 	if sigErr != nil {
 		return nil, sigErr
 	}
+
 	var index struct {
 		catalogScope
 		Pages, Total *int

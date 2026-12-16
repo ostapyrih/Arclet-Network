@@ -3,7 +3,7 @@ import os
 import secrets
 
 from identity import PORT, send
-from catalog_browser_fixture import use_legacy_catalog
+from catalog_browser_fixture import use_v1_catalog
 from playwright.sync_api import expect, sync_playwright
 
 game = 'nav-' + secrets.token_hex(4)
@@ -25,8 +25,6 @@ with sync_playwright() as pw:
     """)
     name,value = owner['cookie'].split('=',1)
     page.context.add_cookies([dict(name=name,value=value,domain='127.0.0.1',path='/',secure=True)])
-    page.route('https://ostapyrih.github.io/Arclet-Store/catalog.json',
-        lambda route:route.fulfill(json={'games':[]},headers={'access-control-allow-origin':'*'}))
     sessions = []
     def check_session(route):
         sessions.append(route.request.url)
@@ -34,7 +32,7 @@ with sync_playwright() as pw:
     page.route('**/api/v1/id/me',check_session)
     pending = []
     page.route('**/api/v1/id/me',lambda route:pending.append(route),times=1)
-    use_legacy_catalog(page)
+    use_v1_catalog(page)
     page.goto(base+'/developer/',wait_until='domcontentloaded')
     expect(page.get_by_role('status')).to_have_text('Loading…')
     expect(page.locator('input[autocomplete="current-password"]')).to_have_count(0)
