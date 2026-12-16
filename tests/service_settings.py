@@ -15,9 +15,24 @@ from urllib import error, request
 from identity import PORT, send
 from playwright.sync_api import sync_playwright, expect
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]/'Arclet/sdk/tools'))
-from project_sync import Images, image_key
-from service_sync import Project, header, merge
+arclet = Path(os.environ.get("ARCLET_OS", Path(__file__).resolve().parents[2] / "Arclet"))
+if (arclet / "toolchain.lock.json").is_file():
+    try:
+        from arclet_cli.project_sync import Images, image_key
+        from arclet_cli.service_sync import Project, merge
+    except ModuleNotFoundError as e:
+        if e.name not in ("arclet_cli", "arclet_sdk"):
+            raise
+        raise SystemExit("Install the released Arclet CLI and SDK manager in this test environment.") from e
+    sys.path.insert(0, str(arclet / "os/tools"))
+    from pinned_tools import released_module
+    header = released_module("sdk", "sdk/tools/services.py").header
+else:
+    # Let the Network change land before the OS removes the old helpers.
+    sys.path.insert(0, str(arclet / "sdk/tools"))
+    from project_sync import Images, image_key
+    from service_sync import Project, header, merge
+
 
 base = 'http://127.0.0.1:' + str(PORT)
 key = secrets.token_hex(5)

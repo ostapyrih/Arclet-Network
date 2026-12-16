@@ -43,23 +43,23 @@ Bump game.json version for any server code change. To verify installation run
 Each room has a private wazero interpreter. No WASI, imports or start section.
 Limits are 64 KiB of code, 256 KiB linear memory, 5 ms per call and a 35 ms
 execution budget per second. Linux uses thread CPU time, other builds use elapsed time. The interpreter also has a 100 ms wall-clock watchdog. A trap or timeout ends
-the room. See Arclet sdk/include/arclet/server.h and sdk/examples/online-race.
+the room. See [the SDK server API and online-race example](https://github.com/ostapyrih/Arclet-SDK).
 
 ## Disposable local integration
 
 Run `MATCH_BIND=127.0.0.1 ./deploy.sh`. In Arclet build online-race and
-tap-race with sdk/tools/build_game.py and studio/sim_build.py. Generate
+tap-race with os/tools/build_game.py and os/tools/sim_build.py. Generate
 a development catalog from the Arclet root with
 
-    python3 sdk/tools/arccatalog.py --key keys/dev.key --out /tmp/site84 sdk/examples/online-race=build/games/online-race.arc sdk/examples/tap-race=build/games/tap-race.arc
+    python3 os/tools/arccatalog.py --key keys/dev.key --out /tmp/site84 build/toolchain/sdk/sdk/examples/online-race=build/games/online-race.arc build/toolchain/sdk/sdk/examples/tap-race=build/games/tap-race.arc
 
 From Arclet-Network use the test-only dev key path on a disposable DB.
 This registers a development module and must never target production.
 
     docker run --rm --network arclet-network_default --env-file .env -e ARCLET_TEST_STORE=1 -e PGHOST=db -e PGUSER=arclet -e PGDATABASE=arclet -v "$PWD:/src:ro" -v /tmp/site84:/site:ro -w /src golang:1.25-alpine sh -c 'export PGPASSWORD="$POSTGRES_PASSWORD"; go test -count=1 ./...'
 
-Then run `python3 studio/tests/online_match.py` and
-`python3 studio/tests/match_load.py 8` from Arclet. The latter creates
+Then run `python3 os/tests/online_match.py` and
+`python3 os/tests/match_load.py 8` from Arclet. The latter creates
 temporary accounts on the local server and measures input to peer delivery
 or authoritative snapshot at five inputs per second per room. It reports
 aggregate UDP payload bytes per room including both directions and tags.
@@ -104,9 +104,9 @@ See Arclet sdk/include/arclet/world_server.h for the typed protocol.
 
 Follow the disposable integration instructions above. Build pixel-yard for
 the console and Studio alongside online-race and tap-race. Include
-`sdk/examples/pixel-yard=build/games/pixel-yard.arc` in the same arccatalog
+`build/toolchain/sdk/sdk/examples/pixel-yard=build/games/pixel-yard.arc` in the same arccatalog
 command. Run the Go integration tests followed by
-`python3 studio/tests/worlds.py` from Arclet. This registers 33 local accounts,
+`python3 os/tests/worlds.py` from Arclet. This registers 33 local accounts,
 fills the world, checks the capacity limit, exercises late joins and confirms
 that a Studio command changes the saved board after waking the world.
 
@@ -161,14 +161,23 @@ archive and its checksum before publishing the revision. A stale revision
 yields 409. Profile deletion leaves account data intact.
 
 For local integration use the signed catalog recipe above, adding
-`sdk/examples/session-lab=build/games/session-lab.arc` and Pixel Yard.
+`build/toolchain/sdk/sdk/examples/session-lab=build/games/session-lab.arc` and Pixel Yard.
 Build the simulator for each example, then run these in the Arclet checkout.
 
-    python3 studio/tests/sessions.py
-    python3 studio/tests/services.py
-    python3 studio/tests/cloud_sync.py
-    python3 studio/tests/worlds.py
-    python3 studio/tests/online_match.py
+    python3 os/tests/sessions.py
+    python3 os/tests/services.py
+    python3 os/tests/cloud_sync.py
+    python3 os/tests/worlds.py
+    python3 os/tests/online_match.py
 
 These tests register disposable users. Never seed the development key or
 test catalog in Production.
+
+
+### Store/service settings integration
+
+For `tests/service_settings.py`, use the released [CLI](https://github.com/ostapyrih/Arclet-CLI)
+and SDK manager in the Python test environment with Playwright. In a sibling
+Arclet OS checkout (or set `ARCLET_OS` to it), run `./arclet bootstrap-toolchain`
+to install the pinned SDK service-header generator. The test uses CLI's actual
+merge and sync implementation, not a second copy in the firmware repository.
