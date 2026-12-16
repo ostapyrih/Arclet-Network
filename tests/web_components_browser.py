@@ -14,7 +14,7 @@ product = dict(id='orbit', name={'en':'Orbit'}, description={'en':'A game'}, ver
 
 def route(r):
     url = r.request.url
-    if url in (base+'/',base+'/id/',base+'/#orbit',base+'/social/'):
+    if url in (base+'/',base+'/id/',base+'/store/',base+'/store/#orbit',base+'/social/'):
         r.fulfill(path=web/'index.html')
     elif url in (base+'/id/app.js',base+'/id/app.css'):
         r.fulfill(path=web/'dist'/url.split('/')[-1])
@@ -49,7 +49,7 @@ with sync_playwright() as pw:
     page=browser.new_page(viewport=dict(width=360,height=740))
     page.set_default_timeout(5000)
     page.route('**/*',route)
-    page.goto(base+'/')
+    page.goto(base+'/store/')
     expect(page.locator('.arc-initial')).to_have_text('E')
     expect(page.get_by_role('alert')).to_contain_text('The catalog is unavailable.')
     responses.update(catalog=200,devices=200)

@@ -26,7 +26,7 @@ def handle(route):
     path = url.path
     if url.hostname != 'arclet.test':
         return route.abort()
-    if path in ('/id/', '/'):
+    if path in ('/id/', '/', '/store/'):
         return route.fulfill(path=web/'index.html')
     if path in ('/id/app.css', '/id/app.js'):
         return route.fulfill(path=web/'dist'/path.split('/')[-1])
@@ -164,7 +164,7 @@ with sync_playwright() as pw:
     expect(p.locator('[name=nick]')).to_be_visible()
     assert writes.pop() == ('logout',{})
     p.goto(origin+'/id/?game=blocks')
-    p.wait_for_url(origin+'/#blocks')
+    p.wait_for_url(origin+'/store/#blocks')
     assert not errors, errors
     assert not writes, writes
     browser.close()

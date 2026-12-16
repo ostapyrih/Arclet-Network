@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="320" viewBox="0 0 640 320" role="img" aria-labelledby="title">
+  <title id="title">MicroCity</title>
+  <defs>
+    <linearGradient id="sky" x2="0%" y2="100%"><stop stop-color="#111e3f"/><stop offset="0.6" stop-color="#28547b"/><stop offset="1" stop-color="#162544"/></linearGradient>
+  </defs>
+  <rect width="640" height="320" fill="url(#sky)"/>
+  <g shape-rendering="crispEdges">
+    <path fill="#fecc88" d="M288 52h64v8h16v12h12v16h8v48H252V88h8V72h12V60h16z"/>
+    <path fill="#fe916d" d="M252 102h136v8H252zm0 14h136v20H252z"/>
+    <path fill="#779bb0" d="M94 97h36v-7h42v7h18v5H94zm324-26h20v-6h36v6h32v5h-88z"/>
+    <path fill="#d0edff" d="M81 43h4v4h-4zm104 19h6v6h-6zm55-33h4v4h-4zm312 15h5v5h-5zm-144 2h4v4h-4zm123 39h4v4h-4z"/>
+    <path fill="#20395b" d="M0 148h32v-26h24v10h24v-17h20v28h46v-21h32v14h28v-22h40v17h48V92h29v21h27V90h24v29h35V96h31v35h47v-19h32v15h51v-21h30v42h40v66H0z"/>
+    <path fill="#0b1c34" d="M0 179h80v-28h38v17h30v-32h33v33h39v-58h40v32h14V91h12V80h11V52h5v28h12v11h10v63h12v-34h32v-16h38v50h40v-24h25v34h58v-22h28v38h83v140H0z"/>
+    <path fill="#37637d" d="M220 111h9v58h-9zm54-20h9v75h-9zm62 29h8v48h-8zm32-16h9v60h-9z"/>
+    <path fill="#ffb772" d="M237 120h6v6h-6zm11 0h6v6h-6zm-11 12h6v6h-6zm11 12h6v6h-6zm42-45h6v6h-6zm14 0h6v6h-6zm-14 12h6v6h-6zm14 12h6v6h-6zm-14 12h6v6h-6zm14 0h6v6h-6zm47-7h9v5h-9zm0 12h9v5h-9zm34-28h12v5h-12zm0 10h12v5h-12zm0 20h12v5h-12zm-229 3h7v7h-7zm480 46h-12v5h12z"/>
+    <path fill="#4a6986" d="M0 262h210v-6h220v6h210v58H0z"/>
+    <path fill="#15243a" d="M0 269h640v27H0zM281 260h78l108 60H173z"/>
+    <path fill="#ffb772" d="M0 280h45v4H0zm76 0h45v4H76zm76 0h45v4h-45zm291 0h45v4h-45zm76 0h45v4h-45zm76 0h45v4h-45zm-278-17h6v5h-6zm-2 12h10v10h-10zm-4 23h18v20h-18z"/>
+  </g>
+  <text x="320" y="221" text-anchor="middle" fill="#e1f8ff" font-family="monospace" font-size="52" font-weight="bold" letter-spacing="2">MICROCITY</text>
+  <text x="320" y="248" text-anchor="middle" fill="#f3bd83" font-family="monospace" font-size="14" letter-spacing="3">CITY SIMULATOR</text>
+</svg>

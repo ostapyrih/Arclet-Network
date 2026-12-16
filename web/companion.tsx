@@ -1,3 +1,4 @@
+import {storeFragmentID,storeInstallSignInPath} from './site-route'
 import {capabilityFacts,systemVersionLabel} from './build-compatibility'
 import {GameTitle} from './game-title'
 import {hasGameUpdate} from './game-version'
@@ -122,7 +123,8 @@ export function Companion({nick,shop,link}:CompanionProps){
 
  const visible=games.filter(g=>(!genre||catalogGenre(g)===genre)&&
    [g.name.uk,g.name.en,g.author,g.publisher,g.id].join(' ').toLowerCase().includes(query.trim().toLowerCase()))
- const detail=games.find(g=>hash==='#'+encodeURIComponent(g.id))
+ const detailID=storeFragmentID(hash)
+ const detail=detailID?catalog.games?.get(detailID):undefined
  const featured=games.find(g=>g.genre==='rpg')??games[0]
  async function queueInstall(g:Game,destination:Device){
   const operation=installOperation(destination,g)
@@ -156,7 +158,7 @@ export function Companion({nick,shop,link}:CompanionProps){
   else if(available.length===1)await queueInstall(g,available[0])
  }
  function install(g:Game){
-  if(!nick)return <a className="cta" href={'/id/?game='+encodeURIComponent(g.id)}>{t('Sign in to install','Увійти, щоб встановити')}</a>
+  if(!nick)return <a className="cta" href={storeInstallSignInPath(g.id)}>{t('Sign in to install','Увійти, щоб встановити')}</a>
   if(devices?.length===0)return <a className="cta" href="/id/">{t('Link a console','Прив’язати консоль')}</a>
   const choices=devices?.filter(device=>installOperation(device,g))
   const available=choices?.filter(device=>!hasJob(device,g.id))

@@ -9,7 +9,7 @@ base = 'http://127.0.0.1:8787'
 long = 'LongArcletUsername99'
 mode = {'nick':long, 'avatar':'e'*144, 'signed_in':True}
 probe = []
-paths = ('/','/id/','/profile/','/social/','/id/account/','/developer/',
+paths = ('/','/store/','/id/','/profile/','/social/','/id/account/','/developer/',
          '/developer/games/demo/','/developer/cli/','/developer/analytics/','/developer/review/','/developer/tester-invite/')
 
 with sync_playwright() as pw:
@@ -155,13 +155,14 @@ with sync_playwright() as pw:
             docs_home='https://ostapyrih.github.io/Arclet-Docs/'+suffix
             for signed_in in (False,True):
                 mode['signed_in']=signed_in
-                for path in ('/','/#demo','/id/','/profile/','/social/','/id/account/',
+                for path in ('/','/store/','/#demo','/id/','/profile/','/social/','/id/account/',
                              '/developer/','/developer/games/demo/?view=builds','/developer/cli/?code=deadbeef',
                              '/developer/tester-invite/#'+'a'*64):
                     page.goto(base+path)
                     if path=='/#demo':
+                        page.wait_for_url(base+'/store/#demo')
                         expect(page.get_by_role('heading',name='Demo Game' if locale=='en' else 'Демо гра')).to_be_visible()
-                    if path not in ('/','/#demo'):
+                    if path not in ('/','/store/','/#demo'):
                         expect(page.get_by_text('Loading…',exact=True)).to_have_count(0)
                     footer=page.get_by_role('contentinfo')
                     expect(footer).to_have_count(1)
@@ -172,7 +173,8 @@ with sync_playwright() as pw:
                     expect(footer.get_by_role('link',name='GitHub')).to_have_attribute('href','https://github.com/ostapyrih/Arclet')
                     expect(footer.get_by_role('link',name='Project log' if locale=='en' else 'Щоденник проєкту')).to_have_attribute(
                         'href','https://hackaday.io/project/207746-arclet-an-open-source-gaming-platform-for-esp32')
-                    assert footer.get_by_role('link').evaluate_all("(links)=>links.every(a=>a.rel==='noreferrer'&&!a.search&&!a.hash)")
+                    expect(footer.get_by_role('link',name='Store' if locale=='en' else 'Магазин',exact=True)).to_have_attribute('href','/store/')
+                    assert footer.get_by_role('link').evaluate_all("(links)=>links.every(a=>(a.origin===location.origin||a.rel==='noreferrer')&&!a.search&&!a.hash)")
                     assert page.evaluate('document.documentElement.scrollWidth <= document.documentElement.clientWidth')
                     expect(page.locator('.site-nav').get_by_role('link',name=name,exact=True)).to_have_count(0)
             for path, container in (('/developer/', '.projects-heading'),

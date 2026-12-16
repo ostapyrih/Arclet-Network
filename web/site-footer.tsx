@@ -1,5 +1,6 @@
 import {developerDocsURL} from './developer-docs'
 import {t} from './language'
+import {storePath} from './site-route'
 
 export function SiteFooter(){
   return <footer className="arc-footer" role="contentinfo">
@@ -8,6 +9,7 @@ export function SiteFooter(){
       <p>{t('Open-source gaming platform for handheld consoles.','Відкрита ігрова платформа для портативних консолей.')}</p>
     </div>
     <nav aria-label={t('Footer links','Посилання у футері')}>
+      <a href={storePath}>{t('Store','Магазин')}</a>
       <a href={developerDocsURL} rel="noreferrer">{t('For developers','Для розробників')}</a>
       <a href={developerDocsURL+'start/'} rel="noreferrer">{t('Docs','Документація')}</a>
       <a href="https://github.com/ostapyrih/Arclet" rel="noreferrer">GitHub</a>

@@ -1,6 +1,6 @@
 # Arclet Network
 
-[Web Store](https://arclet.ostapyrih.com/) · [My consoles](https://arclet.ostapyrih.com/id/) · [Developer Console](https://arclet.ostapyrih.com/developer/) · [Arclet OS & SDK](https://github.com/ostapyrih/Arclet) · [Catalog publisher](https://github.com/ostapyrih/Arclet-Store)
+[Web Store](https://arclet.ostapyrih.com/store/) · [My consoles](https://arclet.ostapyrih.com/id/) · [Developer Console](https://arclet.ostapyrih.com/developer/) · [Arclet OS & SDK](https://github.com/ostapyrih/Arclet) · [Catalog publisher](https://github.com/ostapyrih/Arclet-Store)
 
 Arclet Network is the **Go API and React web app** for Arclet ESP32 handhelds.
 Players can pair a console, queue a game from the browser and play online.

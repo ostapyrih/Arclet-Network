@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="{{locale}}"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{pageTitle}}</title>
+<meta name="description" content="{{pageDescription}}">
+<link rel="canonical" href="https://arclet.ostapyrih.com/{{canonicalSuffix}}">
+<link rel="alternate" hreflang="en" href="https://arclet.ostapyrih.com/">
+<link rel="alternate" hreflang="uk" href="https://arclet.ostapyrih.com/?lang=uk">
+<link rel="alternate" hreflang="x-default" href="https://arclet.ostapyrih.com/">
+<link rel="icon" type="image/svg+xml" href="/id/favicon.svg">
+<link rel="stylesheet" href="/id/home/home.css">
+</head>
+<body>
+<svg width="0" height="0" class="sprite" aria-hidden="true">
+ <symbol id="pixel" viewBox="0 0 10 8"><path fill-rule="evenodd" d="M3 0h4v1h1v2h1v2h1v3H7V6H3v2H0V5h1V3h1V1h1zM4 3v2h2V3z"/></symbol>
+ <symbol id="right" viewBox="0 0 18 18"><path d="M3 9h11m-5-5 5 5-5 5"/></symbol>
+ <symbol id="down" viewBox="0 0 18 18"><path d="M9 2v10m-4-4 4 4 4-4M3 13v3h12v-3"/></symbol>
+</svg>
+<a class="skip" href="#content">{{skip}}</a>
+<header><div class="wrap nav">
+ <a class="brand" href="{{homeURL}}" aria-label="Arclet"><svg aria-hidden="true"><use href="#pixel"/></svg>rclet</a>
+ <nav class="navlinks" aria-label="{{mainNav}}"><a aria-current="page" href="{{homeURL}}">{{home}}</a><a href="/store/">{{store}}</a><a href="#boards">{{hardware}}</a><a href="https://ostapyrih.github.io/Arclet-Docs/{{docsLocale}}">{{docs}}</a></nav>
+ <div class="navtools"><a class="github" href="https://github.com/ostapyrih/Arclet">GitHub&nbsp; ↗</a><a class="lang" id="lang" href="?lang={{nextLocale}}" lang="{{nextLocale}}" hreflang="{{nextLocale}}" aria-label="{{localeSwitch}}">{{localeButton}}</a></div>
+</div></header>
+<main id="content" tabindex="-1">
+<section class="hero" aria-labelledby="headline"><div class="wrap">
+ <div>
+  <div class="kicker"><i class="sq"></i><span>{{label}}</span></div>
+  <h1 id="headline"><span>{{hero1}}</span> <strong>{{hero2}}</strong></h1>
+  <p class="intro">{{intro}}</p>
+  <div class="actions">
+   <a class="btn primary" href="/store/"><span>{{explore}}</span><svg aria-hidden="true"><use href="#right"/></svg></a>
+   <a class="btn" href="#boards"><svg aria-hidden="true"><use href="#down"/></svg><span>{{getOs}}</span></a>
+  </div>
+  <p class="legacy-link" id="legacy-link" role="status" hidden>{{legacyError}} <button type="button" id="retry-legacy">{{retryLegacy}}</button></p>
+  <ul class="chips"><li>ESP32 / ESP32-S3</li><li>{{display}}</li><li>{{offline}}</li></ul>
+ </div>
+ <figure class="hero-photo">
+  <div class="fighead"><b>Breadboard Mono</b><span class="proto">{{proto}}</span></div>
+  <img src="/id/home/assets/breadboard-mono.webp" fetchpriority="high" alt="{{boardAlt}}" width="960" height="1280">
+  <figcaption class="figfoot"><span>{{spec}}</span><a href="https://hackaday.io/project/207746-arclet-an-open-source-gaming-platform-for-esp32/gallery"><span>{{gallery}}</span> ↗</a></figcaption>
+ </figure>
+</div></section>
+
+<div class="wrap body-content">
+ <div class="columns">
+  <section class="card" id="boards">
+   <p class="kicker">01 / <span>{{hardware}}</span></p>
+   <h2>{{boardHeading}}</h2>
+   <p class="blurb">{{boardText}}</p>
+   <ul class="boards">
+    <li><div><b>Breadboard Mono</b><small>ESP32 · 128×64 OLED</small></div><span class="stamp verified">{{proto}}</span></li>
+    <li><div><b>Kodeck v0.5</b><small>ESP32-S3 · 320×240 TFT</small></div><span class="stamp">{{boardProfile}}</span></li>
+    <li><div><b>Arclet H1</b><small>ESP32-S3 · 320×240 TFT</small></div><span class="stamp">{{reference}}</span></li>
+   </ul>
+   <div class="minilinks"><a href="https://github.com/ostapyrih/Arclet#hardware"><span>{{compare}}</span>&nbsp;→</a><a href="https://github.com/ostapyrih/Arclet/releases/latest"><span>{{firmware}}</span>&nbsp;↗</a></div>
+  </section>
+  <section class="card">
+   <p class="kicker">02 / <span>{{store}}</span></p>
+   <h2>{{playHeading}}</h2>
+   <p class="blurb">{{playText}}</p>
+   <div class="game-grid">
+    <a class="game" href="/store/#microcity"><img width="640" height="320" alt="" src="/id/home/assets/microcity.svg" loading="lazy" decoding="async"><div><b>MicroCity</b><small>{{simulation}}</small></div></a>
+    <a class="game" href="/store/#tinydungeon"><img width="640" height="320" alt="" src="/id/home/assets/tinydungeon.svg" loading="lazy" decoding="async"><div><b>Tiny Dungeon</b><small>{{rpg}}</small></div></a>
+   </div>
+   <a class="textlink" href="/store/"><span>{{allGames}}</span>&nbsp;→</a>
+  </section>
+ </div>
+ <section class="card dev" id="developers">
+  <div>
+   <p class="kicker">03 / <span>{{devLabel}}</span></p>
+   <h2>{{devHeading}}</h2>
+   <p class="blurb">{{devText}}</p>
+   <div class="minilinks"><a href="https://ostapyrih.github.io/Arclet-Docs/{{docsLocale}}start/"><span>{{firstGame}}</span>&nbsp;→</a><a href="/developer/">{{devConsole}}</a></div>
+   <p class="note">{{studio}}</p>
+  </div>
+  <div class="command">
+   <div class="cmdhead"><span>{{terminal}}</span><b>Jumper</b></div>
+   <div class="demo"><pre><b>$</b> arclet new jumper "Jumper"
+<b>$</b> cd jumper
+<b>$</b> arclet build</pre>
+   <figure class="capture"><img src="/id/home/assets/jumper.png" loading="lazy" decoding="async" alt="{{jumperAlt}}" width="320" height="240"><figcaption>{{sim}}</figcaption></figure></div>
+  </div>
+ </section>
+ <section class="callout" id="about">
+  <div><p class="kicker">{{open}}</p><h2>{{buildOpen}}</h2><p class="blurb">{{openCopy}}</p></div>
+  <div class="actions"><a class="btn" href="https://hackaday.io/project/207746-arclet-an-open-source-gaming-platform-for-esp32/logs"><span>{{projectLog}}</span> ↗</a><a class="btn" href="https://github.com/ostapyrih/Arclet"><span>{{source}}</span> ↗</a></div>
+ </section>
+</div></main>
+<footer class="footer"><div class="wrap">
+ <a class="brand" href="{{homeURL}}" aria-label="Arclet"><svg aria-hidden="true"><use href="#pixel"/></svg>rclet</a>
+ <nav aria-label="{{footerNav}}"><a href="/id/">{{consoles}}</a><a href="/social/">{{community}}</a><a href="https://ostapyrih.github.io/Arclet-Docs/{{docsLocale}}">{{docs}}</a><a href="https://github.com/ostapyrih/Arclet">GitHub</a></nav>
+</div></footer>
+<script src="/id/home/home.js" defer></script>
+</body></html>

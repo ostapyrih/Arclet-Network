@@ -138,9 +138,7 @@ func main() {
 	handler.HandleFunc("GET /social/{$}", func(w http.ResponseWriter, r *http.Request) {
 		http.ServeFile(w, r, "/web/index.html")
 	})
-	handler.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
-		http.ServeFile(w, r, "/web/index.html")
-	})
+	publicPages(handler, "/web")
 	handler.Handle("GET /id/", http.StripPrefix("/id/", http.FileServer(http.Dir("/web"))))
 	handler.Handle("/", routes(func(ctx context.Context) bool {
 		var enabled bool

@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="320" viewBox="0 0 640 320" role="img" aria-labelledby="title">
+  <title id="title">Tiny Dungeon</title>
+  <defs>
+    <linearGradient id="stone" x2="0%" y2="100%"><stop stop-color="#292040"/><stop offset="1" stop-color="#120e21"/></linearGradient>
+    <g id="torch">
+      <path fill="#562d42" d="M-21 0h42v31h-42z"/>
+      <path fill="#8f4e3e" d="M-7 0H7v43H-7z"/>
+      <path fill="#fbad55" d="M-6 34H6v5H-6zM-22-9h44v8h-44z"/>
+      <path fill="#e55835" d="M-17-9v-8h-6v-21h7v8h6v-16h7v-16h7v8h6v17h6v-9h6v29h-6v8z"/>
+      <path fill="#ffae4f" d="M-11-9v-17h6v-13h6v9h5v8h6v13z"/>
+      <path fill="#fff1a7" d="M-5-9v-8h5v-6h5v14z"/>
+      <path fill="#ffcf77" d="M-21-60h5v6h-5zm32-15h4v5h-4z"/>
+    </g>
+  </defs>
+  <rect width="640" height="320" fill="url(#stone)"/>
+  <g shape-rendering="crispEdges">
+    <path fill="#332642" d="M0 30h97v35H0zm103 0h99v35h-99zm335 0h99v35h-99zm105 0h97v35h-97zM0 71h39v34H0zm45 0h88v34H45zm94 0h93v34h-93zm269 0h93v34h-93zm99 0h88v34h-88zm94 0h39v34h-39zM0 111h97v35H0zm103 0h99v35h-99zm335 0h99v35h-99zm105 0h97v35h-97z"/>
+    <path fill="#52415e" d="M232 166V94h11V74h17V58h20V47h80v11h20v16h17v20h11v72z"/>
+    <path fill="#897085" d="M236 94h22v8h-22zm9-20h20v6h-20zm17-16h19v6h-19zm120 36h22v8h-22zm-7-20h20v6h-20zm-16-16h19v6h-19zm-75-11h72v7h-72zM228 108h35v10h-35zm149 0h35v10h-35z"/>
+    <path fill="#0e0b1b" d="M260 166v-62h9V88h15V76h72v12h15v16h9v62z"/>
+    <path fill="#b69598" d="M305 43h30v17h-5v11h-20V60h-5z"/>
+    <path fill="#e59b52" d="M311 105h18v6h6v9h-5v5h-4v12h-12v-12h-4v-5h-5v-9h6z"/>
+    <path fill="#fff4ae" d="M311 111h18v5h-18z"/>
+    <path fill="#42334f" d="M298 140h44v7h18v8h18v11H262v-11h18v-8h18zM262 264h116v9h40v11h50v14h62v22H110v-22h62v-14h50v-11h40z"/>
+    <path fill="#1d162d" d="M262 270h116v4H262zm-40 11h196v4H222zm-50 13h296v6H172zm-62 19h420v7H110z"/>
+    <use href="#torch" x="170" y="127"/>
+    <use href="#torch" x="470" y="127"/>
+  </g>
+  <text x="320" y="221" text-anchor="middle" fill="#fff0d6" font-family="monospace" font-size="52" font-weight="bold" letter-spacing="2">TINY DUNGEON</text>
+  <text x="320" y="251" text-anchor="middle" fill="#f5af67" font-family="monospace" font-size="14" letter-spacing="3">DUNGEON CRAWLER</text>
+</svg>

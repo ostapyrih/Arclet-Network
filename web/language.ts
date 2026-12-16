@@ -1,4 +1,4 @@
-const storageKey = 'arclet-language'
+import {languageStorageKey as storageKey} from './language-storage'
 
 export const language = localStorage.getItem(storageKey) === 'uk' ? 'uk' : 'en'
 export const t = (en:string, uk:string) => language === 'uk' ? uk : en

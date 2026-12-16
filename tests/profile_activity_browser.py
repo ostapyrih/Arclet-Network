@@ -77,7 +77,7 @@ with sync_playwright() as pw:
     expect(rows.nth(0).locator('time')).to_have_text('Played today')
     expect(rows.nth(1).locator('time')).to_have_text('Played yesterday')
     expect(rows.nth(4)).to_contain_text('Last played date unavailable')
-    expect(rows.nth(0).get_by_role('link',name='MicroCity')).to_have_attribute('href','/#microcity')
+    expect(rows.nth(0).get_by_role('link',name='MicroCity')).to_have_attribute('href','/store/#microcity')
     expect(rows.nth(0).locator('img')).to_have_attribute('src',catalog+'media/microcity.svg')
     assert not award_reads and activity_reads==[{}]
     expect(rows.nth(2).locator('.activity-awards')).to_have_count(0)

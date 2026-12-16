@@ -24,12 +24,14 @@ catalog = {"games": [
          description={"en": "Cover placeholder."}, author="Arclet", size=2048),
 ]}
 with sync_playwright() as pw:
-    browser = pw.chromium.launch(executable_path=os.getenv("CHROMIUM", "/usr/bin/chromium"))
+    browser = pw.chromium.launch(executable_path=os.getenv("CHROMIUM", "/usr/bin/chromium"),
+        args=['--no-sandbox','--disable-gpu','--no-zygote','--single-process'])
     page = browser.new_page(viewport={"width": 360, "height": 740})
     page.add_init_script("localStorage.setItem('arclet-language','uk')")
     page.route("https://ostapyrih.github.io/Arclet-Store/catalog.json", lambda route:
                route.fulfill(json=catalog, headers={"Access-Control-Allow-Origin":"*"}))
-    home = f"http://127.0.0.1:{PORT}/"
+    origin = f"http://127.0.0.1:{PORT}"
+    home = origin + "/store/"
     page.goto(home)
     banner_icon = page.locator(".banner .icon-art svg.game-icon")
     banner_icon.wait_for()
@@ -40,11 +42,11 @@ with sync_playwright() as pw:
     assert pixels.count() == 1 and pixels.get_attribute("fill") == "rgb(224 0 0)"
     assert pixels.get_attribute("d").count("M") == 256
     page.get_by_role("link", name="Про гру →").click()
-    assert page.locator(".product-title svg.game-icon").count() == 1
+    page.locator(".product-title svg.game-icon").wait_for()
     assert page.locator(".product-banner .icon-art, .product-details svg.game-icon").count() == 0
     assert page.locator(".product-banner-no-cover").count() == 1
     page.get_by_role("link", name="Увійти, щоб встановити").click()
-    page.wait_for_url(home+"id/?game=blocks")
+    page.wait_for_url(origin+"/id/?game=blocks")
     assert not page.get_by_role("searchbox").count()
     for name,value in login.items():
         page.locator(f'input[name="{name}"]').fill(value)

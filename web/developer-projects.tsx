@@ -1,3 +1,4 @@
+import {storeGamePath} from './site-route'
 import {TestBuildDeadline,testBuildAccess,useTestBuildClock} from './test-build-expiry'
 import {TestGroup} from './test-group'
 import type {TestGroupState} from './test-group-api'
@@ -141,7 +142,7 @@ export function DeveloperProjects({game,analytics}:{game:string;analytics:ReactN
     detail?.builds.some(b=>b.sha512===s.sha512&&b.version>(publishedVersion??-1)&&
       buildReviews.find(review=>review.sha512===b.sha512)?.id===s.id))
   const overviewBuildVersion=detail?.builds.find(b=>b.sha512===overviewBuildReview?.sha512)?.version
-  const storeURL='/#'+encodeURIComponent(game)
+  const storeURL=storeGamePath(game)
   const buildsURL=projectURL(game)+'?view=builds'
   const listingURL=projectURL(game)+'?view=listing'
 
@@ -396,7 +397,7 @@ export function DeveloperProjects({game,analytics}:{game:string;analytics:ReactN
       <h3>{item.title_en||item.title} · {item.listing_only?t('Store listing','Сторінка в магазині'):version(item.version)}</h3>
       <p>{item.project} · {item.nick}{item.listing_only?'':' · '+item.architectures}{isStoreGenre(item.genre)&&` · ${genreLabel(item.genre)}`}</p>
       {item.listing_only
-        ?<p><a href={`/#${encodeURIComponent(item.project)}`}>{t('Compare with the published listing','Порівняти з опублікованою сторінкою')}</a></p>
+        ?<p><a href={storeGamePath(item.project)}>{t('Compare with the published listing','Порівняти з опублікованою сторінкою')}</a></p>
         :<><PolicyLabel flags={item.policy}/><BuildCompatibilityFacts data={item.compatibility}/><TestBuild game={item.project} build={item}/></>}
       <p>{item.description_en||item.description}</p>
       {item.title_en&&item.title&&item.title!==item.title_en&&<p lang="uk">{item.title}</p>}

@@ -7,6 +7,7 @@ import {Developer} from './developer'
 import {followDeveloperLink,useDeveloperRoute} from './developer-navigation'
 import {DeveloperDocsLink} from './developer-docs'
 import {SiteFooter} from './site-footer'
+import {homePath,storePath,storeGamePath,storeInstallReturn} from './site-route'
 import {DeveloperCLI} from './developer-cli'
 import {MyProfile,Social} from './social'
 import {Companion} from "./companion"
@@ -42,9 +43,10 @@ const profile=location.pathname==='/profile/'
 const settings=location.pathname==='/id/account/'
 const accountSettingsTitle=t('Account settings','Налаштування акаунта')
 const social=location.pathname==='/social/'
-const shop=location.pathname==='/'
-const game=new URLSearchParams(location.search).get('game')
-const back=game?'/#'+encodeURIComponent(game):'/'
+const shop=location.pathname===storePath
+const publicPage=shop
+const returnGame=storeInstallReturn(location.pathname,location.search)
+const back=storeGamePath(returnGame)
 const developerTitle=t('Developer Console','Кабінет розробника')
 const profileTitle=t('My profile','Мій профіль')
 const communityTitle=t('Community','Спільнота')
@@ -90,7 +92,7 @@ function App(){
   }
   useEffect(()=>{void checkSession()},[])
   useEffect(()=>{
-    if(!testerInvite&&!developer&&!shop&&!social&&!profile&&!settings&&game&&user&&!user.recovery)location.replace(back)
+    if(returnGame&&user&&!user.recovery)location.replace(back)
   },[user])
   async function submit(op:Mode, event?:FormEvent<HTMLFormElement>){
     event?.preventDefault()
@@ -107,10 +109,10 @@ function App(){
   }
   return <>
     <header className="arc-header">
-      <a className="brand" href="/" aria-label={shop?'Arclet Store':'Arclet ID'}><svg width="26" height="23" viewBox="0 0 10 8" aria-hidden="true"><path fill="currentColor" fillRule="evenodd" d="M3 0h4v1h1v2h1v2h1v3H7V6H3v2H0V5h1V3h1V1h1zM4 3v2h2V3z"/></svg>Arclet <span>{shop?'Store':'ID'}</span></a>
+      <a className="brand" href={language==='uk'?homePath+'?lang=uk':homePath} aria-label={t('Arclet home','Головна Arclet')}><svg width="26" height="23" viewBox="0 0 10 8" aria-hidden="true"><path fill="currentColor" fillRule="evenodd" d="M3 0h4v1h1v2h1v2h1v3H7V6H3v2H0V5h1V3h1V1h1zM4 3v2h2V3z"/></svg>Arclet <span>{shop?'Store':'ID'}</span></a>
        <nav className="site-nav" aria-label={t('Main navigation','Головна навігація')}>
-         <a href={shop?'/':back} aria-current={shop?'page':undefined}>{t('Store','Магазин')}</a>
-         <a href="/id/" aria-current={!testerInvite&&!developer&&!shop&&!social&&!profile&&!settings?'page':undefined}>{consolesTitle}</a>
+         <a href={back} aria-current={shop?'page':undefined}>{t('Store','Магазин')}</a>
+         <a href="/id/" aria-current={!testerInvite&&!developer&&!publicPage&&!social&&!profile&&!settings?'page':undefined}>{consolesTitle}</a>
          <a href="/social/" aria-current={social?'page':undefined}>{communityTitle}</a>
        </nav>
        <Actions label={t('Account menu','Меню акаунта')+(user?' · @'+user.nick:'')} trigger={<>
@@ -135,8 +137,8 @@ function App(){
         {user?<button className="link" disabled={busy} onClick={()=>submit('logout')}>{labels.logout}</button>:session==='ready'&&<a href="/id/">{labels.login}</a>}
        </Actions>
     </header>
-    {!shop&&session==='checking'?<p role="status">{t('Loading…','Завантаження…')}</p>:
-     !shop&&session==='failed'?<div className="identity"><section>
+    {!publicPage&&session==='checking'?<p role="status">{t('Loading…','Завантаження…')}</p>:
+     !publicPage&&session==='failed'?<div className="identity"><section>
        <p role="alert">{t('Could not check your session.','Не вдалося перевірити сеанс.')}</p>
        <button onClick={()=>void checkSession()}>{t('Retry','Повторити')}</button>
      </section></div>:
