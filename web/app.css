@@ -165,7 +165,6 @@ body:has(.screenshot-viewer[open]){overflow:hidden}
 .dev-nav a[aria-current=page]{background:#263524;color:#bcfa75}
 .dev-back{display:inline-block;margin-bottom:14px;font-size:14px;text-decoration:none}
 .dev-back:hover{text-decoration:underline}
-.dev-project-heading .dev-nav{margin-top:16px;padding-top:12px;border-top:1px solid #394251}
 .dev-id{color:#c3ccda;font:13px/1.5 ui-monospace,monospace}
 .dev-cards,.dev-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr));gap:14px}
 .dev-cards a,.dev-empty{padding:18px;border:1px solid #394251;border-radius:12px;background:#151a22}

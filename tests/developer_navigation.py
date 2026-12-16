@@ -74,6 +74,11 @@ with sync_playwright() as pw:
             expect(page).to_have_url(project+('?view='+view if view else ''))
             assert page.evaluate("window.projectNav===document.querySelector('.release-tabs')")
             assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'),(label,width)
+            assert nav.evaluate('''nav => {
+                const style = getComputedStyle(nav)
+                return style.paddingTop === style.paddingBottom &&
+                       style.borderTopColor === style.borderBottomColor
+            }'''), (label,width)
     page.go_back()
     expect(nav.get_by_role('link',name='Services')).to_have_attribute('aria-current','page')
     page.go_forward()
