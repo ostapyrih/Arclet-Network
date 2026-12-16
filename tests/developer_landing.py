@@ -22,7 +22,7 @@ catalog = [
 with sync_playwright() as pw:
     browser = pw.chromium.launch(executable_path=os.getenv('CHROMIUM', '/usr/bin/chromium'),
         ignore_default_args=['--hide-scrollbars'],args=['--no-sandbox','--disable-gpu','--no-zygote','--single-process'])
-    page = browser.new_page(viewport=dict(width=1120,height=740))
+    page = browser.new_page(viewport=dict(width=1120,height=740),is_mobile=True,has_touch=True)
     page.set_default_timeout(5000)
     page.add_init_script("if (!localStorage.getItem('arclet-language'))localStorage.setItem('arclet-language','en')")
     mode = {'projects':projects,'reviewer':True,'catalog':True}
@@ -105,13 +105,16 @@ with sync_playwright() as pw:
     assert mobile_nav.evaluate("el => getComputedStyle(el).flexWrap") == 'nowrap'
     assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), page.evaluate("""[...document.querySelectorAll("body *")].filter(e=>e.getBoundingClientRect().right>innerWidth).map(e=>[e.className,e.getBoundingClientRect().right])""")
     if os.getenv('ARCLET_PROJECTS_SCREENSHOTS'):
-        page.screenshot(path='/tmp/arclet-projects-landing-mobile.png',full_page=True)
+        expect(mobile_nav).to_have_attribute('data-more','true')
+        assert mobile_nav.evaluate("el => getComputedStyle(el).maskImage.startsWith('linear-gradient')")
+        page.set_viewport_size(dict(width=360,height=920))
+        page.screenshot(path='/tmp/arclet-projects-edge-mobile.png',full_page=False)
     for locale,toolbar_label,project_label,last in (
         ('en','Developer Console','Project sections','Services'),
         ('uk','Кабінет розробника','Розділи проєкту','Сервіси'),
     ):
         page.evaluate("locale=>localStorage.setItem('arclet-language',locale)",locale)
-        for width in (320,360,390):
+        for width in (320,360,390,430):
             page.set_viewport_size(dict(width=width,height=820))
             page.goto(base+'/developer/',wait_until='domcontentloaded')
             toolbar=page.get_by_role('navigation',name=toolbar_label)
@@ -120,6 +123,13 @@ with sync_playwright() as pw:
               a.offsetHeight >= 44 && a.offsetTop===nav.firstElementChild.offsetTop)""")
             expect(page.locator('.projects-version').first).to_contain_text('v0.1.1')
             assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'),(locale,width,'landing')
+            assert page.evaluate('''() => {
+              const w=document.documentElement.clientWidth
+              return [...document.querySelectorAll('.arc-header,.projects-heading,.projects-list')].every(el=>{
+                const r=el.getBoundingClientRect()
+                return Math.abs(w-r.right-r.left)<=1
+              })
+            }'''),(locale,width,'side gutters')
             page.goto(base+'/developer/games/ardubreakout/?view=services',wait_until='domcontentloaded')
             nav=page.get_by_role('navigation',name=project_label)
             expect(nav.get_by_role('link',name=last)).to_have_attribute('aria-current','page')

@@ -1,4 +1,5 @@
-import {useRef,useState} from 'react'
+import {ByteLimit,utf8Bytes} from './utf8-limit'
+import {useId,useRef,useState} from 'react'
 import type {ReactNode} from 'react'
 import {t} from './language'
 
@@ -53,12 +54,14 @@ export function ListingFields({en,uk,locale,select,category,disabled,onDirty}:{e
   const [draft,setDraft]=useState(original)
   const [open,setOpen]=useState<Partial<Record<`${ListingLanguage}:${keyof ListingText}`,boolean>>>({})
   const translated=locale==='uk'
+  const fieldId=useId()
   function field(key:keyof ListingText){
     const editing=open[`${locale}:${key}`]
     const label=key==='title'?t('Game title','Назва гри'):t('Description','Опис')
-    const id='draft-'+key
+    const id=fieldId+'-'+key
+    const limitId=id+'-limit'
     const value=draft[locale][key]
-    const bytes=new TextEncoder().encode(value.trim()).length
+    const bytes=utf8Bytes(value.trim())
     const limit=key==='title'?(translated?47:31):4000
     function edit(value:string){
       const next={...draft,[locale]:{...draft[locale],[key]:value}}
@@ -77,7 +80,7 @@ export function ListingFields({en,uk,locale,select,category,disabled,onDirty}:{e
       <div className="listing-field-head">
         {editing?<label htmlFor={id}>{label}</label>:<span>{label}</span>}
         {editing?<span className="listing-edit-actions">
-          <small className={bytes>limit?'excess':''}>{bytes} / {limit} {t('bytes','Б')}</small>
+          <ByteLimit id={limitId} bytes={bytes} limit={limit}/>
           <button type="button" className="link" disabled={disabled} onClick={cancel}>{t('Cancel','Скасувати')}</button>
         </span>:
           <button type="button" className="listing-pencil" disabled={disabled} aria-label={t('Edit: ','Редагувати: ')+label}
@@ -86,8 +89,8 @@ export function ListingFields({en,uk,locale,select,category,disabled,onDirty}:{e
           </button>}
       </div>
       {editing?key==='title'
-        ?<input autoFocus disabled={disabled} id={id} lang={locale} value={value} onChange={e=>edit(e.currentTarget.value)} required={!translated} maxLength={96}/>
-        :<textarea autoFocus disabled={disabled} id={id} lang={locale} value={value} onChange={e=>edit(e.currentTarget.value)} maxLength={4000}/>
+        ?<input autoFocus disabled={disabled} id={id} lang={locale} aria-describedby={limitId} aria-invalid={bytes>limit||undefined} value={value} onChange={e=>edit(e.currentTarget.value)} required={!translated} maxLength={96}/>
+        :<textarea autoFocus disabled={disabled} id={id} lang={locale} aria-describedby={limitId} aria-invalid={bytes>limit||undefined} value={value} onChange={e=>edit(e.currentTarget.value)} maxLength={4000}/>
         :<p className="listing-value" lang={locale}>{value||t('Not set','Не вказано')}</p>}
     </div>
   }

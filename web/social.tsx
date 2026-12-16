@@ -1,8 +1,10 @@
+import {ByteLimit,utf8Bytes} from './utf8-limit'
+import {AsyncState} from './async-state'
 import {Actions} from './actions'
 import './profile-community.css'
 import {Dropzone} from './dropzone'
 import {Dropdown} from './dropdown'
-import {useEffect,useRef,useState} from 'react'
+import {useEffect,useId,useRef,useState} from 'react'
 import {language,t} from './language'
 
 type Item={id:number,nick:string,avatar:string,status:string,state:string,at:string,text:string,game:string,title?:string,unread:number}
@@ -103,8 +105,8 @@ function Progress({awards=false}){
  const {page,error}=usePage(awards?'awards':'activity','',cursor,revision)
  return <section>
   <h2>{awards?tabs.awards:t('Recent games','Нещодавні ігри')}</h2>
-  {error?<p role="alert">{error} <button className="id-btn" onClick={()=>reload(v=>v+1)}>{retry}</button></p>:!page?<p>{loading}</p>:
-   !page.items.length?<p>{awards?t('No achievements yet.','Досягнень ще немає.'):t('No game history yet.','Історії ігор ще немає.')}</p>:
+  {error?<AsyncState kind="error" retry={{label:retry,onClick:()=>reload(v=>v+1),className:"id-btn"}}>{error}</AsyncState>:!page?<AsyncState kind="loading">{loading}</AsyncState>:
+   !page.items.length?<AsyncState kind="empty">{awards?t('No achievements yet.','Досягнень ще немає.'):t('No game history yet.','Історії ігор ще немає.')}</AsyncState>:
    page.items.slice(0,expanded?undefined:3).map((item,i)=><div className="id-row id-game" key={item.id}>
     <span className="id-icon" aria-hidden="true">{awards?(i%2?'◆':'✦'):(item.title||item.game)[0].toUpperCase()}</span>
     <div><strong>{awards?item.text:item.title||item.game}</strong><small>{awards?item.game:t('Launched','Запуск')}</small></div>
@@ -148,7 +150,7 @@ export function MyProfile({me}:{me:string}){
  return <div className="id-space">
   <Heading profile/>
   <section className="id-hero">
-   {loadError?<p role="alert">{loadError} <button className="id-btn" onClick={()=>reload(x=>x+1)}>{retry}</button></p>:!p?<p>{loading}</p>:<>
+   {loadError?<AsyncState kind="error" retry={{label:retry,onClick:()=>reload(x=>x+1),className:"id-btn"}}>{loadError}</AsyncState>:!p?<AsyncState kind="loading">{loading}</AsyncState>:<>
     <div className="id-row">
      <Avatar code={p.avatar}/>
      <div><h2>@{p.nick}</h2><small className={p.status==='online'?'id-online':''}>{labels[p.status]}</small></div>
@@ -209,8 +211,8 @@ export function Social({me}:{me:string}){
      <button className="id-btn primary">{find}</button>
     </form>}
     {error&&<p role="alert">{error}</p>}
-    {loadError?<p role="alert">{loadError} <button className="id-btn" onClick={refresh}>{retry}</button></p>:!page?<p>{loading}</p>:
-     !page.items.length?<p>{t('No contacts here. Find a friend by exact username.','Тут немає контактів. Знайди друга за точним іменем.')}</p>:
+    {loadError?<AsyncState kind="error" retry={{label:retry,onClick:refresh,className:"id-btn"}}>{loadError}</AsyncState>:!page?<AsyncState kind="loading">{loading}</AsyncState>:
+     !page.items.length?<AsyncState kind="empty">{t('No contacts here. Find a friend by exact username.','Тут немає контактів. Знайди друга за точним іменем.')}</AsyncState>:
      page.items.map(i=><button className="id-row id-contact" key={i.nick} data-state={i.state} aria-pressed={peer===i.nick} onClick={()=>select(i.nick)}>
       <span className="id-icon" aria-hidden="true">{i.nick[0].toUpperCase()}</span>
       <span>@{i.nick}<small>{labels[i.status||i.state]}</small></span>
@@ -235,7 +237,8 @@ function Thread({me,peer,refresh,open,back}:{me:string,peer:string,refresh:()=>v
  const [revision,reload]=useState(0)
  const {page,error:loadError}=usePage('profile',peer,0,revision,6000)
  const p=page?.items[0]
- const bytes=new TextEncoder().encode(draft).length
+ const bytes=utf8Bytes(draft)
+ const limitId=useId()
  async function act(action:string,text=''){
   if(busy)return
   if(['remove','block'].includes(action)&&!confirm(labels[action]+' @'+peer+'?'))return
@@ -253,7 +256,7 @@ function Thread({me,peer,refresh,open,back}:{me:string,peer:string,refresh:()=>v
   <button className="link id-back" onClick={back}>← {labels.friend}</button>
   {error&&<p role="alert">{error}</p>}
   {notice&&<p role="status">{notice}</p>}
-  {loadError?<p role="alert">{loadError} <button className="id-btn" onClick={()=>reload(v=>v+1)}>{retry}</button></p>:!p?<p>{loading}</p>:<>
+  {loadError?<AsyncState kind="error" retry={{label:retry,onClick:()=>reload(v=>v+1),className:"id-btn"}}>{loadError}</AsyncState>:!p?<AsyncState kind="loading">{loading}</AsyncState>:<>
    <div className="id-row id-peer">
     <Avatar code={p.avatar}/><div><h2>@{p.nick}</h2><small>{labels[p.status||p.state]}{p.game&&' · '+p.game}</small></div>
     <Actions label={t('Contact actions','Дії з контактом')}>
@@ -268,12 +271,12 @@ function Thread({me,peer,refresh,open,back}:{me:string,peer:string,refresh:()=>v
    {p.state==='friend'?<>
     {tab!=='history'&&<div className="id-row"><h3>{tabs[tab]}</h3><button className="id-btn" onClick={()=>{view('history');go(0)}}>← {tabs.history}</button></div>}
     <ThreadPage key={tab+cursor} {...{tab,peer,me,cursor,go,revision:messages,open,refresh}}/>
-    {tab==='history'&&<form onSubmit={e=>{e.preventDefault();act('send',draft)}}>
-     <div className="id-row"><input aria-label={t('Message','Повідомлення')} placeholder={t('Write a message','Напишіть повідомлення…')} required disabled={busy} value={draft} onChange={e=>type(e.target.value)}/>
+    {tab==='history'&&<form onSubmit={e=>{e.preventDefault();if(!busy&&draft.trim()&&bytes<=144)void act('send',draft)}}>
+     <div className="id-row"><input aria-describedby={limitId} aria-invalid={bytes>144||undefined} aria-label={t('Message','Повідомлення')} placeholder={t('Write a message','Напишіть повідомлення…')} required disabled={busy} value={draft} onChange={e=>type(e.target.value)}/>
       <button className="id-btn primary" disabled={busy||!draft.trim()||bytes>144}>{t('Send','Надіслати')}</button></div>
      <div className="id-row id-emoji">
       {emoji.map(icon=><button className="link" type="button" disabled={busy} key={icon} onClick={()=>type(draft+icon)}>{icon}</button>)}
-      <small role={bytes>144?'alert':undefined}>{bytes}/144 {t('bytes','байтів')}</small>
+      <ByteLimit id={limitId} bytes={bytes} limit={144} compact/>
      </div>
     </form>}
    </>:<div className="id-row">
@@ -297,10 +300,10 @@ function ThreadPage({tab,peer,me,cursor,go,revision,open,refresh}:{
   api('read',peer,'',newest).then(refresh).catch(()=>{seen.current=0})
  },[page,chat,cursor,peer,refresh])
  if(error)return <p role="alert">{error}</p>
- if(!page)return <p>{loading}</p>
+ if(!page)return <AsyncState kind="loading">{loading}</AsyncState>
  return <>
   <div className="conversation">
-   {!page.items.length&&<p>{chat?t('No messages yet.','Повідомлень ще немає.'):tab==='contacts'?t('No contacts here.','Тут немає контактів.'):t('No game history yet.','Історії ігор ще немає.')}</p>}
+   {!page.items.length&&<AsyncState kind="empty">{chat?t('No messages yet.','Повідомлень ще немає.'):tab==='contacts'?t('No contacts here.','Тут немає контактів.'):t('No game history yet.','Історії ігор ще немає.')}</AsyncState>}
    {chat?page.items.slice().reverse().map(m=><div key={m.id} className={m.nick===me?'bubble mine':'bubble'}>
     {m.game?t('🎮 Game invitation','🎮 Запрошення до гри')+' · '+m.game:m.text}
     {m.game&&m.text&&<code>{m.text}</code>}<small>{stamp(m.at)}</small>

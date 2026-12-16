@@ -1,3 +1,4 @@
+import {formatGameVersion as version} from './game-version'
 import {t} from './language'
 
 export type Build = {
@@ -8,13 +9,6 @@ export type Submission = {
   comment:string; dispatch_at:string|null; wasm_registered:boolean|null; workflow_run:number|null; workflow_failed:boolean
 }
 export type State = {text:string; tone:'live'|'wait'|'draft'}
-
-export const version = (value:number) => [value>>16,value>>8&255,value&255].join('.')
-export function catalogVersion(value:unknown){
-  if(typeof value!=='string'||!/^\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(value))return undefined
-  const parts=value.split('.').map(Number)
-  return parts.every(part=>part<=255)?parts.reduce((sum,part)=>sum*256+part,0):undefined
-}
 
 export const inReview = (s:Submission) => s.status==='review'||s.status==='approved'&&(!s.listing_only||!!s.dispatch_at)
 export function reviewState(s:Submission):State{

@@ -1,8 +1,13 @@
+import {utf8Bytes} from './utf8-limit'
+import {GameTitle} from './game-title'
+import {formatGameVersion as version} from './game-version'
+import {AsyncState} from './async-state'
 import {GameIcon} from './cover'
 import {DeveloperTabs} from './developer-tabs'
 import {ProjectsLanding,type Project} from './developer-landing'
 import {openDeveloperPage} from './developer-navigation'
-import {iconPaths,mediaURL,storeBase} from './store-media'
+import {iconPaths} from './store-media'
+import {useStoreCatalog} from './store-catalog'
 import {Dropdown} from './dropdown'
 import {genreLabel,isStoreGenre,storeGenres} from './store-genres'
 import {Capabilities} from './project-settings'
@@ -13,7 +18,7 @@ import {useEffect, useRef, useState} from 'react'
 import type {DragEvent, FormEvent, ReactNode} from 'react'
 import {Services,PolicyLabel} from './services'
 import {t} from './language'
-import {catalogVersion,inReview,ProjectOverview,ReleaseChip,reviewState,version} from './developer-releases'
+import {inReview,ProjectOverview,ReleaseChip,reviewState} from './developer-releases'
 import type {Build,State,Submission} from './developer-releases'
 import './developer-releases.css'
 import './developer-listing.css'
@@ -56,7 +61,6 @@ async function project<T>(action:string, fields:Fields={}, signal?:AbortSignal):
 export function DeveloperProjects({game,analytics}:{game:string;analytics:ReactNode}) {
   const [dev,setDev]=useState(false)
   const [detail,setDetail]=useState<ProjectDetail>()
-  const [published,setPublished]=useState<{game:string;icon?:string;cover?:string;version?:number}>()
   const [projects,setProjects]=useState<Project[]>([])
   const [queue,setQueue]=useState<Review[]>([])
   const [reviewer,setReviewer]=useState(false)
@@ -111,28 +115,16 @@ export function DeveloperProjects({game,analytics}:{game:string;analytics:ReactN
   const overviewListingReview=lastListingReview&&lastListingReview.status!=='published'&&
     !detail?.submissions.some(s=>!s.listing_only&&s.status==='published'&&s.id>lastListingReview.id)
       ?lastListingReview:undefined
-  const catalogIcon=published?.game===game&&!detail?.icon_removed?published.icon:undefined
-  const publicCover=published?.game===game?published.cover:undefined
+  const published=useStoreCatalog(!!game&&!!detail,revision).games?.get(game)
+  const catalogIcon=detail?.icon_removed?undefined:published?.icon_base64
+  const publicCover=published?.cover
   const draftCover=detail?.assets.cover?assetURL(game,detail.assets.cover):undefined
   const coverChanged=detail?.listing_changes?.includes('cover')??!!draftCover
   const coverURL=detail?.cover_removed?undefined:coverChanged?draftCover:publicCover||draftCover
-  useEffect(()=>{
-    if(!game||!detail)return
-    const ctrl=new AbortController()
-    fetch(storeBase+'catalog.json',{credentials:'omit',cache:'no-cache',signal:ctrl.signal})
-      .then(r=>r.ok?r.json():undefined)
-      .then(data=>{
-        const entry=data?.games?.find((entry:{id:string;kind?:string})=>entry.id===game&&entry.kind!=='system')
-        const icon=entry?.icon_base64
-        if(!ctrl.signal.aborted)setPublished({game,icon:typeof icon==='string'&&iconPaths(icon)?icon:undefined,
-          cover:typeof entry?.cover==='string'?mediaURL(entry.cover):undefined,version:catalogVersion(entry?.version)})
-      }).catch(()=>{})
-    return()=>ctrl.abort()
-  },[game,!!detail,revision])
   const recordedVersion=detail?.builds.reduce<number|undefined>((latest,build)=>
     build.published?Math.max(latest??0,build.version):latest,
     detail.legacy_version||undefined)
-  const publicVersion=published?.game===game?published.version:undefined
+  const publicVersion=published?.versionCode
   const publishedVersion=publicVersion??recordedVersion
   const listingPublished=publishedVersion!==undefined||detail?.listing_review_allowed===true
   const canSubmit=(build:Build)=>!!detail?.owned&&!reviewOpen&&!build.published&&build.version>Math.max(recordedVersion??0,publicVersion??0)
@@ -204,9 +196,8 @@ export function DeveloperProjects({game,analytics}:{game:string;analytics:ReactN
         text:String(fields.get('title')||''), detail:String(fields.get('description')||''),
         titleEN:String(fields.get('title_en')||''), descriptionEN:String(fields.get('description_en')||'')
       }
-      const bytes = new TextEncoder()
-      if(bytes.encode(values.text.trim()).length>96||bytes.encode(values.titleEN.trim()).length>96||
-        bytes.encode(values.detail.trim()).length>4000||bytes.encode(values.descriptionEN.trim()).length>4000){
+      if(utf8Bytes(values.text.trim())>96||utf8Bytes(values.titleEN.trim())>96||
+        utf8Bytes(values.detail.trim())>4000||utf8Bytes(values.descriptionEN.trim())>4000){
         throw Error(t('Shorten the title or description.','Скоротіть назву або опис.'))
       }
       if(editing){
@@ -215,7 +206,7 @@ export function DeveloperProjects({game,analytics}:{game:string;analytics:ReactN
           selectListingLanguage('en')
           throw Error(t('Enter the English game title.','Введіть назву гри англійською.'))
         }
-        if(bytes.encode(values.titleEN.trim()).length>31||bytes.encode(values.text.trim()).length>47)
+        if(utf8Bytes(values.titleEN.trim())>31||utf8Bytes(values.text.trim())>47)
           throw Error(t('SDK title limits are 31 bytes in English and 47 in Ukrainian.','Ліміти SDK для назв — 31 байт англійською та 47 українською.'))
         if(!sdk.config||staleText||!await sdk.update(sdk.config.revision,{},undefined,{
           name:{en:values.titleEN.trim(),uk:values.text.trim()},
@@ -370,7 +361,7 @@ export function DeveloperProjects({game,analytics}:{game:string;analytics:ReactN
     </figure>
   }
 
-  const status=<>{error&&<p className="dev-notice" role="alert">{error}</p>}{info&&<p className="dev-notice" role="status">{info}</p>}</>
+  const status=<>{error&&<AsyncState kind="error" className="dev-notice">{error}</AsyncState>}{info&&<p className="dev-notice" role="status">{info}</p>}</>
   const home=<a className="dev-back" href="/developer/">← {t('Projects','Проєкти')}</a>
   const toolbar=<DeveloperTabs label={t('Developer Console','Кабінет розробника')} variant="projects"
     active={analyticsPage?'analytics':'projects'} tabs={[
@@ -456,8 +447,11 @@ export function DeveloperProjects({game,analytics}:{game:string;analytics:ReactN
       <header className="dev-project-heading dev-release-header">
         <a className="dev-back" href="/developer/">← {t('All projects','Усі проєкти')}</a>
         <div className="dev-release-top">
-        <div className="dev-project-identity">
-          {entry?.owned&&detail&&<div className="dev-game-icon">
+        <GameTitle className="dev-project-identity" textClassName="dev-project-name" heading="h1"
+          eyebrow={<div className="release-workspace">{t('Developer Console','Кабінет розробника')}</div>}
+          title={latest?.name.en||latest?.name.uk||entry?.title||game}
+          meta={entry&&<p className="dev-id">{game} · {entry.owned?t('Project owner','Власник проєкту'):t('Tester','Тестувальник')}</p>}
+          iconSlot={entry?.owned&&detail&&<div className="dev-game-icon">
             <Dropzone busy={busy} title={detail.assets.icon||catalogIcon
               ?t('Replace · Game icon','Замінити · Іконка гри'):t('Add game icon','Додати іконку гри')}
               onFiles={files=>uploadImages(files,['icon'])}
@@ -469,13 +463,7 @@ export function DeveloperProjects({game,analytics}:{game:string;analytics:ReactN
               onClick={()=>{
                 if(confirm(t('Remove this image?','Видалити це зображення?')))changeImages(async()=>{await project('removeAsset',{game,code:'icon'})})
               }}><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></svg></button>}
-          </div>}
-          <div className="dev-project-name">
-            <div className="release-workspace">{t('Developer Console','Кабінет розробника')}</div>
-            <h1>{latest?.name.en||latest?.name.uk||entry?.title||game}</h1>
-            {entry&&<p className="dev-id">{game} · {entry.owned?t('Project owner','Власник проєкту'):t('Tester','Тестувальник')}</p>}
-          </div>
-        </div>
+          </div>}/>
         {entry&&<div className="release-actions">
           {listingPublished&&<a className="release-action" href={storeURL}>{t('Open in Store','Відкрити в магазині')} →</a>}
           {entry.owned&&<a className="release-action primary" href={(tab==='builds'?'':buildsURL)+'#build-upload'}>{t('↑ Upload build','↑ Завантажити збірку')}</a>}

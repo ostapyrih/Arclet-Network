@@ -1,3 +1,4 @@
+import {formatGameVersion as version} from './game-version'
 import {guides,useSettings,ServiceHeader,type Key} from './service-settings'
 import {useEffect,useState} from 'react'
 import {t,language} from './language'
@@ -11,7 +12,6 @@ type Usage={
   Rooms:Room[]|null;Errors:{At:string;Version:number;Kind:string}[]|null
   Services:{versions:Policy[]|null;collections:Collection[]|null;queue:number;achievements:number;maxRecords:number}
 }
-const version=(v:number)=>[v>>16,v>>8&255,v&255].join('.')
 const num=(n:number)=>n>0&&n<0.001?'<0.001':n.toLocaleString(language,{maximumFractionDigits:3})
 const size=(n:number)=>n<1024?num(n)+' B':n<1048576?num(n/1024)+' KiB':num(n/1048576)+' MiB'
 const month=()=>new Date().toISOString().slice(0,7)

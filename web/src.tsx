@@ -1,5 +1,6 @@
 import {Actions} from './actions'
 import {Dropdown} from './dropdown'
+import {ModalFrame} from './modal-frame'
 import {Developer} from './developer'
 import {followDeveloperLink,useDeveloperRoute} from './developer-navigation'
 import {DeveloperCLI} from './developer-cli'
@@ -43,7 +44,8 @@ function App(){
   const route=useDeveloperRoute()
   const path=route.split('?')[0]
   const cli=path==='/developer/cli/'
-  const dialog=useRef<HTMLDialogElement>(null)
+  const [linkOpen,setLinkOpen]=useState(false)
+  const linkOpener=useRef<HTMLButtonElement>(null)
   const [mode,setMode]=useState<Mode>('login')
   const [user,setUser]=useState<Account>()
   const [busy,setBusy]=useState(false)
@@ -52,10 +54,10 @@ function App(){
   const [done,setDone]=useState(false)
   const signedIn=user&&!user.recovery
   const change=(next:Mode)=>{setMode(next);setMessage('');setDone(false)}
-  function openLinkDialog(){
+  function openLinkDialog(trigger:HTMLButtonElement){
+    linkOpener.current=trigger
     change('approve')
-    dialog.current?.querySelector('form')?.reset()
-    dialog.current?.showModal()
+    setLinkOpen(true)
   }
   async function checkSession(){
     setSession('checking')
@@ -116,8 +118,8 @@ function App(){
     </div>:shop?<>{message&&<p role="alert">{message}</p>}<Companion key={user?.nick} nick={user?.nick} shop/></>:signedIn?<>
       {message&&<p className="console-error" role="alert">{message}</p>}
       <Companion key={user.nick} nick={user.nick} link={openLinkDialog}/>
-      <dialog className="install-dialog link-console" ref={dialog} aria-labelledby="link-title"
-        onCancel={e=>{if(busy)e.preventDefault()}} onClose={()=>change('approve')}>
+      <ModalFrame open={linkOpen} opener={linkOpener.current} className="install-dialog link-console" labelledBy="link-title"
+        blockDismiss={busy} onDismiss={()=>{setLinkOpen(false);change('approve')}}>{close=>linkOpen&&<>
         {done ? <>
          <h2 id="link-title">{t('Code confirmed','Код підтверджено')}</h2>
          <p>{t(`On your console, select Check, verify the username @${user?.nick}, and confirm the link.`,`На консолі виберіть «Перевірити», звірте ім’я @${user?.nick} і підтвердьте прив’язку.`)}</p>
@@ -126,13 +128,13 @@ function App(){
           <h2 id="link-title">{t('Link a console','Прив’язати консоль')}</h2>
           <form onSubmit={e=>submit('approve',e)}>
              <p>{t('Enter the code from Players → Arclet ID on your console. It expires after 5 minutes. Use only a code from your own console.','Введіть код із меню «Гравці → Arclet ID» на вашій консолі. Він діє 5 хвилин. Використовуйте лише код зі своєї консолі.')}</p>
-             <label>{t('Console code','Код консолі')}<input name="code" autoComplete="one-time-code" pattern="[a-fA-F0-9]{8}" placeholder="xxxxxxxx" required maxLength={8}/></label>
+             <label>{t('Console code','Код консолі')}<input data-dialog-focus name="code" autoComplete="one-time-code" pattern="[a-fA-F0-9]{8}" placeholder="xxxxxxxx" required maxLength={8}/></label>
              <button disabled={busy}>{labels.approve}</button>
           </form>
         </>}
         {message&&<p role="alert">{message}</p>}
-        <button className="link" disabled={busy} onClick={()=>dialog.current?.close()}>{t('Close','Закрити')}</button>
-      </dialog>
+        <button type="button" className="link" disabled={busy} onClick={close}>{t('Close','Закрити')}</button>
+      </>}</ModalFrame>
     </>:<div className="identity">
     <section>
       {user?.recovery ? <>

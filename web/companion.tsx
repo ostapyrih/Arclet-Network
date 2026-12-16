@@ -1,22 +1,20 @@
+import {GameTitle} from './game-title'
+import {hasGameUpdate} from './game-version'
 import {catalogGenre,genreLabel,storeGenres} from './store-genres'
 import {Dropdown} from './dropdown'
+import {ModalFrame} from './modal-frame'
 import {Consoles} from './consoles'
 import {Cover,GameIcon} from './cover'
 import {ScreenshotGallery} from './screenshot-gallery'
 import {useEffect,useState,useRef} from 'react'
 import {localized,t} from './language'
-import {iconPaths,mediaURL,screenshotURLs,storeBase as base} from './store-media'
+import {refreshStoreCatalog,useStoreCatalog,type CatalogGame as Game} from './store-catalog'
 import {type Device,labels,consoleLabel,size,hasJob} from './console-data'
 export {consoleLabel} from './console-data'
-type Game={
- id:string,name:{uk:string,en:string},description:{uk:string,en:string},genre:string,author:string,version:string,size:number,
- kind?:string,cover?:string,icon_base64?:string,screenshots?:string[],publisher?:string,license?:string,source_url?:string,min_system?:string,
- display?:string[],requires?:{axes?:number,features?:string[]},uses?:{features?:string[]},match?:string
-}
 function gameCover(g:Game){
- const src=mediaURL(g.cover)
+ const src=g.cover
  if(src)return <Cover key={src} src={src}/>
- if(iconPaths(g.icon_base64))return <div key={g.icon_base64} className="icon-art"><GameIcon icon={g.icon_base64}/></div>
+ if(g.icon_base64)return <div key={g.icon_base64} className="icon-art"><GameIcon icon={g.icon_base64}/></div>
  return <Cover key={src} src={src}/>
 }
 const consoleName=(d:Device)=>`${consoleLabel(d)} · ${d.owner?t('Owner','Власник'):t('Player','Гравець')}`
@@ -36,8 +34,7 @@ function capabilities(g:Game){
 }
 function installOperation(d:Device,g:Game){
  if(!(g.id in d.games))return 'install'
- const version=g.version.split('.').reduce((n,v)=>n*256+Number(v),0)
- if(d.games[g.id]<version)return 'update'
+ if(hasGameUpdate(d.games[g.id],g.versionCode))return 'update'
 }
 async function api(op:string,body:object={}){
  const r=await fetch('/api/v1/id/'+op,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
@@ -47,7 +44,7 @@ async function api(op:string,body:object={}){
  return r.json()
 }
 function ProductDetails({game:g}:{game:Game}){
- const screenshots=screenshotURLs(g.screenshots)
+ const screenshots=g.screenshots
  const facts=[
   [t('Author','Автор'),g.author],
   [t('Publisher','Видавець'),g.publisher],
@@ -59,7 +56,7 @@ function ProductDetails({game:g}:{game:Game}){
   [t('Minimum Arclet OS','Мінімальна версія Arclet OS'),g.min_system==='0.0.0'?undefined:g.min_system],
   [t('License','Ліцензія'),g.license],
  ]
- const source=/^https:\/\//i.test(g.source_url||'')?g.source_url:undefined
+ const source=g.source_url
  return <div className="product-details">
   {screenshots.length>0&&<ScreenshotGallery key={g.id} name={localized(g.name)} images={screenshots}/>}
   <section aria-labelledby="product-info-title">
@@ -69,22 +66,21 @@ function ProductDetails({game:g}:{game:Game}){
   </section>
  </div>
 }
-type CompanionProps={shop:true,nick?:string,link?:never}|{shop?:false,nick:string,link:()=>void}
+type CompanionProps={shop:true,nick?:string,link?:never}|{shop?:false,nick:string,link:(trigger:HTMLButtonElement)=>void}
 export function Companion({nick,shop,link}:CompanionProps){
- const [games,setGames]=useState<Game[]>([])
+ const catalog=useStoreCatalog(!!shop)
+ const games=catalog.games?Array.from(catalog.games.values()):[]
  const [devices,setDevices]=useState<Device[]>()
  const storageKey='arclet-console-'+nick
  const [selected,select]=useState(()=>shop?0:Number(sessionStorage.getItem(storageKey)))
  const [hash,setHash]=useState(location.hash)
- const [loading,setLoading]=useState(!!shop)
  const [query,search]=useState('')
  const [genre,filter]=useState('')
  const [error,setError]=useState('')
- const [offline,setOffline]=useState(false)
  const [busy,setBusy]=useState(false)
  const [target,setTarget]=useState<Game>()
  const [feedback,setFeedback]=useState<{game:string,text:string,error?:boolean}>()
- const dialog=useRef<HTMLDialogElement>(null)
+ const installOpener=useRef<HTMLButtonElement>(null)
  const serial=useRef(0)
  const d=devices?.find(x=>x.number===selected)??devices?.[0]
  const [refreshError,setRefreshError]=useState(false)
@@ -100,13 +96,9 @@ export function Companion({nick,shop,link}:CompanionProps){
   }
  }
  useEffect(()=>{
-  if(target&&!dialog.current?.open)dialog.current?.showModal()
- },[target])
- useEffect(()=>{
   if(!shop)return
   const onHash=()=>{setHash(location.hash);window.scrollTo(0,0)}
   window.addEventListener('hashchange',onHash)
-  fetch(base+'catalog.json',{credentials:'omit'}).then(r=>r.json()).then(data=>setGames(data.games.filter((g:Game)=>g.kind!=='system'))).catch(()=>setOffline(true)).finally(()=>setLoading(false))
   return ()=>window.removeEventListener('hashchange',onHash)
  },[shop])
  useEffect(()=>{
@@ -134,7 +126,7 @@ export function Companion({nick,shop,link}:CompanionProps){
  async function queueInstall(g:Game,destination:Device){
   const operation=installOperation(destination,g)
   if(busy||!operation||hasJob(destination,g.id))return
-  dialog.current?.close()
+  setTarget(undefined)
   setFeedback(undefined)
   setBusy(true)
   try{
@@ -147,7 +139,8 @@ export function Companion({nick,shop,link}:CompanionProps){
    setBusy(false)
   }
  }
- async function startInstall(g:Game){
+ async function startInstall(g:Game,trigger:HTMLButtonElement){
+  installOpener.current=trigger
   setFeedback(undefined)
   if(devices&&devices.length>1){
    setTarget(g)
@@ -169,26 +162,21 @@ export function Companion({nick,shop,link}:CompanionProps){
   const operation=!available||available.some(device=>installOperation(device,g)==='install')?'install':'update'
   return <>
    {choices?.length===0?<a href="/id/">{t('Installed','Встановлено')} ✓</a>:
-    <button disabled={busy||available?.length===0} onClick={()=>startInstall(g)}>
+    <button disabled={busy||available?.length===0} onClick={e=>void startInstall(g,e.currentTarget)}>
      {available?.length===0?labels.queued:(devices?.length===1&&!devices[0].owner?t('Request · ','Запит · '):'')+labels[operation]}
     </button>}
    {feedback?.game===g.id&&<p role={feedback.error?'alert':'status'}>{feedback.text}</p>}
   </>
  }
  function banner(g:Game,full=false){
-  const cover=full?mediaURL(g.cover):undefined
-  const showIcon=full&&!!iconPaths(g.icon_base64)
+  const cover=full?g.cover:undefined
+  const showIcon=full&&!!g.icon_base64
   const noCover=showIcon&&!cover
   return <div className={'banner'+(full?' product-banner':'')+(noCover?' product-banner-no-cover':'')}>
     {full?(noCover?null:<Cover key={cover} src={cover}/>):gameCover(g)}
    <div className="intro">
-    <div className={full?'product-title':undefined}>
-     {showIcon&&<GameIcon icon={g.icon_base64}/>}
-     <div>
-      <strong>{full?category(g):t("Editor's pick",'Вибір редакції')}</strong>
-      <h1>{localized(g.name)}</h1>
-     </div>
-    </div>
+    <GameTitle className={full?'product-title':undefined} icon={showIcon?g.icon_base64:undefined}
+      heading="h1" title={localized(g.name)} eyebrow={<strong>{full?category(g):t("Editor's pick",'Вибір редакції')}</strong>}/>
     <p>{localized(g.description)}</p>
     {full?install(g):
       <a className="cta" href={'#'+encodeURIComponent(g.id)}>{t('About the game','Про гру')} →</a>}
@@ -196,8 +184,8 @@ export function Companion({nick,shop,link}:CompanionProps){
   </div>
  }
  return <div className="shop">
-   <dialog className="install-dialog" ref={dialog} aria-labelledby="install-title" onClose={()=>setTarget(undefined)}>
-    {target&&<>
+   <ModalFrame open={!!target} opener={installOpener.current} className="install-dialog" labelledBy="install-title" onDismiss={()=>setTarget(undefined)}>
+    {close=>target&&<>
      <h2 id="install-title">{t('Choose a console','Виберіть консоль')}</h2>
      <p>{localized(target.name)}</p>
      <ul>{devices?.map(device=>{
@@ -210,10 +198,10 @@ export function Companion({nick,shop,link}:CompanionProps){
        </button>
       </li>
      })}</ul>
-     <button className="link" onClick={()=>dialog.current?.close()}>{t('Cancel','Скасувати')}</button>
+     <button type="button" className="link" data-dialog-focus onClick={close}>{t('Cancel','Скасувати')}</button>
     </>}
-   </dialog>
-  {loading?<p>{t('Loading the catalog…','Завантажуємо каталог…')}</p>:offline?<p role="alert">{t('The catalog is unavailable.','Каталог недоступний.')} <a href="/">{t('Try again','Спробувати знову')}</a></p>:
+   </ModalFrame>
+  {!catalog.games&&catalog.status==='loading'?<p>{t('Loading the catalog…','Завантажуємо каталог…')}</p>:!catalog.games&&catalog.status==='error'?<p role="alert">{t('The catalog is unavailable.','Каталог недоступний.')} <button type="button" className="link" onClick={()=>void refreshStoreCatalog()}>{t('Try again','Спробувати знову')}</button></p>:
    detail?<><a className="back" href="#">← {t('All games','Усі ігри')}</a>{banner(detail,true)}
     <ProductDetails game={detail}/></>:
    <>

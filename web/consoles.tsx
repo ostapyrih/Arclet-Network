@@ -1,4 +1,7 @@
-import {useState} from 'react'
+import {ByteLimit,utf8Bytes} from './utf8-limit'
+import {formatGameVersion as version} from './game-version'
+import {AsyncState} from './async-state'
+import {useId,useState} from 'react'
 import {Actions} from './actions'
 import {activeJob,consoleLabel,hasJob,labels,size,type Device,type Job} from './console-data'
 import {Dropdown} from './dropdown'
@@ -14,14 +17,13 @@ type Controls={
 type Props=Controls & {
  devices?:Device[]
  selected?:Device
- link:()=>void
+ link:(trigger:HTMLButtonElement)=>void
  select:(number:number)=>void
  error:string
  refreshError:boolean
 }
 const role=(d:Device)=>d.owner?t('Owner','Власник'):t('Player','Гравець')
 const status=(d:Device)=>d.online?t('Online','Онлайн'):t('Offline','Офлайн')
-const version=(n:number)=>[Math.floor(n/65536),(n>>8)&255,n&255].join('.')
 const operation:Record<string,string>={...labels,install:t('Install','Встановлення'),update:t('Update','Оновлення'),remove:t('Uninstall','Видалення')}
 function Handheld(){
  return <span aria-hidden="true" className="glyph"><svg fill="none" stroke="currentColor" strokeWidth="1.6" viewBox="0 0 24 24">
@@ -31,7 +33,9 @@ function Handheld(){
 function ConsoleCard({device:d,send,busy}:{device:Device}&Pick<Controls,'send'|'busy'>){
  const [draft,setDraft]=useState<string>()
  const name=draft?.trim()||''
- const valid=name.length>0&&new TextEncoder().encode(name).length<=48&&name!==consoleLabel(d)
+ const limitId=useId()
+ const bytes=utf8Bytes(name)
+ const valid=name.length>0&&bytes<=48&&name!==consoleLabel(d)
  return <section className="card hero">
   <div className="cardHead">
    <div className="heroMain"><Handheld/><div>
@@ -46,8 +50,8 @@ function ConsoleCard({device:d,send,busy}:{device:Device}&Pick<Controls,'send'|'
    e.preventDefault()
    if(!busy&&valid&&await send('console-name',{action:'rename',text:name}))setDraft(undefined)
   }}>
-   <label>{t('Console name','Назва консолі')}<input autoFocus maxLength={48} value={draft} required disabled={busy} onChange={e=>setDraft(e.target.value)}/></label>
-   {new TextEncoder().encode(name).length>48&&<p role="alert">{t('Use at most 48 UTF-8 bytes.','Максимум 48 байтів UTF-8.')}</p>}
+   <label>{t('Console name','Назва консолі')}<input aria-invalid={bytes>48||undefined} aria-describedby={bytes>48?limitId:undefined} autoFocus maxLength={48} value={draft} required disabled={busy} onChange={e=>setDraft(e.target.value)}/></label>
+   {bytes>48&&<ByteLimit id={limitId} bytes={bytes} limit={48} error={t('Use at most 48 UTF-8 bytes.','Максимум 48 байтів UTF-8.')}/>}
    <button className="b lime" disabled={busy||!valid}>{t('Save name','Зберегти назву')}</button>
    <button className="b" type="button" disabled={busy} onClick={()=>setDraft(undefined)}>{t('Cancel','Скасувати')}</button>
   </form>}
@@ -137,12 +141,14 @@ export function Consoles({devices,selected:d,link,select,error,refreshError,nick
    <div><div className="tag">{t('Devices','Пристрої')}</div><h1>{t('My consoles','Мої консолі')}</h1>
     <p className="sub">{t('Device status, installed games and requests in one place.','Стан пристроїв, встановлені ігри та запити в одному місці.')}</p>
    </div>
-   <button className="b lime big" onClick={link}><span aria-hidden="true">＋ </span>{t('Link a console','Прив’язати консоль')}</button>
+   <button className="b lime big" onClick={e=>link(e.currentTarget)}><span aria-hidden="true">＋ </span>{t('Link a console','Прив’язати консоль')}</button>
   </header>
-  {error&&<p role="alert">{error}</p>}
-  {refreshError&&<p role="alert">{t('Could not refresh the console list.','Не вдалося оновити список консолей.')} <button className="b" onClick={refresh}>{t('Try again','Спробувати знову')}</button></p>}
-  {!devices?!refreshError&&<p role="status">{t('Loading consoles…','Завантажуємо консолі…')}</p>:
-   !d?<section className="card">{t('Link a console to manage its games.','Прив’яжіть консоль, щоб керувати іграми.')}</section>:<>
+  {error&&<AsyncState kind="error">{error}</AsyncState>}
+  {refreshError&&<AsyncState kind="error" retry={{label:t('Try again','Спробувати знову'),onClick:refresh,className:'b'}}>
+   {t('Could not refresh the console list.','Не вдалося оновити список консолей.')}
+  </AsyncState>}
+  {!devices?!refreshError&&<AsyncState kind="loading">{t('Loading consoles…','Завантажуємо консолі…')}</AsyncState>:
+   !d?<AsyncState kind="empty" as="section" className="card">{t('Link a console to manage its games.','Прив’яжіть консоль, щоб керувати іграми.')}</AsyncState>:<>
    <Dropdown className="mobilePicker" disabled={busy} label={t('Console','Консоль')} value={String(d.number)}
     options={devices.map(x=>({value:String(x.number),label:consoleLabel(x)+' · #'+x.number}))} onChange={v=>select(Number(v))}/>
    <div className="grid">
