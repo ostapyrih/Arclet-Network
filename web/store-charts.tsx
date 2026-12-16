@@ -20,7 +20,7 @@ const versionLabel=(v:string)=>{
   return [n>>16,n>>8&255,n&255].join('.')
 }
 
-type Series = {key:string; label:string; values:number[]}
+type Series = {key:string; label:string; values:(number|undefined)[]}
 function versions(rows:Record<string,number>[]):Series[]{
   const totals=new Map<string,number>()
   for(const row of rows)for(const [v,n] of Object.entries(row)) totals.set(v,(totals.get(v)||0)+n)
@@ -32,15 +32,16 @@ function versions(rows:Record<string,number>[]):Series[]{
   ]
 }
 
-export function Chart({days,series,mode,label,overview=false}:{
+export function Chart({days,series,mode,label,overview=false,formatTick=number,formatValue=(value)=>value===undefined?'—':number(value)}:{
   days:{day:string}[];series:Series[];mode:'bars'|'area';label:string;overview?:boolean
+  formatTick?:(value:number)=>string;formatValue?:(value:number|undefined)=>string
 }){
   const areaId=useId()
   const colors=overview?['#bdfb73','#8cc9ef']:palette
   const [offset,setOffset]=useState(0)
   const n=days.length, index=Math.max(0,n-1-offset)
   if(!n)return null
-  const totals=days.map((_,i)=>series.reduce((sum,s)=>sum+s.values[i],0))
+  const totals=days.map((_,i)=>series.reduce((sum,s)=>sum+(s.values[i]??0),0))
   const peak=Math.max(0,...totals)
   const scale=10**Math.floor(Math.log10(Math.max(1,peak/4)))
   const intervals=overview?[1,2,3,4,5,6,8,10]:[1,2,5,10]
@@ -53,8 +54,8 @@ export function Chart({days,series,mode,label,overview=false}:{
   const lower=Array(n).fill(0) as number[]
   const layers=series.map((s,i)=>{
     const from=[...lower]
-    s.values.forEach((v,j)=>lower[j]+=v)
-    return {from,to:[...lower],color:colors[i%colors.length],key:s.key}
+    s.values.forEach((v,j)=>lower[j]+=v??0)
+    return {from,to:[...lower],color:colors[i%colors.length],key:s.key,values:s.values}
   })
   const select=(next:number)=>setOffset(n-1-Math.max(0,Math.min(n-1,next)))
   const key=(e:KeyboardEvent)=>{
@@ -62,11 +63,22 @@ export function Chart({days,series,mode,label,overview=false}:{
     if(next!==undefined){e.preventDefault();select(next)}
   }
   const picked=days[index].day
-  const ariaText=[dateLabel(picked,true),number(totals[index]),...series.map(s=>s.label+': '+number(s.values[index]))].join(', ')
+  const sumAt=series.some(s=>s.values[index]!==undefined)?totals[index]:undefined
+  const ariaText=[dateLabel(picked,true),formatValue(sumAt),...series.map(s=>s.label+': '+formatValue(s.values[index]))].join(', ')
+  // Missing reports are gaps, not zeros. Other charts pass a full series.
+  function segments(values:Series['values']){
+    const runs:number[][]=[]
+    values.forEach((v,i)=>{
+      if(v===undefined)return
+      if(i===0||values[i-1]===undefined)runs.push([])
+      runs.at(-1)?.push(i)
+    })
+    return runs
+  }
   return <>
     <div className="analytics-graph">
-      <div className="analytics-axis" style={{minWidth:Math.max(3,number(maxY).length+1)+"ch"}} aria-hidden="true">
-        {ticks.map(v=><span key={v} style={{top:(y(v)/H*100)+'%'}}>{number(v)}</span>)}
+      <div className="analytics-axis" style={{minWidth:Math.max(3,formatTick(maxY).length+1)+"ch"}} aria-hidden="true">
+        {ticks.map(v=><span key={v} style={{top:(y(v)/H*100)+'%'}}>{formatTick(v)}</span>)}
       </div>
       <div className="analytics-plot" role="slider" aria-label={label} aria-valuemin={1} aria-valuemax={n}
         aria-valuenow={index+1} aria-valuetext={ariaText} tabIndex={0} onKeyDown={key} onPointerMove={e=>{
@@ -83,26 +95,28 @@ export function Chart({days,series,mode,label,overview=false}:{
             <stop stopColor={colors[0]} stopOpacity=".22"/><stop offset="1" stopColor={colors[0]} stopOpacity=".02"/>
           </linearGradient></defs>}
           {ticks.map(v=><line key={v} x1={0} x2={W} y1={y(v)} y2={y(v)} stroke="#3b4658" vectorEffect="non-scaling-stroke"/>)}
-          {layers.map(({key,color,from,to})=>mode==='bars'
+          {layers.map(({key,color,from,to,values})=>mode==='bars'
             ?<g key={key} fill={color}>{to.map((v,i)=>v>from[i]&&<rect key={i} x={x(i)-W/n*.36} width={W/n*.72}
               y={y(v)} height={y(from[i])-y(v)} opacity={overview||index===i?1:.75}/>)}</g>
-            :<g key={key}>
-              <polygon points={[...to.map((v,i)=>`${x(i)},${y(v)}`),...from.map((v,i)=>`${x(i)},${y(v)}`).reverse()].join(' ')}
-                fill={overview?'url(#'+areaId+')':color} fillOpacity={overview?1:.5}/>
-              <polyline points={to.map((v,i)=>`${x(i)},${y(v)}`).join(' ')}
-                fill="none" stroke={color} strokeWidth={2} vectorEffect="non-scaling-stroke"/>
-            </g>
+            :<g key={key}>{segments(values).map(run=><g key={run[0]}>
+              {run.length===1?<circle cx={x(run[0])} cy={y(to[run[0]])} r="2.5" fill={color}/>:<>
+                <polygon points={[...run.map(i=>`${x(i)},${y(to[i])}`),...run.map(i=>`${x(i)},${y(from[i])}`).reverse()].join(' ')}
+                  fill={overview?'url(#'+areaId+')':color} fillOpacity={overview?1:.5}/>
+                <polyline points={run.map(i=>`${x(i)},${y(to[i])}`).join(' ')}
+                  fill="none" stroke={color} strokeWidth={2} vectorEffect="non-scaling-stroke"/>
+              </>}
+            </g>)}</g>
           )}
           <line className="analytics-marker" x1={x(index)} x2={x(index)} y1={0} y2={H} stroke="#e8effa" strokeOpacity={.65} vectorEffect="non-scaling-stroke"/>
         </svg>
-        {!peak&&<span className="analytics-no-data">{t('No activity in this period','За цей період немає активності')}</span>}
+        {!peak&&formatTick===number&&<span className="analytics-no-data">{t('No activity in this period','За цей період немає активності')}</span>}
       </div>
       <div className="analytics-dates" aria-hidden="true">{(overview&&n===30?[0,7,14,21,29]:[0,Math.round((n-1)/2),n-1]).map(i=><span key={i}>{dateLabel(days[i].day)}</span>)}</div>
     </div>
     <div className="analytics-readout">
-      <div><time dateTime={picked}>{dateLabel(picked,true)}</time><strong>{number(totals[index])}</strong></div>
+      <div><time dateTime={picked}>{dateLabel(picked,true)}</time><strong>{formatValue(sumAt)}</strong></div>
       <ul>{series.map((s,i)=><li key={s.key}><span className="analytics-dot" style={{background:colors[i%colors.length]}}/>
-        {s.label}<b>{number(s.values[index])}</b></li>)}</ul>
+        {s.label}<b>{formatValue(s.values[index])}</b></li>)}</ul>
     </div>
   </>
 }
@@ -121,7 +135,7 @@ export function StoreCharts({days,active7,active30}:{days:AnalyticsDay[];active7
   const players=group==='version'
     ?versions(shown.map(d=>Object.fromEntries(d.active.map(v=>[v.version===null?'unknown':String(v.version),v.players]))))
     :[{key:'unique',label:t('Unique players','Унікальні гравці'),values:shown.map(d=>d.active.reduce((sum,v)=>sum+v.players,0))}]
-  const downloadTotal=downloads.reduce((sum,s)=>sum+s.values.reduce((a,b)=>a+b,0),0)
+  const downloadTotal=downloads.reduce((sum,s)=>sum+s.values.reduce<number>((a,b)=>a+(b??0),0),0)
   const dailyDownloads=t('Daily downloads','Завантаження за день')
   const weeklyPlayers=t('Weekly active players','Активні гравці за тиждень')
   return <div className="analytics-timeseries">

@@ -15,7 +15,7 @@ games = [
     dict(game='microcity', title='microcity', installs=241, updates=28, active_players=132),
     dict(game='arduventure', title='Arduventure', installs=89, updates=18, active_players=42),
 ]
-mode = dict(status=200, empty=False, zero=False, catalog=True, user=True)
+mode = dict(status=200, empty=False, zero=False, catalog=True, user=True, timed=False)
 pending, reads, errors = [], [], []
 
 
@@ -26,9 +26,16 @@ def overview(period):
     rows = [] if mode['empty'] else games
     if mode['zero']:
         rows = [dict(game='grant', title='grant', installs=0, updates=0, active_players=0)]
+    if mode['timed']:
+        for i,d in enumerate(days):
+            d.update(play_minutes=i*7 if i!=1 else 0,timed_sessions=int(i!=1))
+        rows = [dict(g,play_minutes=minutes,timed_sessions=count) for g,minutes,count in
+                zip(rows,[285,0,124,0],[4,1,3,0])]
     return dict(days=days, games=rows, installs=sum(g['installs'] for g in rows),
                 updates=sum(g['updates'] for g in rows),
-                active_players=(248 if period == 30 else 91) if rows and not mode['zero'] else 0)
+                active_players=(248 if period == 30 else 91) if rows and not mode['zero'] else 0,
+                **(dict(play_minutes=sum(g['play_minutes'] for g in rows),
+                        timed_sessions=sum(g['timed_sessions'] for g in rows)) if mode['timed'] else {}))
 
 
 def route(r):
@@ -51,7 +58,14 @@ def route(r):
             r.fulfill(status=mode['status'], json=dict(overview=overview(reads[-1])))
     elif url == base+'/api/v1/id/store-analytics':
         assert r.request.post_data_json == dict(game='microcity')
-        r.fulfill(json={'storeAnalytics': [dict(game='microcity', installs=5, updates=2, active7=3, active30=4)]})
+        g = dict(game='microcity', installs=5, updates=2, active7=3, active30=4)
+        if mode['timed']:
+            g.update(play_minutes=124,timed_sessions=3,versions=[
+                dict(version=0x010100,installs=5,updates=2,plays=2,completed=2,avg_seconds=123,
+                     timed_sessions=3,play_minutes=124),
+                dict(version=0x010000,installs=0,updates=0,plays=0,completed=0,avg_seconds=None,
+                     timed_sessions=1,play_minutes=0)])
+        r.fulfill(json={'storeAnalytics': [g]})
     elif url == 'https://ostapyrih.github.io/Arclet-Store/catalog.json':
         r.fulfill(status=200 if mode['catalog'] else 503, headers={'access-control-allow-origin': '*'},
                   json=dict(games=[dict(id='microcity', name={'en': 'MicroCity'}, icon_base64=icon)]))
@@ -71,7 +85,7 @@ with sync_playwright() as pw:
     expect(nav.get_by_role('link', name='Analytics')).to_have_attribute('aria-current', 'page')
     expect(nav.get_by_role('link')).to_have_count(4)
     expect(page.locator('.overall-icon svg')).to_have_count(1)
-    expect(page.locator('.overall-totals dd:first-of-type')).to_have_text(['633', '161', '248'])
+    expect(page.locator('.overall-totals dd:first-of-type')).to_have_text(['633', '161', '248', '—'])
     expect(page.locator('.overall-controls>span')).to_contain_text('Nov 17 – Dec 16 · UTC')
     rows = page.locator('.overall-row')
     expect(rows.first).to_contain_text('MicroCity')
@@ -107,13 +121,14 @@ with sync_playwright() as pw:
     expect(first).to_have_attribute('aria-valuemax', '30')
     page.get_by_role('button', name='7 days').click()
     expect(first).to_have_attribute('aria-valuemax', '7')
-    expect(page.locator('.overall-totals dd:first-of-type').last).to_have_text('91')
+    expect(page.locator('.overall-totals dd:first-of-type').nth(2)).to_have_text('91')
     expect(page.locator('.overall-controls>span')).to_contain_text('Dec 10 – Dec 16')
     assert reads == [30, 7, 30, 7]
     expect(rows.first).to_contain_text('Tiny Dungeon')
     rows.filter(has_text='MicroCity').click()
     expect(page).to_have_url(base+'/developer/games/microcity/?view=analytics')
-    expect(page.locator('.usage-grid')).to_be_visible()
+    expect(page.locator('.game-play-time dd')).to_have_text(['—','—'])
+    expect(page.locator('.usage-grid:not(.game-play-time)')).to_be_visible()
     mode.update(status=503, catalog=False)
     page.goto(base+'/developer/usage/')
     expect(page.get_by_role('alert')).to_contain_text('Could not load analytics')
@@ -132,10 +147,50 @@ with sync_playwright() as pw:
     for width in (320, 360, 390, 430, 768, 1280):
         page.set_viewport_size(dict(width=width, height=900))
         assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), width
-        assert page.locator('.overall-totals dd:first-of-type').evaluate_all(
-            'items=>new Set(items.map(item=>item.getBoundingClientRect().top)).size === 1'), width
+        metric_tops = page.locator('.overall-totals dd:first-of-type').evaluate_all(
+            'items=>items.map(item=>item.getBoundingClientRect().top)')
+        assert sorted(metric_tops) == metric_tops
+        assert len(set(metric_tops)) == (2 if width <= 730 else 1), width
         if width == 320 and os.getenv('ARCLET_ANALYTICS_SCREENSHOTS'):
             page.screenshot(path='/tmp/arclet-analytics-uk.png', full_page=True)
+    # Approved layout with a backend that reports durations.
+    mode.update(timed=True,catalog=True)
+    page.evaluate("localStorage.setItem('arclet-language','en')")
+    page.reload()
+    activity = page.get_by_role('group', name='Activity chart')
+    expect(activity.get_by_role('button',name='Play time')).to_have_attribute('aria-pressed','true')
+    expect(page.locator('.play-time-total dd').first).to_have_text('6h 49m')
+    expect(page.get_by_text('By sync date (UTC)')).to_be_visible()
+    time_plot = page.get_by_role('slider', name='Play time over time')
+    time_plot.press('Home')
+    expect(time_plot).to_have_attribute('aria-valuetext', 'Nov 17, 2026, 0m, Reported play time: 0m')
+    time_plot.press('ArrowRight')
+    expect(time_plot).to_have_attribute('aria-valuetext', 'Nov 18, 2026, —, Reported play time: —')
+    activity.get_by_role('button', name='Active players').click()
+    expect(page.get_by_role('slider', name='Weekly active players')).to_be_visible()
+    activity.get_by_role('button', name='Play time').click()
+    page.get_by_role('combobox').click()
+    page.get_by_role('option', name='Sort: Play time ↓').click()
+    expect(rows.locator('strong')).to_have_text(['ArduBreakout','MicroCity','Tiny Dungeon','Arduventure'])
+    expect(rows.locator('.overall-number:nth-child(5)')).to_have_text(
+        ['4h 45m play time','2h 4m play time','0m play time','— play time'])
+    for width in (320,390,1280):
+        page.set_viewport_size(dict(width=width,height=920))
+        assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), width
+        if width in (390,1280) and os.getenv('ARCLET_ANALYTICS_SCREENSHOTS'):
+            page.mouse.move(0,0)
+            page.screenshot(path=f'/tmp/arclet-play-time-{width}.png',full_page=True)
+    rows.filter(has_text='MicroCity').click()
+    expect(page.locator('.game-play-time dd')).to_have_text(['2h 4m','41m'])
+    expect(page.locator('.svc-line').last).to_contain_text('Average synced session 0m')
+    page.go_back()
+    expect(page.get_by_role('slider',name='Play time over time')).to_be_visible()
+    # No supported sessions: game counts remain valid, time chart has an honest empty state.
+    mode.update(timed=False)
+    page.reload()
+    activity.get_by_role('button',name='Play time').click()
+    expect(page.get_by_text('No synced play time for this period.')).to_be_visible()
+    expect(page.get_by_role('slider',name='Play time over time')).to_have_count(0)
     mode.update(user=False)
     page.reload()
     expect(page.locator('input[name=nick]')).to_be_visible()

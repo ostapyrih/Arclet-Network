@@ -81,18 +81,25 @@ func TestStoreAnalyticsOverview(t *testing.T) {
 			t.Fatalf("invalid period %d: %v", n, err)
 		}
 	}
+	type playTotals struct {
+		Minutes  int `json:"play_minutes"`
+		Sessions int `json:"timed_sessions"`
+	}
 	type game struct {
+		playTotals
 		Game, Title       string
 		Installs, Updates int
 		Active            int `json:"active_players"`
 	}
 	type day struct {
+		playTotals
 		Date    string
 		Web     int `json:"web_installs"`
 		Console int `json:"console_installs"`
 		Active  int `json:"active_players_7d"`
 	}
 	type overview struct {
+		playTotals
 		Installs, Updates int
 		Active            int `json:"active_players"`
 		Days              []day
@@ -119,12 +126,12 @@ func TestStoreAnalyticsOverview(t *testing.T) {
 	}
 	week := get(web, 7)
 	if week.Installs != 17 || week.Updates != 14 || week.Active != 2 || len(week.Games) != 4 ||
-		week.Games[0] != (game{"ov-a", "Brick", 10, 6, 1}) || week.Games[1] != (game{"ov-b", "Brick", 6, 7, 2}) ||
-		week.Games[2] != (game{"ov-idle", "Idle", 0, 0, 0}) || week.Games[3] != (game{"ov-shared", "ov-shared", 1, 1, 0}) {
+		week.Games[0] != (game{playTotals{}, "ov-a", "Brick", 10, 6, 1}) || week.Games[1] != (game{playTotals{}, "ov-b", "Brick", 6, 7, 2}) ||
+		week.Games[2] != (game{playTotals{}, "ov-idle", "Idle", 0, 0, 0}) || week.Games[3] != (game{playTotals{}, "ov-shared", "ov-shared", 1, 1, 0}) {
 		t.Fatalf("weekly totals, titles or scope: %+v", week)
 	}
-	if week.Days[0] != (day{week.Days[0].Date, 4, 2, 3}) || week.Days[1] != (day{week.Days[1].Date, 0, 0, 2}) ||
-		week.Days[6] != (day{week.Days[6].Date, 4, 7, 2}) {
+	if week.Days[0] != (day{playTotals{}, week.Days[0].Date, 4, 2, 3}) || week.Days[1] != (day{playTotals{}, week.Days[1].Date, 0, 0, 2}) ||
+		week.Days[6] != (day{playTotals{}, week.Days[6].Date, 4, 7, 2}) {
 		t.Fatalf("daily split or rolling deduplication: %+v", week.Days)
 	}
 	month := get(web, 30)

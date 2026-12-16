@@ -68,3 +68,35 @@ storage and the target board's image slot may impose lower limits.
 Run python3 tests/java_import.py /path/to/test.jar against disposable
 local Compose. It uses Chromium, a test MIDlet with automatic and custom
 screens, and moves the expiry of its own test job into the past.
+
+## Closed play sessions
+
+Apply migration 032 and update the API before enabling reports in firmware.
+A console's authenticated `sync` with `action: "home"`, and its `social`
+actions `play` and `status`, return `playScope`. This is an opaque 32-character
+lowercase hex value for the current linked profile, not a credential. It
+survives session token renewal. Detaching and re-pairing creates a new scope.
+Entering or leaving invisible/offline presence rotates the account's scopes
+on **all** consoles; while hidden, the API returns `"off"`. Never collect
+while opted out or transfer a journal from one scope to another.
+
+After confirming the current scope, a normal HOME sync may carry one
+optional `play` object for a closed game session, including after a reset:
+
+```json
+{"game":"metro","version":256,"session":"5f01b22378ee4483a3b3293123bff71a","scope":"2c318470704540c7880281f571606299","minutes":0}
+```
+
+Generate a fresh random 128-bit session ID at launch. Version is a packed
+24-bit integer; minutes is a count of **completed** minutes (0–65535).
+Only HTTP 200 with a `playAck` equal to that session ID confirms persistence.
+Retry the same ID after a lost response, not a fresh ID. The server keeps
+the largest count per account, installation and session. The original game,
+version, scope and UTC day of first successful upload cannot be changed by
+retries. A stale scope receives no ACK and does not block normal sync.
+
+The developer overview, its days and games, and project metrics, days and
+versions expose only aggregate `play_minutes` and `timed_sessions`. Zero
+sessions means no timing data; zero minutes with one session is a valid
+short play. No client wall clock, estimated start time or old activity
+seconds are used. Launch and active-player metrics are unchanged.

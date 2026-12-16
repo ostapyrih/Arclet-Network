@@ -6,12 +6,12 @@ from playwright.sync_api import sync_playwright, expect
 
 web = Path(__file__).resolve().parents[1] / 'web'
 origin = 'https://arclet.test'
-owner = dict(number=12, name='Breadboard Mono', owner=True, online=True, firmware='0.1.34', free=872*1024,
+owner = dict(number=12, name='Breadboard Mono', owner=True, serial='ARC-7C4M-2F9A-32KV', online=True, firmware='0.1.34', free=872*1024,
              games=dict(microcity=65792, ardubreakout=257, arduventure=65538),
              titles=dict(microcity='MicroCity', ardubreakout='ArduBreakout', arduventure='Arduventure'),
              queue=[dict(id=4, operation='update', state='running', game='microcity', nick='ostap', detail='download'),
                     dict(id=5, operation='install', state='pending', game='tiny', title='Tiny Dungeon', nick='player', detail='')])
-player = dict(number=27, name='Тестова консоль', owner=False, online=False, firmware='0.1.30',
+player = dict(number=27, name='Тестова консоль', owner=False, serial='ARC-ABCD-EFGH-JKLM', online=False, firmware='0.1.30',
               free=0, games={'tetris':256}, queue=[dict(id=8, operation='remove', state='pending',
               game='other', nick='ostap', detail='')])
 devices = [owner, player]
@@ -43,13 +43,17 @@ def handle(route):
 
 
 with sync_playwright() as pw:
-    browser = pw.chromium.launch(executable_path=os.getenv('CHROMIUM', '/usr/bin/chromium'))
+    browser = pw.chromium.launch(executable_path=os.getenv('CHROMIUM','/usr/bin/chromium'),
+        args=['--no-sandbox','--disable-gpu','--no-zygote','--single-process'])
     p = browser.new_page(viewport=dict(width=1240, height=920))
     p.set_default_timeout(3000)
     errors = []
     p.on('pageerror', lambda e: errors.append(str(e)))
     p.route('**/*', handle)
     p.add_init_script("localStorage.setItem('arclet-language','uk')")
+    p.add_init_script("""Object.defineProperty(navigator,'clipboard',{value:{
+        async writeText(value){if(window.denyCopy)throw Error('denied'); window.copiedSerial=value}
+      }});""")
     p.goto(origin+'/id/')
     def button(name):
         return p.get_by_role('button', name=name, exact=True)
@@ -72,6 +76,16 @@ with sync_playwright() as pw:
     snapshot('mobile')
     for w in [320,360,375,390,730,731,1240]:
         fit(w)
+    serial_copy=button('Скопіювати серійний номер')
+    expect(p.locator('.console-serial code')).to_have_text(owner['serial'])
+    assert serial_copy.bounding_box()['height'] >= 44
+    serial_copy.press('Enter')
+    assert p.evaluate('window.copiedSerial') == owner['serial']
+    expect(p.locator('.serial-status')).to_have_text('Скопійовано')
+    p.evaluate('window.denyCopy=true')
+    serial_copy.click()
+    expect(p.locator('.serial-status')).to_contain_text('Не вдалося скопіювати')
+    expect(p.locator('.console-serial code')).to_be_visible()
     p.get_by_label('Меню акаунта').click()
     expect(p.locator('.arc-header .arc-actions a[href="/profile/"]')).to_be_visible()
     expect(p.locator('.arc-header a[href="/developer/"]')).to_be_visible()
@@ -102,6 +116,8 @@ with sync_playwright() as pw:
     p.locator('.device').last.click()
     expect(p.locator('.hero h2')).to_have_text(player['name'])
     expect(p.locator('.hero')).to_contain_text('Офлайн')
+    expect(p.get_by_text(player['serial'],exact=True)).to_have_count(0)
+    expect(serial_copy).to_have_count(0)
     expect(p.locator('.hero .arc-actions')).to_have_count(0)
     expect(button('Підтвердити')).to_have_count(0)
     expect(p.get_by_role('searchbox')).to_have_value('')
@@ -127,6 +143,15 @@ with sync_playwright() as pw:
     expect(p.locator('.game-upload')).not_to_be_visible()
     p.reload()
     expect(p.locator('.hero h2')).to_have_text(owner['name'])
+    real_serial=owner.pop('serial')
+    p.reload()
+    expect(p.locator('.hero h2')).to_have_text(owner['name'])
+    expect(serial_copy).to_have_count(0)
+    owner['serial']='00:11:22:33:44:55'
+    p.reload()
+    expect(p.locator('.hero h2')).to_have_text(owner['name'])
+    expect(serial_copy).to_have_count(0)
+    owner['serial']=real_serial
     failed = True
     p.reload()
     expect(button('Спробувати знову')).to_be_visible()

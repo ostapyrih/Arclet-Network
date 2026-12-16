@@ -22,10 +22,12 @@ func companion(ctx context.Context, tx *sql.Tx, uid int64, device []byte, op str
  (SELECT coalesce(json_agg(item),'[]') FROM (SELECT `+commandFields+` item FROM commands q JOIN accounts a ON a.id=q.requester
  WHERE q.device=c.device AND (owner_id=$1 OR requester=$1)
  ORDER BY state IN ('pending','queued','running') DESC,q.id DESC LIMIT 50) recent)
- ) ORDER BY number),'[]') FROM consoles c JOIN profile_links USING(device) WHERE account_id=$1`, uid).Scan(&out.Devices)
+ )::jsonb || CASE WHEN owner_id=$1 AND c.serial IS NOT NULL
+ THEN jsonb_build_object('serial',c.serial) ELSE '{}'::jsonb END ORDER BY number),'[]') FROM consoles c JOIN profile_links USING(device) WHERE account_id=$1`, uid).Scan(&out.Devices)
 	}
 	// Serialize claims, acknowledgements and decisions on the same console.
 	var owner int64
+	var needsSerial bool
 	if device == nil {
 		if err := tx.QueryRowContext(ctx, `SELECT device,owner_id FROM consoles JOIN profile_links USING(device)
  WHERE number=$1 AND account_id=$2 FOR UPDATE OF consoles`, in.Console, uid).Scan(&device, &owner); err != nil {
@@ -35,7 +37,7 @@ func companion(ctx context.Context, tx *sql.Tx, uid int64, device []byte, op str
 		if op != "package" && op != "sync" && op != "pending" && op != "accept" && op != "reject" && op != "console-name" {
 			return errDenied
 		}
-		if err := tx.QueryRowContext(ctx, "SELECT owner_id FROM consoles WHERE device=$1 FOR UPDATE", device).Scan(&owner); err != nil {
+		if err := tx.QueryRowContext(ctx, "SELECT owner_id,serial IS NULL FROM consoles WHERE device=$1 FOR UPDATE", device).Scan(&owner, &needsSerial); err != nil {
 			return err
 		}
 	}
@@ -123,6 +125,16 @@ func companion(ctx context.Context, tx *sql.Tx, uid int64, device []byte, op str
   game_titles=coalesce((SELECT jsonb_object_agg(key,value) FROM jsonb_each(game_titles) WHERE $4::jsonb ? key),'{}') || $5::jsonb
   WHERE device=$1`, device, in.Firmware, in.Free, string(games), string(names)); err != nil {
 			return err
+		}
+		if needsSerial && uid == owner && in.Action == "home" {
+			if key := serialKey(); key != nil {
+				if serial := deviceSerial(key, in.FactoryMAC); serial == "" {
+					out.NeedsFactorySerial = true
+				} else if _, err = tx.ExecContext(ctx, `UPDATE consoles SET serial=$2
+ WHERE device=$1 AND serial IS NULL`, device, serial); err != nil {
+					return err
+				}
+			}
 		}
 		if in.Job > 0 {
 			if in.Outcome != "done" && in.Outcome != "failed" && in.Outcome != "running" {

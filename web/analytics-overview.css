@@ -6,13 +6,13 @@ main:has(.analytics-overview){width:min(1196px,100%)}
 .analytics-overview .release-card{background:#191f27;border-color:var(--edge);border-radius:14px;padding:15px 16px}
 .analytics-overview .release-card h2{font-size:18px}
 .analytics-overview .release-card p{font-size:12px}
-.overall-controls,.overall-controls [role=group],.overall-legend,.overall-legend span,.overall-name{display:flex;align-items:center}
+.overall-controls,.overall-controls [role=group],.overall-toggle,.overall-legend,.overall-legend span,.overall-name{display:flex;align-items:center}
 .overall-controls{margin:19px 0 12px;gap:5px;justify-content:space-between;color:var(--muted)}
 .overall-controls>span{font:650 12px/1.5 ui-monospace,monospace;text-wrap:balance}
-.overall-controls [role=group]{flex:none;padding:3px;background:#14191f;border:1px solid var(--edge);border-radius:9px}
-.developer .overall-controls button:not(.link){padding:6px 10px;background:none;color:var(--muted);font-size:12px;border-radius:6px;line-height:1.35}
-.developer .overall-controls button[aria-pressed=true]:not(.link){background:#293728;color:#d4f5b5}
-.overall-totals,.overall-charts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:0 0 13px}
+.overall-controls [role=group],.overall-toggle{flex:none;padding:3px;background:#14191f;border:1px solid var(--edge);border-radius:9px}
+.developer :is(.overall-controls,.overall-toggle) button:not(.link){padding:6px 10px;background:none;color:var(--muted);font-size:12px;border-radius:6px;line-height:1.35}
+.developer :is(.overall-controls,.overall-toggle) button[aria-pressed=true]:not(.link){background:#293728;color:#d4f5b5}
+.overall-totals,.overall-charts{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin:0 0 13px}
 .overall-totals dt{color:#c3ccda;font-weight:700;font-size:14px}
 .overall-totals dd{margin:0;color:var(--muted);font-size:12px}
 .overall-totals dd:first-of-type{font-size:32px;font-weight:750;line-height:1.2;letter-spacing:-.05em;margin:2px 0;color:#f2f5f8}
@@ -41,7 +41,7 @@ main:has(.analytics-overview){width:min(1196px,100%)}
   padding:0;border:0;background:transparent;font-size:12px;color:var(--muted);font-weight:500}
 .overall-games button.overall-sort svg{display:none}
 .overall-games button.overall-sort:hover span{text-decoration:underline}
-.overall-columns,.analytics-overview .overall-row{display:grid;align-items:center;grid-template-columns:minmax(0,1.8fr) repeat(3,minmax(0,1fr)) 26px;gap:8px;
+.overall-columns,.analytics-overview .overall-row{display:grid;align-items:center;grid-template-columns:minmax(0,1.8fr) repeat(4,minmax(0,1fr)) 26px;gap:8px;
   min-height:44px;text-align:right;font-size:14px;color:#f2f5f8;text-decoration:none;border-top:1px solid var(--edge);padding:7px 0}
 .overall-columns{min-height:0;border:none;font-size:11px;color:var(--muted)}
 .overall-columns span:first-child,.overall-name{text-align:left}
@@ -66,10 +66,10 @@ main:has(.analytics-overview){width:min(1196px,100%)}
  .analytics-overview>header p{font-size:12px}
  .overall-controls{margin:12px 0 9px}
  .overall-controls>span{font-size:10px}
- .developer .overall-controls button:not(.link){padding:7px;font-size:11px;min-height:36px}
- .overall-totals{gap:0 6px;margin-bottom:10px}
+ .developer :is(.overall-controls,.overall-toggle) button:not(.link){padding:7px;font-size:11px;min-height:36px}
+ .overall-totals{grid-template-columns:repeat(2,minmax(0,1fr));gap:7px;margin-bottom:10px}
  @supports(grid-template-rows:subgrid){
-  .overall-totals>.release-card{display:grid;grid-row:span 3;grid-template-rows:subgrid}
+  .overall-totals>.release-card{display:grid;grid-row:span 3;grid-template-rows:subgrid;row-gap:0}
  }
  .analytics-overview .release-card{padding:10px;border-radius:11px}
  .analytics-overview .overall-totals .release-card{padding:8px 7px}
@@ -85,9 +85,9 @@ main:has(.analytics-overview){width:min(1196px,100%)}
  .overall-games header{margin-bottom:5px}
  .overall-games header p{grid-column:1/-1;margin-top:1px}
  .developer .overall-games button.overall-sort:not(.link){grid-row:1;min-height:30px;font-size:10.5px}
- .analytics-overview .overall-row{grid-template-columns:repeat(3,minmax(0,1fr)) 15px;gap:5px;text-align:left;font-size:12px}
- .overall-name{grid-column:1/4;gap:8px}
- .overall-row>svg{grid-area:1/4/3/5}
+ .analytics-overview .overall-row{grid-template-columns:repeat(4,minmax(0,1fr)) 15px;gap:5px;text-align:left;font-size:12px}
+ .overall-name{grid-column:1/5;gap:8px}
+ .overall-row>svg{grid-area:1/5/3/6}
  .overall-icon{width:21px;height:21px}
  .overall-icon .game-icon{width:15px;height:15px}
  .overall-number small{position:static;clip-path:none;color:var(--muted);font-size:10px}
@@ -98,4 +98,22 @@ main:has(.analytics-overview){width:min(1196px,100%)}
  .overall-charts .analytics-dates:has(span:nth-child(5)) span:nth-child(even){display:none}
  .overall-totals dt{font-size:10px}
  .overall-number small{font-size:9px}
+}
+
+.analytics-overview .play-time-total{background:#1e281e;border-color:#53684b}
+.analytics-overview .play-time-total dd:first-of-type{color:#bdfb73}
+.overall-activity-head{display:grid;grid-template-columns:minmax(0,1fr) max-content;align-items:start;gap:7px}
+.overall-toggle{max-width:100%;margin-left:auto}
+.developer .overall-toggle button:not(.link){min-height:44px;padding:4px 8px;white-space:normal}
+.overall-legend:has(small){justify-content:space-between;gap:8px;flex-wrap:wrap}
+.overall-legend small{font-size:inherit}
+.overall-charts p.overall-no-time{display:grid;place-items:center;min-height:130px;text-align:center;padding:12px}
+.developer .game-play-time{margin-block:0 14px}
+@media(max-width:730px){
+ .overall-number small{display:block;width:auto;height:auto;overflow:visible}
+ .developer .overall-toggle button:not(.link){padding-inline:6px;font-size:10.5px}
+}
+@media(max-width:370px){
+ .overall-activity-head{display:grid;grid-template-columns:minmax(0,1fr)}
+ .overall-toggle{margin-left:0;width:max-content}
 }

@@ -164,3 +164,16 @@
 @media(max-width:340px){
  .arc-header:has(.arc-account-nick) .site-nav a{font-size:11px}
 }
+.consoles .console-serial{display:flex;align-items:center;flex-wrap:wrap;gap:0 6px;color:var(--muted);font-size:12px;margin:2px 0 0}
+.consoles .console-serial code{border:0;background:#11151b;color:var(--ink);border-radius:6px;max-width:100%;width:auto;
+ margin:0;padding:4px 6px;font:600 11px/1.35 ui-monospace,monospace}
+.consoles .console-serial button.b{display:inline-flex;align-items:center;gap:4px;min-width:44px;min-height:44px;padding:3px 6px;
+ color:var(--ink);font-size:11px}
+.consoles .console-serial button.b:is(:hover,:focus-visible){color:var(--lime);border-color:#455d43}
+.consoles .console-serial button svg{width:14px;flex:none}
+.consoles .serial-status{flex-basis:100%}
+.consoles .serial-status:empty{height:0}
+@media(max-width:730px){
+ .consoles .hero:has(.console-serial) :is(.cardHead,.heroMain){align-items:flex-start}
+ .consoles .console-serial>span:first-child{flex-basis:100%}
+}

@@ -33,6 +33,7 @@ var errDenied = errors.New("invalid credentials")
 var errConflict = errors.New("profile conflict")
 
 type request struct {
+	Play                                       *playReport
 	Period                                     int
 	Limit                                      int
 	Public, Late                               bool
@@ -58,6 +59,8 @@ type request struct {
 	Ticket                                     string
 	Code                                       string
 	Token                                      string
+
+	FactoryMAC string `json:"factoryMac"`
 }
 type result struct {
 	private        bool
@@ -67,6 +70,8 @@ type result struct {
 	config         *sessionConfig
 	Developer      json.RawMessage `json:"developer,omitempty"`
 	Reviewer       bool            `json:"reviewer,omitempty"`
+	PlayScope      string          `json:"playScope,omitempty"`
+	PlayAck        string          `json:"playAck,omitempty"`
 	Usage          []gameUsage     `json:"usage,omitempty"`
 	StoreAnalytics []storeMetrics  `json:"storeAnalytics,omitempty"`
 	Overview       json.RawMessage `json:"overview,omitempty"`
@@ -91,6 +96,8 @@ type result struct {
 	MatchHost      string          `json:"matchHost,omitempty"`
 	Owner          bool            `json:"owner"`
 	Error          string          `json:"error,omitempty"`
+
+	NeedsFactorySerial bool `json:"needsFactorySerial,omitempty"`
 }
 
 func digest(value string) []byte {
@@ -314,9 +321,18 @@ func action(ctx context.Context, tx *sql.Tx, op string, in request, out *result)
 				}
 			}
 			if op == "social" {
-				return social(ctx, tx, uid, in, out)
+				if err := social(ctx, tx, uid, in, out); err != nil {
+					return err
+				}
+				if slot.Valid && (in.Action == "status" || in.Action == "play") {
+					return syncPlayTime(ctx, tx, uid, device, in, out)
+				}
+				return nil
 			}
 			if op == "sync" && slot.Valid && in.Action == "home" {
+				if err := syncPlayTime(ctx, tx, uid, device, in, out); err != nil {
+					return err
+				}
 				if err := heartbeat(ctx, tx, uid, true, out); err != nil {
 					return err
 				}

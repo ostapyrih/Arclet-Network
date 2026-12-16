@@ -30,17 +30,38 @@ function Handheld(){
   <rect x="2" y="5" width="20" height="14" rx="3"/><path d="M5 12h4m-2-2v4m10-4h1v1h-1zm2 3h1v1h-1zM10 9h5v6h-5z"/>
  </svg></span>
 }
+function ConsoleSerial({serial}:{serial:string}){
+ const [copy,setCopy]=useState<'idle'|'done'|'error'>('idle')
+ const label=t('Copy serial number','Скопіювати серійний номер')
+ return <div className="console-serial">
+  <span>{t('Serial number','Серійний номер')}</span>
+  <code>{serial}</code>
+  <button type="button" className="b" aria-label={label} title={label} onClick={async()=>{
+   try{await navigator.clipboard.writeText(serial);setCopy('done')}
+   catch{setCopy('error')}
+  }}>
+   <svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.25">
+    <rect x="5" y="5" width="8" height="8" rx="1"/><path d="M3 10V4a1 1 0 0 1 1-1h6"/>
+   </svg>
+   {t('Copy','Копіювати')}
+  </button>
+  <span className="serial-status" role="status">{copy==='done'?t('Copied','Скопійовано'):copy==='error'?
+    t('Could not copy. Select the serial number to copy it.','Не вдалося скопіювати. Виділіть серійний номер і скопіюйте його.'):''}</span>
+ </div>
+}
 function ConsoleCard({device:d,send,busy}:{device:Device}&Pick<Controls,'send'|'busy'>){
  const [draft,setDraft]=useState<string>()
  const name=draft?.trim()||''
  const limitId=useId()
  const bytes=utf8Bytes(name)
  const valid=name.length>0&&bytes<=48&&name!==consoleLabel(d)
+ const serial=d.owner&&typeof d.serial==='string'&&/^ARC-[A-Z0-9]{4}(?:-[A-Z0-9]{4}){2}$/.test(d.serial)?d.serial:undefined
  return <section className="card hero">
   <div className="cardHead">
    <div className="heroMain"><Handheld/><div>
     <div className="titleline"><h2>{consoleLabel(d)}</h2><span className={d.online?'online':'offline'}>{status(d)}</span></div>
     <p className="sub">{t('Console #','Консоль №')}{d.number} · {role(d)}</p>
+    {serial&&<ConsoleSerial key={serial} serial={serial}/>}
    </div></div>
    {d.owner&&draft===undefined&&<Actions label={t('Console actions','Дії консолі')}>
     <button disabled={busy} onClick={()=>setDraft(consoleLabel(d))}>{t('Rename','Перейменувати')}</button>

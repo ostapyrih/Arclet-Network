@@ -8,13 +8,15 @@ import (
 )
 
 type storeMetrics struct {
-	Versions json.RawMessage `json:"versions,omitempty"`
-	Days     json.RawMessage `json:"days,omitempty"`
-	Game     string          `json:"game"`
-	Installs int64           `json:"installs"`
-	Updates  int64           `json:"updates"`
-	Active7  int64           `json:"active7"`
-	Active30 int64           `json:"active30"`
+	PlayMinutes   int64           `json:"play_minutes"`
+	TimedSessions int64           `json:"timed_sessions"`
+	Versions      json.RawMessage `json:"versions,omitempty"`
+	Days          json.RawMessage `json:"days,omitempty"`
+	Game          string          `json:"game"`
+	Installs      int64           `json:"installs"`
+	Updates       int64           `json:"updates"`
+	Active7       int64           `json:"active7"`
+	Active30      int64           `json:"active30"`
 }
 
 // Metrics access is account-scoped, not implied by tester or reviewer access.
@@ -28,7 +30,7 @@ func storeAnalytics(ctx context.Context, tx *sql.Tx, uid int64, in request, out 
 	}
 	today := time.Now().UTC().Truncate(24 * time.Hour)
 	start7, start30 := today.AddDate(0, 0, -6), today.AddDate(0, 0, -29)
-	rows, err := tx.QueryContext(ctx, `SELECT allowed.game,downloads.installs,downloads.updates,players.active7,players.active30
+	rows, err := tx.QueryContext(ctx, `SELECT allowed.game,downloads.installs,downloads.updates,players.active7,players.active30,timed.play_minutes,timed.timed_sessions
  FROM (`+storeAnalyticsGames+`) allowed
  CROSS JOIN LATERAL (
    SELECT coalesce(sum(installs),0) AS installs,coalesce(sum(updates),0) AS updates
@@ -38,6 +40,10 @@ func storeAnalytics(ctx context.Context, tx *sql.Tx, uid int64, in request, out 
    SELECT count(DISTINCT player) FILTER (WHERE created >= $4) AS active7,count(DISTINCT player) AS active30
    FROM activity WHERE game=allowed.game AND created >= $5
  ) players
+ CROSS JOIN LATERAL (
+   SELECT coalesce(sum(minutes),0) AS play_minutes,count(*) AS timed_sessions
+   FROM play_sessions WHERE game=allowed.game AND day >= $3::text::date AND day < $3::text::date+30
+ ) timed
  WHERE ($2='' OR allowed.game=$2) ORDER BY allowed.game`, uid, in.Game, start30.Format("2006-01-02"), start7, start30)
 	if err != nil {
 		return err
@@ -45,7 +51,7 @@ func storeAnalytics(ctx context.Context, tx *sql.Tx, uid int64, in request, out 
 	defer rows.Close()
 	for rows.Next() {
 		var g storeMetrics
-		if err := rows.Scan(&g.Game, &g.Installs, &g.Updates, &g.Active7, &g.Active30); err != nil {
+		if err := rows.Scan(&g.Game, &g.Installs, &g.Updates, &g.Active7, &g.Active30, &g.PlayMinutes, &g.TimedSessions); err != nil {
 			return err
 		}
 		out.StoreAnalytics = append(out.StoreAnalytics, g)
@@ -56,10 +62,13 @@ func storeAnalytics(ctx context.Context, tx *sql.Tx, uid int64, in request, out 
 	if in.Game != "" && len(out.StoreAnalytics) == 1 {
 		var b []byte
 		err = tx.QueryRowContext(ctx, `SELECT coalesce(json_agg(t ORDER BY t.version DESC),'[]') FROM (
- SELECT coalesce(a.version,d.version) version,coalesce(plays,0) plays,coalesce(completed,0) completed,avg_seconds,
- coalesce(installs,0) installs,coalesce(updates,0) updates FROM
+ SELECT coalesce(a.version,d.version,p.version) version,coalesce(plays,0) plays,coalesce(completed,0) completed,avg_seconds,
+ coalesce(installs,0) installs,coalesce(updates,0) updates,
+ coalesce(play_minutes,0) play_minutes,coalesce(timed_sessions,0) timed_sessions FROM
  (SELECT version,count(*) plays,count(seconds) completed,round(avg(seconds)) avg_seconds FROM activity WHERE game=$1 AND created>=$2 AND version IS NOT NULL GROUP BY version) a
- FULL JOIN (SELECT version,sum(installs) installs,sum(updates) updates FROM console_downloads WHERE game=$1 AND day>=$3::text::date GROUP BY version) d USING(version)) t`, in.Game, start30, start30.Format("2006-01-02")).Scan(&b)
+ FULL JOIN (SELECT version,sum(installs) installs,sum(updates) updates FROM console_downloads WHERE game=$1 AND day>=$3::text::date GROUP BY version) d USING(version)
+ FULL JOIN (SELECT version,sum(minutes) play_minutes,count(*) timed_sessions FROM play_sessions
+  WHERE game=$1 AND day >= $3::text::date AND day < $3::text::date+30 GROUP BY version) p USING(version)) t`, in.Game, start30, start30.Format("2006-01-02")).Scan(&b)
 		if err != nil {
 			return err
 		}
@@ -94,13 +103,18 @@ WITH days AS (
 ), activity_series AS (
  SELECT day,json_agg(json_build_object('version',version,'players',players) ORDER BY version DESC NULLS LAST) AS players
  FROM weekly_versions GROUP BY day
+), time_series AS (
+ SELECT day,sum(minutes) AS play_minutes,count(*) AS timed_sessions FROM play_sessions
+ WHERE game=$1 AND day >= $2::date AND day < $2::date+30 GROUP BY day
 ), console_series AS (
  SELECT day,json_agg(json_build_object('version',version,'installs',installs,'updates',updates) ORDER BY version DESC) AS downloads
  FROM console_downloads WHERE game=$1 AND day >= $2::date AND day < $2::date+30 GROUP BY day
 )
 SELECT json_agg(json_build_object(
  'day',to_char(days.day,'YYYY-MM-DD'),'webInstalls',coalesce(w.installs,0),'webUpdates',coalesce(w.updates,0),
+ 'play_minutes',coalesce(t.play_minutes,0),'timed_sessions',coalesce(t.timed_sessions,0),
  'console',coalesce(c.downloads,'[]'::json),'active',coalesce(a.players,'[]'::json)
 ) ORDER BY days.day)
 FROM days LEFT JOIN store_downloads_daily w ON w.game=$1 AND w.day=days.day
- LEFT JOIN console_series c ON c.day=days.day LEFT JOIN activity_series a ON a.day=days.day`
+ LEFT JOIN console_series c ON c.day=days.day LEFT JOIN activity_series a ON a.day=days.day
+ LEFT JOIN time_series t ON t.day=days.day`

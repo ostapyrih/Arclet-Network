@@ -35,6 +35,10 @@ days AS (
  SELECT game,day,0,installs,updates
  FROM console_downloads JOIN allowed USING(game)
  WHERE day BETWEEN $2::date AND $3::date
+), timed AS (
+ SELECT game,day,sum(minutes) AS play_minutes,count(*) AS timed_sessions
+ FROM play_sessions JOIN allowed USING(game)
+ WHERE day BETWEEN $2::date AND $3::date GROUP BY game,day
 ), launches AS (
  SELECT DISTINCT game,player,(created AT TIME ZONE 'UTC')::date AS day
  FROM activity JOIN allowed USING(game)
@@ -47,18 +51,23 @@ days AS (
  GROUP BY day+i
 ), daily AS (
  SELECT to_char(day,'YYYY-MM-DD') AS date,coalesce(web,0) AS web_installs,
-  coalesce(console,0) AS console_installs,coalesce(active_players_7d,0) AS active_players_7d
+  coalesce(console,0) AS console_installs,coalesce(active_players_7d,0) AS active_players_7d,
+  coalesce(play_minutes,0) AS play_minutes,coalesce(timed_sessions,0) AS timed_sessions
  FROM days LEFT JOIN weekly USING(day)
  LEFT JOIN (SELECT day,sum(web) AS web,sum(console) AS console FROM downloads GROUP BY day) d USING(day)
+ LEFT JOIN (SELECT day,sum(play_minutes) AS play_minutes,sum(timed_sessions) AS timed_sessions FROM timed GROUP BY day) t USING(day)
 ), games AS (
  SELECT a.game,coalesce(nullif(p.title_en,''),nullif(p.title,''),a.game) AS title,
-  coalesce(d.installs,0) AS installs,coalesce(d.updates,0) AS updates,coalesce(l.active_players,0) AS active_players
+  coalesce(d.installs,0) AS installs,coalesce(d.updates,0) AS updates,coalesce(l.active_players,0) AS active_players,
+  coalesce(t.play_minutes,0) AS play_minutes,coalesce(t.timed_sessions,0) AS timed_sessions
  FROM allowed a LEFT JOIN developer_projects p ON p.game=a.game AND p.owner_id=$1
  LEFT JOIN (SELECT game,sum(web+console) AS installs,sum(updates) AS updates FROM downloads GROUP BY game) d ON d.game=a.game
  LEFT JOIN (SELECT game,count(DISTINCT player) AS active_players FROM launches WHERE day >= $2::date GROUP BY game) l ON l.game=a.game
+ LEFT JOIN (SELECT game,sum(play_minutes) AS play_minutes,sum(timed_sessions) AS timed_sessions FROM timed GROUP BY game) t ON t.game=a.game
 )
 SELECT json_build_object(
  'installs',coalesce(sum(installs),0),'updates',coalesce(sum(updates),0),
+ 'play_minutes',coalesce(sum(play_minutes),0),'timed_sessions',coalesce(sum(timed_sessions),0),
  'active_players',(SELECT count(DISTINCT player) FROM launches WHERE day >= $2::date),
  'days',(SELECT json_agg(daily ORDER BY date) FROM daily),
  'games',coalesce(json_agg(games ORDER BY title,game),'[]'::json)

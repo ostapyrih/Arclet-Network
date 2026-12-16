@@ -232,3 +232,32 @@ supported pin; existing builds and listing-only reviews remain usable.
 
 The record digest links metadata to exact build bytes, not compiler identity.
 The existing account, reviewer and Store signing controls still govern releases.
+
+## Private console serials
+
+Serials are optional. To enable them, provision a dedicated 32-byte random key
+as 64 hex characters (for example with `openssl rand -hex 32` in a secure
+operator shell). Set `ARCLET_DEVICE_SERIAL_KEY` in the API's secret environment
+via your deployment secret store, or in your server-only Compose `.env`
+with restrictive permissions. Do not copy it into chat, repo files, CI logs or
+build artifacts. Use the same key across API restarts and back it up separately
+from the database. Leave it unset to disable enrollment.
+
+For a linked physical ESP32/ESP32-S3 with no serial, an authenticated owner
+home-sync response asks firmware for the factory eFuse base MAC on its next
+normal home sync. It is not sent by built-in simulators, guests or firmware
+against an older API. Only the derived serial is stored; do not capture API
+request bodies in proxy or application logs. Only the owner sees the serial,
+in the authenticated Consoles API. It is not proof of hardware identity and
+cannot pair, claim, link, reset or authenticate a console.
+
+The v1 serial is a domain-separated HMAC-SHA256 truncated to 60 bits and
+represented in Crockford Base32 (`ARC-XXXX-XXXX-XXXX`). It is stable for the
+same eFuse value and deployment key even after a flash erase and relink.
+Multiple installation records can legitimately have the same serial; a rare
+60-bit collision is also possible. Serial matches never merge installations.
+Rotation, removal, or invalid configuration does not rewrite an existing
+serial. A new enrollment after rotation may show a different serial for the
+same hardware; keeping the original key is required for continuity across
+erases. Any future vendor-provisioned input should use a separate versioned
+domain so it cannot change the meaning of v1 serials.
