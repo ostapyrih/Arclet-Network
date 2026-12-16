@@ -1,3 +1,5 @@
+import {Actions} from './actions'
+import './profile-community.css'
 import {Dropzone} from './dropzone'
 import {Dropdown} from './dropdown'
 import {useEffect,useRef,useState} from 'react'
@@ -20,7 +22,8 @@ const stamp=(at:string)=>new Date(at).toLocaleString(language,{dateStyle:'short'
 async function api(action:string,nick='',text='',cursor=0):Promise<Page>{
  const r=await fetch('/api/v1/id/social',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,nick,text,cursor})})
  if(!r.ok)throw Error(r.status===409?t('A request already exists.','Такий запит уже існує.'):t('This profile or action is unavailable. Check the username and your session.','Цей профіль або дія недоступні. Перевірте ім’я користувача та свій сеанс.'))
- return {items:[],next:0,unread:0,...await r.json()}
+ const data=await r.json()
+ return {next:0,unread:0,...data,items:data.items??[]}
 }
 function Avatar({code}:{code:string}){
  const ref=useRef<HTMLCanvasElement>(null)
@@ -51,92 +54,80 @@ async function thumbnail(file:File){
  }
  return code
 }
-export function Social({me}:{me:string}){
- const [peer,choose]=useState(me)
- const [contacts,setContacts]=useState<Page>()
- const [page,setPage]=useState(0)
+
+const loading=t('Loading…','Завантаження…')
+const community=t('Community','Спільнота')
+const retry=t('Try again','Спробувати ще раз')
+const errText=(e:unknown)=>e instanceof Error?e.message:String(e)
+
+// Only poll visible pages. Ignore stale results after switching views or contacts.
+function usePage(action:string,nick:string,cursor:number,revision:number,period=0){
+ const [result,setResult]=useState<{page:Page,revision:number,cursor:number}>()
  const [error,warn]=useState('')
- const [revision,update]=useState(0)
- const refresh=()=>update(x=>x+1)
  useEffect(()=>{
-  let live=true
+  let live=true,running=false
+  warn('')
   async function load(){
+   if(document.hidden||running)return
+   running=true
    try{
-    const data=await api('contacts','', '',page)
-    if(live)setContacts(data)
-   }catch{if(live){setContacts(undefined);warn(t('Connection unavailable. Check your Arclet ID session.','Немає з’єднання. Перевірте сеанс Arclet ID.'))}}
+    const data=await api(action,nick,'',cursor)
+    if(live){setResult({page:data,revision,cursor});warn('')}
+   }catch(e){if(live){setResult(undefined);warn(errText(e))}}
+   finally{running=false}
   }
   load()
-  const timer=setInterval(load,10000)
-  return ()=>{live=false;clearInterval(timer)}
- },[page,revision])
- async function open(nick:string){
-  warn('')
-  try{const p=await api('profile',nick);choose(p.items[0].nick)}
-  catch(e){warn(String(e))}
-  }
-  return <div className="social">
-   <Profile key={peer} me={me} peer={peer} refresh={refresh} open={open} back={()=>choose(me)}/>
-   <section>
-    <h2>{labels.friend} {contacts?.unread?t(`· ${contacts.unread} new`,`· Нові: ${contacts.unread}`):''}</h2>
-   <form onSubmit={e=>{e.preventDefault();open(String(new FormData(e.currentTarget).get('nick')).trim())}}>
-    <input required name="nick" aria-label={t('Search by username','Пошук за іменем')} maxLength={20} placeholder={t('Exact username','Точне ім’я користувача')}/>
-    <button>{t('Find','Знайти')}</button>
-   </form>
-   {error&&<p role="alert">{error}</p>}
-   {contacts?.items.map(i=><button className="peer" key={i.nick} aria-pressed={peer===i.nick} onClick={()=>choose(i.nick)}>
-    @{i.nick} {i.unread? ' · '+i.unread:''}<small>{labels[i.status||i.state]}</small></button>)}
-   {contacts&&!contacts.items.length&&<p>{t('No contacts on this page.','На цій сторінці немає контактів.')}</p>}
-   {page>0&&<button className="link" onClick={()=>setPage(0)}>{t('First page','Перша сторінка')}</button>}
-   {!!contacts?.next&&<button onClick={()=>setPage(contacts.next)}>{t('Next','Далі')}</button>}
-  </section>
+  document.addEventListener('visibilitychange',load)
+  const timer=period?setInterval(load,period):undefined
+  return ()=>{live=false;clearInterval(timer);document.removeEventListener('visibilitychange',load)}
+ },[action,nick,cursor,revision,period])
+ const page=result?.cursor===cursor&&result.revision===revision?result.page:undefined
+ return {page,error}
+}
+function Pager({data,cursor,go,chat=false}:{data?:Page,cursor:number,go:(c:number)=>void,chat?:boolean}){
+ if(!cursor&&!data?.next)return null
+ return <div className="id-row">
+  {!!cursor&&<button className="id-btn" onClick={()=>go(0)}>{chat?t('Latest','Нові'):t('First page','Перша сторінка')}</button>}
+  {!!data?.next&&<button className="id-btn" onClick={()=>go(data.next)}>{chat?t('Older','Старіші'):t('Next','Далі')}</button>}
  </div>
 }
-function Profile({me,peer,refresh,open,back}:{me:string,peer:string,refresh:()=>void,open:(nick:string)=>void,back:()=>void}){
- const [p,set]=useState<Item>()
- const own=peer===me
- const [tab,view]=useState(own?'activity':'history')
- const [data,show]=useState<Page>()
- const [cursor,page]=useState(0)
- const [draft,type]=useState('')
- const [error,warn]=useState('')
+function Heading({profile=false}){
+ return <header><span>Arclet ID</span><h1>{profile?labels.self:community}</h1>
+  <p>{profile?t('Your avatar, game progress and achievements.','Твій аватар, ігровий прогрес і досягнення.'):t('Friends, requests and messages.','Друзі, запити та повідомлення.')}</p>
+ </header>
+}
+function Progress({awards=false}){
+ const [cursor,go]=useState(0)
+ const [revision,reload]=useState(0)
+ const [expanded,expand]=useState(false)
+ const {page,error}=usePage(awards?'awards':'activity','',cursor,revision)
+ return <section>
+  <h2>{awards?tabs.awards:t('Recent games','Нещодавні ігри')}</h2>
+  {error?<p role="alert">{error} <button className="id-btn" onClick={()=>reload(v=>v+1)}>{retry}</button></p>:!page?<p>{loading}</p>:
+   !page.items.length?<p>{awards?t('No achievements yet.','Досягнень ще немає.'):t('No game history yet.','Історії ігор ще немає.')}</p>:
+   page.items.slice(0,expanded?undefined:3).map((item,i)=><div className="id-row id-game" key={item.id}>
+    <span className="id-icon" aria-hidden="true">{awards?(i%2?'◆':'✦'):(item.title||item.game)[0].toUpperCase()}</span>
+    <div><strong>{awards?item.text:item.title||item.game}</strong><small>{awards?item.game:t('Launched','Запуск')}</small></div>
+    {item.at&&<time dateTime={item.at}>{stamp(item.at)}</time>}
+   </div>)}
+  {!expanded&&page&&(page.next>0||page.items.length>3)&&<button className="id-btn" onClick={()=>expand(true)}>{awards?t('All achievements','Усі досягнення'):t('Full history','Повна історія')} →</button>}
+  {expanded&&<Pager data={page} cursor={cursor} go={go}/>}
+ </section>
+}
+export function MyProfile({me}:{me:string}){
+ const [editing,edit]=useState(false)
  const [busy,lock]=useState(false)
+ const [error,warn]=useState('')
  const [avatarLoading,setAvatarLoading]=useState(false)
  const [avatarNote,setAvatarNote]=useState('')
  const avatarInFlight=useRef(false)
- const [revision,update]=useState(0)
- useEffect(()=>{
-  let live=true
-  async function load(){
-   if(document.hidden)return
-   try{
-    const profile=(await api('profile',peer)).items[0]
-    if(!live)return
-    set(profile)
-    if(profile.state!=='friend'&&(!own||tab==='history')){show(undefined);return}
-    const result=await api(tab,peer,'',cursor)
-    if(!live||document.hidden)return
-    show(result)
-    if(tab==='history'&&result.items.length&&result.unread){
-     await api('read',peer,'',result.items[0].id);refresh()
-    }
-   }catch(e){if(live){set(undefined);show(undefined);warn(String(e))}}
-  }
-  load()
-  const timer=setInterval(load,6000)
-  return ()=>{live=false;clearInterval(timer)}
- },[revision,cursor,tab,peer])
- async function act(action:string,text=''){
-  if(busy)return false
-  if(['remove','block'].includes(action)&&!confirm(labels[action]+' @'+peer+'?'))return false
-  lock(true);warn('')
-  try{
-   await api(action,peer,text)
-   if(action==='send'){type('');page(0)}
-   if(action==='report')warn(t('Report sent.','Скаргу надіслано.'))
-   update(x=>x+1);refresh()
-   return true
-  }catch(e){warn(String(e));return false}
+ const [revision,reload]=useState(0)
+ const {page,error:loadError}=usePage('profile',me,0,revision)
+ const p=page?.items[0]
+ async function act(action:string,text:string){
+  lock(true);warn('');setAvatarNote('')
+  try{await api(action,me,text);reload(x=>x+1);return true}
+  catch(e){warn(errText(e));return false}
   finally{lock(false)}
  }
  async function uploadAvatar(files:File[]){
@@ -153,50 +144,168 @@ function Profile({me,peer,refresh,open,back}:{me:string,peer:string,refresh:()=>
   }catch(e){warn(e instanceof Error?e.message:String(e));setAvatarNote('')}
   finally{avatarInFlight.current=false;setAvatarLoading(false)}
  }
- const actions:Record<string,string[]>={incoming:['accept','reject'],outgoing:['cancel'],none:['request'],blocked:['unblock'],friend:['remove']}
-  return <section>
-   {!own&&<button className="link" onClick={back}>← {labels.self}</button>}
-  {error&&<p role="alert">{error}</p>}
-  {p&&<>
-   <div className="person"><Avatar code={p.avatar}/><div><h2>@{p.nick}</h2>{labels[p.status||p.state]} {p.game}</div></div>
-   {own?<><label>{t('Status','Статус')}<Dropdown label={t('Status','Статус')} value={p.status} disabled={busy||avatarLoading} onChange={v=>void act('status',v)}
+
+ return <div className="id-space">
+  <Heading profile/>
+  <section className="id-hero">
+   {loadError?<p role="alert">{loadError} <button className="id-btn" onClick={()=>reload(x=>x+1)}>{retry}</button></p>:!p?<p>{loading}</p>:<>
+    <div className="id-row">
+     <Avatar code={p.avatar}/>
+     <div><h2>@{p.nick}</h2><small className={p.status==='online'?'id-online':''}>{labels[p.status]}</small></div>
+     <button className="id-btn" aria-expanded={editing} onClick={()=>edit(!editing)}>{editing?t('Done','Готово'):t('Edit profile','Редагувати профіль')}</button>
+    </div>
+    {error&&<p role="alert">{error}</p>}
+    {editing&&<div className="id-editor"><div><label>{t('Status','Статус')}<Dropdown label={t('Status','Статус')} value={p.status} disabled={busy||avatarLoading} onChange={v=>void act('status',v)}
     options={['online','away','dnd','invisible','offline'].map(value=>({value,label:labels[value]}))}/></label>
-   <div className="portraits">{[0,1,2,3,4,5].map(i=><button key={i} disabled={busy||avatarLoading} aria-label={`${t('Avatar','Аватар')} ${i+1}`} onClick={()=>act('avatar',String(i))}><Avatar code={String(i)}/></button>)}</div>
-   <div className="avatar-upload">
+   <div className="portraits">{[0,1,2,3,4,5].map(i=><button key={i} aria-pressed={p.avatar===String(i)} disabled={busy||avatarLoading} aria-label={`${t('Avatar','Аватар')} ${i+1}`} onClick={()=>act('avatar',String(i))}><Avatar code={String(i)}/></button>)}</div>
+   </div><div className="avatar-upload">
     <h3>{t('Custom avatar','Власний аватар')}</h3>
     <Dropzone className="account-drop" title={t('Drop an avatar here','Перетягніть аватар сюди')}
      hint={t('PNG, JPEG or WebP · up to 5 MiB','PNG, JPEG або WebP · до 5 МіБ')}
      accept="image/png,image/jpeg,image/webp" actionLabel={t('Choose avatar','Вибрати аватар')}
      busy={busy||avatarLoading} onFiles={files=>void uploadAvatar(files)}/>
     <p className="file-upload-state" role="status">{avatarNote}</p>
-   </div></>:<>
-   {actions[p.state]?.map(a=><button key={a} className={a==='remove'?'link':''} disabled={busy} onClick={()=>act(a)}>{labels[a]}</button>)}
+   </div>
+    </div>}
    </>}
-   {(own||p.state==='friend')&&<>
-    <nav>{(own?['activity','awards']:['history','contacts','activity']).map(key=>
-     <button className="link" key={key} aria-pressed={tab===key} onClick={()=>{view(key);page(0);show(undefined);update(x=>x+1)}}>{tabs[key]}</button>)}</nav>
-    {tab==='history'&&!own?<><div className="conversation">
-     {data?.items.slice().reverse().map(m=><div key={m.id} className={m.nick===me?'bubble mine':'bubble'}>
-      {m.game?`${t('🎮 Game invitation','🎮 Запрошення до гри')} · ${m.game}`:m.text}
-      {m.game&&m.text&&<code>{m.text}</code>}<small>{stamp(m.at)}</small></div>)}
+  </section>
+  <div className="id-columns"><Progress awards/><Progress/></div>
+ </div>
+}
+const find=t('Find','Знайти')
+export function Social({me}:{me:string}){
+ const [peer,choose]=useState('')
+ const [search,toggle]=useState(false)
+ const [cursor,go]=useState(0)
+ const [revision,reload]=useState(0)
+ const [error,warn]=useState('')
+ const lookup=useRef(0)
+ useEffect(()=>()=>{++lookup.current},[])
+ const refresh=()=>reload(x=>x+1)
+ const {page,error:loadError}=usePage('contacts','',cursor,revision,10000)
+ function select(nick:string){
+  ++lookup.current;warn('');toggle(false);choose(nick)
+ }
+ async function open(nick:string){
+  const n=++lookup.current
+  warn('')
+  try{
+   const p=(await api('profile',nick)).items[0]
+   if(lookup.current!==n)return
+   if(p.state==='self'){location.assign('/profile/');return}
+   select(p.nick)
+  }catch(e){if(lookup.current===n)warn(errText(e))}
+ }
+ return <div className="id-space">
+  <Heading/>
+  <div className={'id-community'+(peer?' has-peer':'')}>
+   <section className="id-contacts">
+    <div className="id-row"><h2>{labels.friend}</h2>
+     {!!page?.unread&&<span className="id-count">{t('Unread','Непрочитані')}: {page.unread}</span>}
+     <button className="id-btn" aria-expanded={search} onClick={()=>{++lookup.current;warn('');toggle(!search)}}>{search?t('Close','Закрити'):'＋ '+find}</button>
     </div>
-    <form onSubmit={e=>{e.preventDefault();act('send',draft)}}>
-     <input aria-label={t('Message','Повідомлення')} placeholder={t('Write a message','Напишіть повідомлення')} required value={draft} onChange={e=>type(e.target.value)}/>
-     <nav>{emoji.map(icon=><button className="link" type="button" key={icon} onClick={()=>type(draft+icon)}>{icon}</button>)}</nav>
-     <small>{new TextEncoder().encode(draft).length}/144 {t('bytes','байтів')}</small>
-     <button disabled={busy||!draft.trim()||new TextEncoder().encode(draft).length>144}>{t('Send','Надіслати')}</button>
-    </form>
-    </>:
-     data?.items.map(i=>tab==='contacts'?<button className="link" key={i.id} onClick={()=>open(i.nick)}>@{i.nick}</button>:<p key={i.id}>{i.title||i.game} · {tab==='awards'?i.text:stamp(i.at)}</p>)}
-     {tab==='awards'&&data?.items.length===0&&<p>{t('No achievements yet.','Досягнень ще немає.')}</p>}
-     {tab==='activity'&&data?.items.length===0&&<p>{t('No game history yet.','Історії ігор ще немає.')}</p>}
-    {cursor>0&&<button onClick={()=>page(0)}>{t('First page','Перша сторінка')}</button>}
-    {!!data?.next&&<button onClick={()=>page(data.next)}>{t('Next','Далі')}</button>}
-   </>}
-   {!own&&<nav>
-    {p.state!=='blocked'&&<button className="link" onClick={()=>act('block')}>{labels.block}</button>}
-    <button className="link" onClick={()=>{const reason=prompt(t('Reason for reporting','Причина скарги'));if(reason)act('report',reason)}}>{t('Report','Поскаржитися')}</button>
-   </nav>}
+    {search&&<form className="id-row" onSubmit={e=>{e.preventDefault();open(String(new FormData(e.currentTarget).get('nick')).trim())}}>
+     <input autoFocus required name="nick" aria-label={t('Search by username','Пошук за іменем')} maxLength={20} placeholder={t('Exact username','Точне ім’я користувача')}/>
+     <button className="id-btn primary">{find}</button>
+    </form>}
+    {error&&<p role="alert">{error}</p>}
+    {loadError?<p role="alert">{loadError} <button className="id-btn" onClick={refresh}>{retry}</button></p>:!page?<p>{loading}</p>:
+     !page.items.length?<p>{t('No contacts here. Find a friend by exact username.','Тут немає контактів. Знайди друга за точним іменем.')}</p>:
+     page.items.map(i=><button className="id-row id-contact" key={i.nick} data-state={i.state} aria-pressed={peer===i.nick} onClick={()=>select(i.nick)}>
+      <span className="id-icon" aria-hidden="true">{i.nick[0].toUpperCase()}</span>
+      <span>@{i.nick}<small>{labels[i.status||i.state]}</small></span>
+      {!!i.unread&&<span className="id-count">{i.unread}</span>}
+     </button>)}
+    <Pager data={page} cursor={cursor} go={go}/>
+   </section>
+   {peer?<Thread key={peer} me={me} peer={peer} open={select} back={()=>select('')} refresh={refresh}/>:
+    <section className="id-prompt"><p>{t('Choose a friend to open your chat.','Вибери друга, щоб відкрити чат.')}</p></section>}
+  </div>
+ </div>
+}
+const actions:Record<string,string[]>={incoming:['accept','reject'],outgoing:['cancel'],none:['request'],blocked:['unblock']}
+function Thread({me,peer,refresh,open,back}:{me:string,peer:string,refresh:()=>void,open:(nick:string)=>void,back:()=>void}){
+ const [messages,loadMessages]=useState(0)
+ const [tab,view]=useState('history')
+ const [cursor,go]=useState(0)
+ const [draft,type]=useState('')
+ const [notice,notify]=useState('')
+ const [error,warn]=useState('')
+ const [busy,lock]=useState(false)
+ const [revision,reload]=useState(0)
+ const {page,error:loadError}=usePage('profile',peer,0,revision,6000)
+ const p=page?.items[0]
+ const bytes=new TextEncoder().encode(draft).length
+ async function act(action:string,text=''){
+  if(busy)return
+  if(['remove','block'].includes(action)&&!confirm(labels[action]+' @'+peer+'?'))return
+  lock(true);warn('');notify('')
+  try{
+   await api(action,peer,text)
+   if(action==='send'){type('');go(0);loadMessages(v=>v+1);return}
+   if(action==='report'){notify(t('Report sent.','Скаргу надіслано.'));return}
+   if(['remove','block'].includes(action)){type('');view('history');go(0)}
+   reload(x=>x+1);refresh()
+  }catch(e){warn(errText(e))}
+  finally{lock(false)}
+ }
+ return <section className="id-thread">
+  <button className="link id-back" onClick={back}>← {labels.friend}</button>
+  {error&&<p role="alert">{error}</p>}
+  {notice&&<p role="status">{notice}</p>}
+  {loadError?<p role="alert">{loadError} <button className="id-btn" onClick={()=>reload(v=>v+1)}>{retry}</button></p>:!p?<p>{loading}</p>:<>
+   <div className="id-row id-peer">
+    <Avatar code={p.avatar}/><div><h2>@{p.nick}</h2><small>{labels[p.status||p.state]}{p.game&&' · '+p.game}</small></div>
+    <Actions label={t('Contact actions','Дії з контактом')}>
+     {p.state==='friend'&&<>
+      {['history','contacts','activity'].map(key=><button key={key} aria-pressed={tab===key} onClick={()=>{view(key);go(0)}}>{tabs[key]}</button>)}
+      <button disabled={busy} onClick={()=>act('remove')}>{labels.remove}</button>
+     </>}
+     {p.state!=='blocked'&&<button disabled={busy} onClick={()=>act('block')}>{labels.block}</button>}
+     <button disabled={busy} onClick={()=>{const reason=prompt(t('Reason for reporting','Причина скарги'));if(reason)act('report',reason)}}>{t('Report','Поскаржитися')}</button>
+    </Actions>
+   </div>
+   {p.state==='friend'?<>
+    {tab!=='history'&&<div className="id-row"><h3>{tabs[tab]}</h3><button className="id-btn" onClick={()=>{view('history');go(0)}}>← {tabs.history}</button></div>}
+    <ThreadPage key={tab+cursor} {...{tab,peer,me,cursor,go,revision:messages,open,refresh}}/>
+    {tab==='history'&&<form onSubmit={e=>{e.preventDefault();act('send',draft)}}>
+     <div className="id-row"><input aria-label={t('Message','Повідомлення')} placeholder={t('Write a message','Напишіть повідомлення…')} required disabled={busy} value={draft} onChange={e=>type(e.target.value)}/>
+      <button className="id-btn primary" disabled={busy||!draft.trim()||bytes>144}>{t('Send','Надіслати')}</button></div>
+     <div className="id-row id-emoji">
+      {emoji.map(icon=><button className="link" type="button" disabled={busy} key={icon} onClick={()=>type(draft+icon)}>{icon}</button>)}
+      <small role={bytes>144?'alert':undefined}>{bytes}/144 {t('bytes','байтів')}</small>
+     </div>
+    </form>}
+   </>:<div className="id-row">
+    {actions[p.state]?.map(a=><button key={a} className={'id-btn'+(['request','accept'].includes(a)?' primary':'')} disabled={busy} onClick={()=>act(a)}>{labels[a]}</button>)}
+   </div>}
   </>}
  </section>
+}
+function ThreadPage({tab,peer,me,cursor,go,revision,open,refresh}:{
+ tab:string,peer:string,me:string,cursor:number,go:(cursor:number)=>void,revision:number,open:(nick:string)=>void,refresh:()=>void
+}){
+ const {page,error}=usePage(tab,peer,cursor,revision,6000)
+ const seen=useRef(0)
+ const chat=tab==='history'
+ // unread is account-wide. The server marks only incoming messages up to this thread’s newest ID.
+ useEffect(()=>{
+  if(!chat||cursor||document.hidden||!page?.unread)return
+  const newest=page.items[0]?.id
+  if(!newest||seen.current>=newest)return
+  seen.current=newest
+  api('read',peer,'',newest).then(refresh).catch(()=>{seen.current=0})
+ },[page,chat,cursor,peer,refresh])
+ if(error)return <p role="alert">{error}</p>
+ if(!page)return <p>{loading}</p>
+ return <>
+  <div className="conversation">
+   {!page.items.length&&<p>{chat?t('No messages yet.','Повідомлень ще немає.'):tab==='contacts'?t('No contacts here.','Тут немає контактів.'):t('No game history yet.','Історії ігор ще немає.')}</p>}
+   {chat?page.items.slice().reverse().map(m=><div key={m.id} className={m.nick===me?'bubble mine':'bubble'}>
+    {m.game?t('🎮 Game invitation','🎮 Запрошення до гри')+' · '+m.game:m.text}
+    {m.game&&m.text&&<code>{m.text}</code>}<small>{stamp(m.at)}</small>
+   </div>):page.items.map(i=>tab==='contacts'?<button className="link" key={i.id} onClick={()=>open(i.nick)}>@{i.nick}</button>:<p key={i.id}>{i.title||i.game} · {stamp(i.at)}</p>)}
+  </div>
+  <Pager data={page} cursor={cursor} go={go} chat={chat}/>
+ </>
 }

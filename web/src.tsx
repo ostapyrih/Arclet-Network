@@ -1,12 +1,14 @@
+import {Actions} from './actions'
 import {Dropdown} from './dropdown'
 import {Developer} from './developer'
 import {DeveloperCLI} from './developer-cli'
-import {Social} from './social'
+import {MyProfile,Social} from './social'
 import {Companion} from "./companion"
 import {language, setLanguage, t} from './language'
-import {useEffect, useState, FormEvent} from 'react'
+import {useEffect, useState, useRef, FormEvent} from 'react'
 import {createRoot} from 'react-dom/client'
 import './app.css'
+import './consoles.css'
 
 type Account = {nick: string; recovery?: string}
 const labels = {login:t('Sign in','Увійти'), register:t('Create an Arclet ID','Створити Arclet ID'), recover:t('Recover account','Відновити обліковий запис'), approve:t('Confirm code','Підтвердити код'), logout:t('Sign out','Вийти')}
@@ -24,27 +26,36 @@ async function request(op:Mode|'me', body:Record<string,string>={}):Promise<Acco
 
 const developer=location.pathname.startsWith('/developer/')
 const cli=location.pathname==='/developer/cli/'
+const profile=location.pathname==='/profile/'
 const social=location.pathname==='/social/'
 const shop=location.pathname==='/'
 const game=new URLSearchParams(location.search).get('game')
 const back=game?'/#'+encodeURIComponent(game):'/'
 const developerTitle=t('Developer Console','Кабінет розробника')
-const profileTitle=t('Profile','Профіль')
+const profileTitle=t('My profile','Мій профіль')
+const communityTitle=t('Community','Спільнота')
 const consolesTitle=t('Consoles','Консолі')
 document.documentElement.lang=language
-document.title=shop?'Arclet Store':`${developer?developerTitle:social?profileTitle:consolesTitle} · Arclet`
+document.title=shop?'Arclet Store':`${developer?developerTitle:profile?profileTitle:social?communityTitle:consolesTitle} · Arclet`
 function App(){
+  const dialog=useRef<HTMLDialogElement>(null)
   const [mode,setMode]=useState<Mode>('login')
   const [user,setUser]=useState<Account>()
   const [busy,setBusy]=useState(true)
   const [message,setMessage]=useState('')
   const [done,setDone]=useState(false)
+  const signedIn=user&&!user.recovery
   const change=(next:Mode)=>{setMode(next);setMessage('');setDone(false)}
+  function openLinkDialog(){
+    change('approve')
+    dialog.current?.querySelector('form')?.reset()
+    dialog.current?.showModal()
+  }
   useEffect(()=>{
     request('me').then(account=>{setUser(account);change('approve')}).catch(()=>{}).finally(()=>setBusy(false))
   },[])
   useEffect(()=>{
-    if(!developer&&!shop&&!social&&game&&user&&!user.recovery)location.replace(back)
+    if(!developer&&!shop&&!social&&!profile&&game&&user&&!user.recovery)location.replace(back)
   },[user])
   async function submit(op:Mode, event?:FormEvent<HTMLFormElement>){
     event?.preventDefault()
@@ -60,46 +71,64 @@ function App(){
     finally{setBusy(false)}
   }
   return <>
-    <header className="site-header">
-      <a className="brand" href="/"><svg width="40" height="32" viewBox="0 0 10 8" aria-hidden="true"><path fill="currentColor" fillRule="evenodd" d="M3 0h4v1h1v2h1v2h1v3H7V6H3v2H0V5h1V3h1V1h1zM4 3v2h2V3z"/></svg>Arclet <span>Store</span></a>
+    <header className="arc-header">
+      <a className="brand" href="/" aria-label={shop?'Arclet Store':'Arclet ID'}><svg width="26" height="23" viewBox="0 0 10 8" aria-hidden="true"><path fill="currentColor" fillRule="evenodd" d="M3 0h4v1h1v2h1v2h1v3H7V6H3v2H0V5h1V3h1V1h1zM4 3v2h2V3z"/></svg>Arclet <span>{shop?'Store':'ID'}</span></a>
        <nav className="site-nav" aria-label={t('Main navigation','Головна навігація')}>
          <a href={shop?'/':back} aria-current={shop?'page':undefined}>{t('Store','Магазин')}</a>
-         <a href="/social/" aria-current={social?'page':undefined}>{profileTitle}</a>
-         <a href="/id/" aria-current={!developer&&!shop&&!social?'page':undefined}>{consolesTitle}</a>
-         <a href="/developer/" aria-current={developer?'page':undefined}>{t('Developers','Розробникам')}</a>
+         <a href="/id/" aria-current={!developer&&!shop&&!social&&!profile?'page':undefined}>{consolesTitle}</a>
+         <a href="/social/" aria-current={social?'page':undefined}>{communityTitle}</a>
        </nav>
-       <Dropdown className="site-language" align="end" label={t('Website language','Мова сайту')} value={language} onChange={setLanguage}
-        options={[{value:'en',label:'English',lang:'en'},{value:'uk',label:'Українська',lang:'uk'}]}/>
+       <Actions label={t('Account menu','Меню акаунта')} trigger={<>
+         <span className="arc-initial" aria-hidden="true">{user?.nick[0].toUpperCase()||'☰'}</span>
+         <span className="arc-account-label">{t('Account','Акаунт')}</span>⌄
+       </>}>
+        {user&&<strong>@{user.nick}</strong>}
+        <a href="/profile/" aria-current={profile?'page':undefined}>{profileTitle}</a>
+        <a href="/developer/" aria-current={developer?'page':undefined}>{developerTitle}</a>
+        <Dropdown label={t('Website language','Мова сайту')} align="end" value={language} onChange={setLanguage}
+         options={[{value:'en',label:'English',lang:'en'},{value:'uk',label:'Українська',lang:'uk'}]}/>
+        {user?<button className="link" disabled={busy} onClick={()=>submit('logout')}>{labels.logout}</button>:<a href="/id/">{labels.login}</a>}
+       </Actions>
     </header>
-    {(developer||social)&&user&&!user.recovery?<div className="profile-page">
-       <div className="profile-heading"><h1>{developer?developerTitle:profileTitle}</h1><button className="link" disabled={busy} onClick={()=>submit('logout')}>{labels.logout}</button></div>
+    {(developer||social||profile)&&user&&!user.recovery?<div className="profile-page">
+       {developer&&<div className="profile-heading"><h1>{developerTitle}</h1></div>}
       {message&&<p role="alert">{message}</p>}
-      {cli?<DeveloperCLI key={user.nick} nick={user.nick}/>:developer?<Developer key={user.nick}/>:<Social key={user.nick} me={user.nick}/>}
-    </div>:shop?<Companion key={user?.nick} nick={user?.nick} shop/>:<div className="identity">
+      {cli?<DeveloperCLI key={user.nick} nick={user.nick}/>:developer?<Developer key={user.nick}/>:profile?<MyProfile key={user.nick} me={user.nick}/>:<Social key={user.nick} me={user.nick}/>}
+    </div>:shop?<>{message&&<p role="alert">{message}</p>}<Companion key={user?.nick} nick={user?.nick} shop/></>:signedIn?<>
+      {message&&<p className="console-error" role="alert">{message}</p>}
+      <Companion key={user.nick} nick={user.nick} link={openLinkDialog}/>
+      <dialog className="install-dialog link-console" ref={dialog} aria-labelledby="link-title"
+        onCancel={e=>{if(busy)e.preventDefault()}} onClose={()=>change('approve')}>
+        {done ? <>
+         <h2 id="link-title">{t('Code confirmed','Код підтверджено')}</h2>
+         <p>{t(`On your console, select Check, verify the username @${user?.nick}, and confirm the link.`,`На консолі виберіть «Перевірити», звірте ім’я @${user?.nick} і підтвердьте прив’язку.`)}</p>
+         <button onClick={()=>change('approve')}>{t('Link another console','Прив’язати ще одну консоль')}</button>
+        </> : <>
+          <h2 id="link-title">{t('Link a console','Прив’язати консоль')}</h2>
+          <form onSubmit={e=>submit('approve',e)}>
+             <p>{t('Enter the code from Players → Arclet ID on your console. It expires after 5 minutes. Use only a code from your own console.','Введіть код із меню «Гравці → Arclet ID» на вашій консолі. Він діє 5 хвилин. Використовуйте лише код зі своєї консолі.')}</p>
+             <label>{t('Console code','Код консолі')}<input name="code" autoComplete="one-time-code" pattern="[a-fA-F0-9]{8}" placeholder="xxxxxxxx" required maxLength={8}/></label>
+             <button disabled={busy}>{labels.approve}</button>
+          </form>
+        </>}
+        {message&&<p role="alert">{message}</p>}
+        <button className="link" disabled={busy} onClick={()=>dialog.current?.close()}>{t('Close','Закрити')}</button>
+      </dialog>
+    </>:<div className="identity">
     <section>
-       {user && <div className="account">@{user.nick}<button className="link" disabled={busy} onClick={()=>submit('logout')}>{labels.logout}</button></div>}
       {user?.recovery ? <>
          <h1>{t('Save your recovery code','Збережіть код відновлення')}</h1>
          <p>{t('This code is shown only once. Save it in your password manager to recover your account without email.','Цей код показується лише раз. Збережіть його в менеджері паролів, щоб відновити обліковий запис без електронної пошти.')}</p>
         <code>{user.recovery}</code>
          <button onClick={()=>setUser({nick:user.nick})}>{t('I saved the code','Код збережено')}</button>
-      </> : done ? <>
-         <h1>{t('Code confirmed','Код підтверджено')}</h1>
-         <p>{t(`On your console, select Check, verify the username @${user?.nick}, and confirm the link.`,`На консолі виберіть «Перевірити», звірте ім’я @${user?.nick} і підтвердьте прив’язку.`)}</p>
-         <button onClick={()=>change('approve')}>{t('Link another console','Прив’язати ще одну консоль')}</button>
       </> : <>
-          <h1>{user?t('Link a console','Прив’язати консоль'):mode==='login'?t('Sign in to Arclet ID','Увійти в Arclet ID'):labels[mode]}</h1>
-           {!user&&mode==='login'&&<p>{cli?t('Sign in to Arclet ID to authorize the CLI.','Увійдіть в Arclet ID, щоб авторизувати CLI.'):developer?t('Sign in to open the Developer Console.','Увійдіть, щоб відкрити кабінет розробника.'):social?t('Sign in to see your profile, friends, and achievements.','Увійдіть, щоб переглянути профіль, друзів і досягнення.'):t('Sign in to link a console and manage games.','Увійдіть, щоб прив’язати консоль і керувати іграми.')}</p>}
+          <h1>{mode==='login'?t('Sign in to Arclet ID','Увійти в Arclet ID'):labels[mode]}</h1>
+           {!user&&mode==='login'&&<p>{cli?t('Sign in to Arclet ID to authorize the CLI.','Увійдіть в Arclet ID, щоб авторизувати CLI.'):developer?t('Sign in to open the Developer Console.','Увійдіть, щоб відкрити кабінет розробника.'):social?t('Sign in to open Community.','Увійдіть, щоб відкрити спільноту.'):profile?t('Sign in to see your profile and achievements.','Увійдіть, щоб переглянути профіль і досягнення.'):t('Sign in to link a console and manage games.','Увійдіть, щоб прив’язати консоль і керувати іграми.')}</p>}
         <form key={mode} onSubmit={e=>submit(mode,e)}>
-          {user ? <>
-             <p>{t('Enter the code from Players → Arclet ID on your console. It expires after 5 minutes. Use only a code from your own console.','Введіть код із меню «Гравці → Arclet ID» на вашій консолі. Він діє 5 хвилин. Використовуйте лише код зі своєї консолі.')}</p>
-             <label>{t('Console code','Код консолі')}<input name="code" autoComplete="one-time-code" pattern="[a-fA-F0-9]{8}" placeholder="xxxxxxxx" required maxLength={8}/></label>
-          </> : <>
              <label>{t('Username','Ім’я користувача')}<input name="nick" required autoComplete="username" pattern="[a-zA-Z0-9_]{3,20}" placeholder={t('3–20 letters, digits, or underscores','3–20 латинських літер, цифр або _')}/></label>
              {mode==='register' && <label>{t('Email (optional)','Електронна пошта (необов’язково)')}<input name="email" type="email" maxLength={254} autoComplete="email"/></label>}
              {mode==='recover' && <label>{t('Recovery code','Код відновлення')}<input name="recovery" type="password" required pattern="[a-fA-F0-9]{32}" autoComplete="off"/></label>}
              <label>{mode==='recover'?t('New password','Новий пароль'):t('Password','Пароль')}<input name="password" required type="password" minLength={10} maxLength={63} placeholder={t('At least 10 characters','Щонайменше 10 символів')} autoComplete={mode==='login'?'current-password':'new-password'}/></label>
-          </>}
            <button disabled={busy}>{busy?t('Please wait…','Зачекайте…'):labels[mode]}</button>
         </form>
         {!user && <nav>{(['login','register','recover'] as const).filter(m=>m!==mode).map(m=>
@@ -107,7 +136,6 @@ function App(){
       </>}
       {message && <p role="alert">{message}</p>}
     </section>
-    {user && !user.recovery && <Companion key={user.nick} nick={user.nick}/>}
     </div>}
   </>
 }

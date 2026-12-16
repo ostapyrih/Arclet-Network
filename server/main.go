@@ -128,6 +128,9 @@ func main() {
 	handler.Handle("GET /api/v1/developer/assets/{game}/{key}", assets)
 	handler.Handle("POST /api/v1/developer/cli/{action}", developerCLI(db))
 	handler.HandleFunc("GET /developer/", func(w http.ResponseWriter, r *http.Request) { http.ServeFile(w, r, "/web/index.html") })
+	handler.HandleFunc("GET /profile/{$}", func(w http.ResponseWriter, r *http.Request) {
+		http.ServeFile(w, r, "/web/index.html")
+	})
 	handler.HandleFunc("GET /social/{$}", func(w http.ResponseWriter, r *http.Request) {
 		http.ServeFile(w, r, "/web/index.html")
 	})

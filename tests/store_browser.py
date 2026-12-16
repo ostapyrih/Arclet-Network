@@ -26,32 +26,24 @@ catalog = {"games": [
 with sync_playwright() as pw:
     browser = pw.chromium.launch(executable_path=os.getenv("CHROMIUM", "/usr/bin/chromium"))
     page = browser.new_page(viewport={"width": 360, "height": 740})
+    page.add_init_script("localStorage.setItem('arclet-language','uk')")
     page.route("https://ostapyrih.github.io/Arclet-Store/catalog.json", lambda route:
                route.fulfill(json=catalog, headers={"Access-Control-Allow-Origin":"*"}))
     home = f"http://127.0.0.1:{PORT}/"
     page.goto(home)
-    banner_icon = page.locator(".banner .icon-art img.game-icon")
-    assert banner_icon.count() == 1
-    assert page.locator(".shelf .tile .icon-art img.game-icon").count() == 1
+    banner_icon = page.locator(".banner .icon-art svg.game-icon")
+    banner_icon.wait_for()
+    assert page.locator(".shelf .tile .icon-art svg.game-icon").count() == 1
     assert page.locator(".shelf .tile svg.cover").count() == 1
-    page.wait_for_function("""() => {
-        const img = document.querySelector('.banner .icon-art img.game-icon')
-        return img && img.complete && img.naturalWidth === 16 && img.naturalHeight === 16
-    }""")
-    assert banner_icon.get_attribute("src").startswith("data:image/png")
-    pixel = banner_icon.evaluate("""img => {
-        const canvas = document.createElement('canvas')
-        canvas.width = canvas.height = 16
-        const context = canvas.getContext('2d')
-        context.drawImage(img, 0, 0)
-        return Array.from(context.getImageData(0, 0, 1, 1).data)
-    }""")
-    assert pixel == [224, 0, 0, 255], pixel
+    assert banner_icon.get_attribute("viewBox") == "0 0 16 16"
+    pixels = banner_icon.locator("path")
+    assert pixels.count() == 1 and pixels.get_attribute("fill") == "rgb(224 0 0)"
+    assert pixels.get_attribute("d").count("M") == 256
     page.get_by_role("link", name="Про гру →").click()
-    assert page.locator(".product-title img.game-icon").count() == 1
-    assert page.locator(".product-banner .icon-art, .product-details img.game-icon").count() == 0
+    assert page.locator(".product-title svg.game-icon").count() == 1
+    assert page.locator(".product-banner .icon-art, .product-details svg.game-icon").count() == 0
     assert page.locator(".product-banner-no-cover").count() == 1
-    page.get_by_role("link", name="Увійти для встановлення").click()
+    page.get_by_role("link", name="Увійти, щоб встановити").click()
     page.wait_for_url(home+"id/?game=blocks")
     assert not page.get_by_role("searchbox").count()
     for name,value in login.items():
@@ -62,7 +54,7 @@ with sync_playwright() as pw:
     page.wait_for_url(home+"#blocks")
     assert page.get_by_label("Консоль", exact=True).count() == 0
     page.get_by_role("link", name="Консолі", exact=True).click()
-    click("Схвалити")
+    click("Підтвердити")
     assert not page.get_by_role("searchbox").count()
     page.get_by_role("button", name="Скасувати").wait_for()
     assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
@@ -78,6 +70,7 @@ with sync_playwright() as pw:
     page.get_by_role("link", name="Консолі", exact=True).click()
     click("Скасувати")
     page.once("dialog", lambda dialog: dialog.accept())
+    page.locator(".game .arc-actions summary").click()
     click("Видалити")
     page.get_by_role("button", name="Скасувати").wait_for()
     assert send("sync", sync)["command"]["operation"] == "remove"
@@ -90,14 +83,14 @@ with sync_playwright() as pw:
                          if d["number"] != number)
     page.goto(home+"#blocks")
     click("Встановити")
-    chooser = page.get_by_role("dialog", name="Обери консоль")
+    chooser = page.get_by_role("dialog", name="Виберіть консоль")
     chooser.wait_for()
     page.keyboard.press("Escape")
     chooser.wait_for(state="hidden")
     assert not send("sync", second | dict(games={}, firmware="0.1.18", free=500000))["command"]
     click("Встановити")
-    chooser.get_by_role("button", name=f"Встановити · Консоль №{second_number}", exact=True).click()
-    page.get_by_role("status").filter(has_text=f"Додано до черги консолі №{second_number}.").wait_for()
+    chooser.get_by_role("button", name=f"Встановити · Arclet {second_number}", exact=True).click()
+    page.get_by_role("status").filter(has_text=f"Додано до черги консолі «Arclet {second_number}».").wait_for()
     assert send("sync", second | dict(games={}, firmware="0.1.18", free=500000))["command"]["operation"] == "install"
     browser.close()
     print("ok   approval, search, direct update, cancellation, removal and console chooser")

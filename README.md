@@ -1,68 +1,107 @@
 # Arclet Network
 
-Phase 7.2 implements the HTTPS readiness contract for Arclet OS and Studio.
-The Go service listens behind a reverse proxy. PostgreSQL stays on the Compose
-network. Phase 7.3 adds [Arclet ID](docs/identity.md). Phases 7.4 and 7.5 add [Store, Companion and Java ME import](docs/companion.md).
+[Web Store](https://arclet.ostapyrih.com/) · [My consoles](https://arclet.ostapyrih.com/id/) · [Developer Console](https://arclet.ostapyrih.com/developer/) · [Arclet OS & SDK](https://github.com/ostapyrih/Arclet) · [Catalog publisher](https://github.com/ostapyrih/Arclet-Store)
 
-Phase 7.6 adds [friends, presence and private chat](docs/social.md) at /social/.
-Phase 8.3 adds [online lobbies](docs/lobby.md) on the same HTTPS service.
-Phases 8.4 and 8.5 add [UDP matches and isolated WASM games](docs/matches.md). Compose publishes UDP 8788 on all IPv4 interfaces by default. Set MATCH_BIND=127.0.0.1 for local testing.
-The Pixel Yard prototype uses [saved worlds](docs/matches.md#persistent-worlds). Migration 011 adds [per-game usage and developer access](docs/developer.md) at /developer/.
+Arclet Network is the **Go API and React web app** for Arclet ESP32 handhelds.
+Players can pair a console, queue a game from the browser and play online.
+Developers can share private builds, submit games for review and track installs
+and active players.
 
-## VPS
+Network keeps accounts, device queues and game state in PostgreSQL. The
+[Arclet Store repository](https://github.com/ostapyrih/Arclet-Store) signs and
+publishes the static catalog and game packages. To change the storefront UI,
+start in [web/](web/). To change how packages are published, use Arclet Store.
 
-Use Docker Engine with Compose v2 and OpenSSL. Run from a stable directory
-named Arclet-Network so that Compose reuses the same PostgreSQL volume.
+## Find your starting point
 
-    ./deploy.sh
-    curl -fsS http://127.0.0.1:8787/api/v1/status
+| Task | Guide |
+| --- | --- |
+| Sign in, recover an account or pair a handheld | [Arclet ID](docs/identity.md) |
+| Queue installs, manage the game library or import Java ME games | [Store and Companion](docs/companion.md) |
+| Manage friendships, presence and private chat | [Social features](docs/social.md) |
+| Upload a build, review a listing without changing the binary or read analytics | [Developer Console](docs/developer.md) |
+| Connect players and run game logic | [HTTPS lobbies](docs/lobby.md), [UDP matches and isolated WebAssembly modules](docs/matches.md), [persistent worlds](docs/matches.md#persistent-worlds) |
 
-The script generates .env once, builds and tests the Go server, applies numbered
-SQL files under an advisory lock in one transaction, then checks API readiness.
-Keep .env private and backed up. Reuse it for upgrades. Add a new SQL file for
-every schema change. Modifying an applied file fails its SHA-256 check.
-Before upgrading, back up PostgreSQL outside the repository.
+## Run locally
 
-    docker compose exec -T db pg_dump -U arclet -Fc arclet > ../arclet-db.dump
+Install Docker Engine with Compose v2, OpenSSL and curl. From a fresh checkout:
 
-After upgrading, verify that / serves the Store, /social/ opens friends, /id/ serves console management and /api/v1/id/ accepts POST requests through the proxy.
+```sh
+git clone https://github.com/ostapyrih/Arclet-Network.git
+cd Arclet-Network
+MATCH_BIND=127.0.0.1 ./deploy.sh
+curl -fsS http://127.0.0.1:8787/api/v1/status
+```
 
-Point the DNS A record for arclet.ostapyrih.com at the VPS. Set AAAA only
-if IPv6 works. Configure the existing host HTTPS proxy to forward requests
-to 127.0.0.1:8787 without caching or rewriting JSON. For Caddy, merge the
-site block in docs/Caddyfile into the host configuration and validate before
-reloading. Keep the database and API ports private. Check the public endpoint.
+Look for `{"protocol":1,"ready":true}`, then open [the local Store](http://127.0.0.1:8787/).
+The [deployment script](deploy.sh) creates `.env` only if absent, builds the
+web app, runs the Go tests, starts PostgreSQL, applies migrations and checks
+API readiness. The [Compose stack](compose.yaml) defaults to production mode.
+For repeated local runs, put `MATCH_BIND=127.0.0.1` in `.env`: otherwise UDP
+8788 binds to **all IPv4 interfaces** by default. Keep `.env` private, back it
+up and reuse it across upgrades.
 
-    curl -fsS https://arclet.ostapyrih.com/api/v1/status
+Use `docker compose logs api migrate` for diagnostics and `docker compose stop`
+to stop services without deleting data. Publishing reviewed games requires
+[additional repository access](docs/developer.md).
 
-## GitHub Actions deployment
+## Operate a deployment
 
-[Network image](.github/workflows/network-image.yml) builds and publishes the
-tested Go/web image for Linux AMD64 and ARM64 to GHCR. Production deployment is
-opt-in and uses the exact image digest, not a mutable tag. See the
-[server setup runbook](docs/image-deploy.md) before enabling it.
+Keep the same Compose project name and working directory across upgrades so
+Compose reuses the PostgreSQL volume. **Back up the database outside the
+repository before upgrading:**
+
+```sh
+docker compose exec -T db pg_dump -U arclet -Fc arclet > ../arclet-db.dump
+```
+
+Add a new numbered [SQL migration](migrations/) for each schema change. Pending
+migrations run under an advisory lock in one transaction. Editing an applied
+file fails its SHA-256 check.
+
+- **Build on the host:** run `./deploy.sh` again from the same directory.
+- **Deploy a prebuilt image:** [Network image](.github/workflows/network-image.yml)
+  builds and publishes the tested Linux AMD64 and ARM64 image to GHCR.
+  Production deployment is opt-in and uses an exact digest, not a mutable tag.
+  Follow the [server setup runbook](docs/image-deploy.md) before enabling it.
+
+Point your DNS A record at the host and add AAAA only if IPv6 works. Adapt the
+[example Caddy site](docs/Caddyfile) to your domain and validate before reloading.
+Forward HTTPS to `127.0.0.1:8787` without caching or rewriting JSON. Preserve
+request bodies and cookies, but never log them or authorization data. Keep
+the database and API ports private. For public matches, expose UDP 8788
+separately and configure [MATCH_HOST](docs/matches.md) if needed.
+
+Verify that `/` serves the Store, `/id/` manages consoles, `/profile/` opens the account profile and `/social/` opens
+friends, `/developer/` loads and the proxy forwards POST requests under
+`/api/v1/id/`. Check readiness on your domain, for example:
+
+```sh
+curl -fsS https://arclet.ostapyrih.com/api/v1/status
+```
 
 ## Protocol v1
 
-GET /healthz returns 204 while the process runs. GET /api/v1/status returns
+`GET /healthz` returns 204 while the process runs. `GET /api/v1/status` returns
 HTTP 200 and exactly `{"protocol":1,"ready":true}` without a trailing newline
 only if PostgreSQL has the enabled protocol row. Otherwise it returns 503.
 The fixed body lets an ESP32 compare fragmented responses without a heap
 allocation. Keep v1 byte-compatible when adding other endpoints.
 
-Run ./deploy.sh again to upgrade. Use docker compose logs api migrate for
-diagnostics and docker compose stop to stop services without deleting data.
-
 ## Achievements and profile removal
 
 Deploy migration 007 before updating the firmware. From the home screen the
 active console account exchanges one achievement at a time through the sync
-endpoint. Progress is monotonic per account, game and achievement. The private
-view is under /social/. No score or leaderboard service is involved.
+endpoint. Progress is monotonic per account, game and achievement. No score
+or leaderboard service is involved.
 
 Removing a linked profile requires its console session. The links operation
 lists eligible successors for the owner. Detach validates the choice under a
 console lock, revokes the slot and drops its Store requests. Changing owners
 clears the device queue, including pending Java packages. Accounts and synced
-achievements survive unlinking. Run python3 tests/achievements.py against a
+achievements survive unlinking. Run `python3 tests/achievements.py` against a
 disposable local Compose instance to exercise these flows.
+
+## License
+
+[GNU General Public License v3.0](LICENSE).
