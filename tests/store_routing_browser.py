@@ -3,10 +3,10 @@ import os
 import re
 from urllib.parse import urlparse
 
+from catalog_browser_fixture import base as store_base, v1_documents
 from playwright.sync_api import expect, sync_playwright
 
 base = 'http://127.0.0.1:' + os.getenv('API_PORT', '8787')
-catalog_url = 'https://ostapyrih.github.io/Arclet-Store/catalog.json'
 catalog = dict(games=[
     dict(id='microcity', name={'en': 'MicroCity', 'uk': 'МікроМісто'}, genre='simulation', size=1024, version='1.0.0'),
     # A same-name published game at /store/#boards must not steal the landing anchor.
@@ -14,6 +14,8 @@ catalog = dict(games=[
     dict(id='about', name={'en': 'About game'}, size=1024, version='1.0.0'),
     dict(id='content', name={'en': 'Content game'}, size=1024, version='1.0.0'),
 ])
+
+catalog_docs = v1_documents(catalog)
 
 with sync_playwright() as pw:
     browser = pw.chromium.launch(executable_path=os.getenv('CHROMIUM', '/usr/bin/chromium'),
@@ -23,9 +25,10 @@ with sync_playwright() as pw:
     errors, requests, local_requests = [], [], []
     page.on('pageerror', lambda error: errors.append(str(error)))
     def route(r):
-        if r.request.url == catalog_url:
-            requests.append(catalog_url)
-            return r.fulfill(json=catalog,headers={'Access-Control-Allow-Origin':'*'})
+        path=r.request.url.removeprefix(store_base)
+        if path in catalog_docs:
+            requests.append(path)
+            return r.fulfill(json=catalog_docs[path],headers={'Access-Control-Allow-Origin':'*'})
         if r.request.url.startswith(base+'/'):
             local_requests.append(urlparse(r.request.url).path)
             return r.continue_()

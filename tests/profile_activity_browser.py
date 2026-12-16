@@ -4,6 +4,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import urlparse
 
+from catalog_browser_fixture import v1_documents
 from playwright.sync_api import expect, sync_playwright
 
 root = Path(__file__).resolve().parents[1]
@@ -26,13 +27,18 @@ recent[0]['achievements']=[dict(code='town',title='Found a town',goal=1,progress
 recent[-1]['achievements']=[dict(code='gold',title='Golden key',goal=2,progress=2)]
 
 
+files = v1_documents(dict(games=[dict(id=g['game'], name={'en':g['title']},
+               version='1.0.0', cover=f"media/{g['game']}.svg") for g in recent[:-1]]))
+
+
 def route(r):
     url=r.request.url
     path=urlparse(url).path
     if url.startswith(catalog):
-        if url==catalog+'catalog.json':
-            games=[dict(id=g['game'],name={'en':g['title']}, cover=f"media/{g['game']}.svg") for g in recent[:-1]]
-            return r.fulfill(json={'games':games},headers={'access-control-allow-origin':'*'})
+        key=url.removeprefix(catalog)
+        if key in files:
+            assert '/games/' not in key, key
+            return r.fulfill(json=files[key],headers={'access-control-allow-origin':'*'})
         return r.fulfill(status=200 if mode['covers'] else 404,content_type='image/svg+xml',
              body='<svg xmlns="http://www.w3.org/2000/svg" width="130" height="65"><rect width="130" height="65" fill="#446588"/></svg>')
     if path in ('/profile/','/social/','/id/'):

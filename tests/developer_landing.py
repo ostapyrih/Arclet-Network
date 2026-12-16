@@ -3,6 +3,7 @@ import base64
 import os
 from pathlib import Path
 
+from catalog_browser_fixture import base as store_base, v1_documents
 from playwright.sync_api import expect, sync_playwright
 
 web = Path(__file__).resolve().parents[1] / 'web'
@@ -19,6 +20,7 @@ catalog = [
     dict(id='arduventure', version='1.0.2', icon_base64=icon),
     dict(id='microcity', version='1.1.0', icon_base64=icon),
 ]
+files = v1_documents(dict(games=catalog))
 with sync_playwright() as pw:
     browser = pw.chromium.launch(executable_path=os.getenv('CHROMIUM', '/usr/bin/chromium'),
         ignore_default_args=['--hide-scrollbars'],args=['--no-sandbox','--disable-gpu','--no-zygote','--single-process'])
@@ -49,9 +51,11 @@ with sync_playwright() as pw:
                 r.fulfill(json={})
             else:
                 r.fulfill(json=dict(reviewer=mode['reviewer'],developer=mode['projects'] if action=='list' else []))
-        elif url=='https://ostapyrih.github.io/Arclet-Store/catalog.json':
-            reads.append('catalog')
-            r.fulfill(status=200 if mode['catalog'] else 503,json={'games':catalog},
+        elif url.startswith(store_base):
+            path=url.removeprefix(store_base)
+            assert path in files and '/games/' not in path, path
+            reads.append('catalog-index' if path=='v1/index.json' else 'catalog-page')
+            r.fulfill(status=200 if mode['catalog'] else 503,json=files[path],
                 headers={'access-control-allow-origin':'*'})
         else:
             r.fulfill(status=404,body='')
@@ -63,7 +67,7 @@ with sync_playwright() as pw:
     expect(page.get_by_text('In Store',exact=True)).to_be_visible()
     expect(page.get_by_text('Not in Store',exact=True)).to_be_visible()
     expect(page.locator('.projects-icon svg')).to_have_count(3)
-    assert reads==['list','catalog'],reads
+    assert reads==['list','catalog-index','catalog-page'],reads
     toolbar=page.get_by_role('navigation',name='Developer Console')
     def tab_style(nav):
         return nav.evaluate('''nav => {

@@ -1,11 +1,11 @@
 """Render developer upload/build, reviewer queue and Store facts with local HTTP fixtures."""
 import os
 from pathlib import Path
+from catalog_browser_fixture import base as store_base, v1_documents
 from playwright.sync_api import expect, sync_playwright
 
 base = 'http://127.0.0.1:8787'
 web = Path(__file__).resolve().parents[1] / 'web'
-catalog = 'https://ostapyrih.github.io/Arclet-Store/catalog.json'
 sha = 'b'*128
 compatibility = dict(
     sdk_version='0.1.2', min_system='0.1.36', min_system_floor='0.1.36', display=['mono','color'],
@@ -20,7 +20,7 @@ uploads = []
 def fixture(r):
     global show_new
     url = r.request.url
-    if url.startswith(base+'/developer/') or url.startswith(base+'/?test_language='):
+    if url.startswith(base+'/developer/') or url.startswith(base+'/store/?test_language='):
         r.fulfill(path=web/'index.html')
     elif url in (base+'/id/app.js',base+'/id/app.css'):
         r.fulfill(path=web/'dist'/url.split('/')[-1])
@@ -44,9 +44,12 @@ def fixture(r):
         else:
             show_new = True
             r.fulfill(status=200,json=dict(sha512=sha,compatibility=compatibility))
-    elif url == catalog:
-        r.fulfill(json=dict(games=[dict(id='jumper',name=dict(en='Jumper'),version='0.1.0',min_system='0.1.36',
-                                        compatibility=compatibility)]),headers={'access-control-allow-origin':'*'})
+    elif url.startswith(store_base):
+        docs=v1_documents(dict(games=[dict(id='jumper',name=dict(en='Jumper'),version='0.1.0',min_system='0.1.36',
+                                          compatibility=compatibility)]))
+        path=url.removeprefix(store_base)
+        assert path in docs,path
+        r.fulfill(json=docs[path],headers={'access-control-allow-origin':'*'})
     else:
         r.fulfill(status=404)
 
@@ -72,7 +75,7 @@ with sync_playwright() as pw:
     expect(facts).to_contain_text('None')
     page.goto(base+'/developer/review/')
     expect(page.locator('.dev-review .build-compatibility')).to_contain_text('0.1.2')
-    page.goto(base+'/?test_language=uk#jumper')
+    page.goto(base+'/store/?test_language=uk#jumper')
     info=page.locator('.product-details')
     expect(info).to_contain_text('Версія SDK')
     expect(info).to_contain_text('Arclet OS 0.1.36 або новіша')

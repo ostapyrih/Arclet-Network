@@ -44,22 +44,23 @@ assert.throws(()=>parseCatalog({games:{}}))
  let reads=0,broken=false
  global.fetch=async (url,options)=>{
   reads++
-  assert.match(url,/\/catalog\.json$/)
   assert.equal(options.credentials,'omit')
   assert.equal(options.cache,'no-cache')
-  return {ok:!broken,json:async()=>input}
+  if(url.endsWith('/v1/index.json'))return new Response(null,{status:404})
+  assert.match(url,/\/catalog\.json$/)
+  return broken?new Response(null,{status:503}):new Response(JSON.stringify(input))
  }
  const first=refreshStoreCatalog(false)
  assert.equal(first,refreshStoreCatalog(true))
  await first
- assert.equal(reads,1)
+ assert.equal(reads,2)
  await refreshStoreCatalog(false)
- assert.equal(reads,1)
+ assert.equal(reads,2)
  broken=true
  await refreshStoreCatalog()
- assert.equal(reads,2)
+ assert.equal(reads,4)
  broken=false
  await refreshStoreCatalog(false)
- assert.equal(reads,3)
+ assert.equal(reads,6)
  console.log('ok: packed versions, UTF-8 bytes, catalog parsing, in-flight dedupe, freshness and offline retry')
 })().catch(error=>{console.error(error);process.exitCode=1})

@@ -13,6 +13,7 @@ import {GameIcon} from './cover'
 import {DeveloperTabs} from './developer-tabs'
 import {DeveloperWorkspaceLabel} from './developer-docs'
 import {ProjectsLanding,type Project} from './developer-landing'
+import {NewProject} from './developer-new-project'
 import {openDeveloperPage} from './developer-navigation'
 import {iconPaths} from './store-media'
 import {useStoreCatalog} from './store-catalog'
@@ -51,10 +52,13 @@ const assetSlots = {
 const submissionStatus = {review:t('In review','На перевірці'), changes:t('Changes requested','Потрібні зміни'), approved:t('Publishing via GitHub Actions','Публікується через GitHub Actions'), published:t('Published','Опубліковано')}
 const actionsURL = (run:number|null) => `https://github.com/ostapyrih/Arclet-Store/actions/${run?`runs/${run}`:'workflows/publish.yml'}`
 
+class ProjectIDConflict extends Error {}
+
 async function project<T>(action:string, fields:Fields={}, signal?:AbortSignal):Promise<{developer?:T; reviewer?:boolean; next?:number; environment?:string}> {
   const response = await fetch('/api/v1/id/developer', {
     method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({action,...fields}), signal
   })
+  if(action==='create'&&response.status===409) throw new ProjectIDConflict()
   if(response.status===409) throw Error(action==='submit'
     ?t('Check that the build has a newer version and the listing has a category and two different screenshots.','Перевірте, чи збірка має новішу версію, а лістинг має категорію та два різні скріншоти.')
     :action==='submitListing'?t('Refresh the listing. Only saved changes to a published game can be submitted when no review is open.','Оновіть лістинг. Подати можна лише збережені зміни до опублікованої гри без активного рев’ю.')
@@ -153,6 +157,7 @@ export function DeveloperProjects({game,analytics,nick}:{game:string;nick:string
   },[loaded,!!detail,view])
 
   useEffect(()=>{
+    if(creating)return
     const ctrl=new AbortController()
     const failed=(reason:unknown)=>{if(!ctrl.signal.aborted)setError(reason instanceof Error?reason.message:t('Connection unavailable.','Немає з’єднання.'))}
     if(review){
@@ -177,7 +182,7 @@ export function DeveloperProjects({game,analytics,nick}:{game:string;nick:string
       }).catch(failed)
     }
     return ()=>ctrl.abort()
-  },[game,review,view,revision,listingRevision])
+  },[game,review,view,revision,listingRevision,creating])
 
   async function perform(action:()=>Promise<void>, message=t('Saved.','Збережено.')) {
     if(busy)return
@@ -195,11 +200,10 @@ export function DeveloperProjects({game,analytics,nick}:{game:string;nick:string
     }
   }
 
-  function save(event:FormEvent<HTMLFormElement>, editing:boolean){
+  function saveListing(event:FormEvent<HTMLFormElement>){
     event.preventDefault()
-    if(editing&&editingText===undefined)return
+    if(editingText===undefined)return
     const fields=new FormData(event.currentTarget)
-    const id=editing?game:String(fields.get('game'))
     void perform(async()=>{
       const values = {
         text:String(fields.get('title')||''), detail:String(fields.get('description')||''),
@@ -209,23 +213,18 @@ export function DeveloperProjects({game,analytics,nick}:{game:string;nick:string
         utf8Bytes(values.detail.trim())>4000||utf8Bytes(values.descriptionEN.trim())>4000){
         throw Error(t('Shorten the title or description.','Скоротіть назву або опис.'))
       }
-      if(editing){
-        if(!isStoreGenre(genre))throw Error(t('Choose a Store category first.','Спочатку виберіть категорію магазину.'))
-        if(!values.titleEN.trim()){
-          selectListingLanguage('en')
-          throw Error(t('Enter the English game title.','Введіть назву гри англійською.'))
-        }
-        if(utf8Bytes(values.titleEN.trim())>31||utf8Bytes(values.text.trim())>47)
-          throw Error(t('SDK title limits are 31 bytes in English and 47 in Ukrainian.','Ліміти SDK для назв — 31 байт англійською та 47 українською.'))
-        if(!sdk.config||staleText||!await sdk.update(sdk.config.revision,{},undefined,{
-          name:{en:values.titleEN.trim(),uk:values.text.trim()},
-          description:{en:values.descriptionEN.trim(),uk:values.detail.trim()},assets:sdk.config.listing.assets,genre
-        }))throw Error(t('Draft changed. Review before retrying.','Чернетка змінилася. Перевірте перед повторною спробою.'))
-        resetEditor()
-      }else{
-        await project('create',{game:id,...values})
-        if(location.pathname===path)openDeveloperPage(projectURL(id))
+      if(!isStoreGenre(genre))throw Error(t('Choose a Store category first.','Спочатку виберіть категорію магазину.'))
+      if(!values.titleEN.trim()){
+        selectListingLanguage('en')
+        throw Error(t('Enter the English game title.','Введіть назву гри англійською.'))
       }
+      if(utf8Bytes(values.titleEN.trim())>31||utf8Bytes(values.text.trim())>47)
+        throw Error(t('SDK title limits are 31 bytes in English and 47 in Ukrainian.','Ліміти SDK для назв — 31 байт англійською та 47 українською.'))
+      if(!sdk.config||staleText||!await sdk.update(sdk.config.revision,{},undefined,{
+        name:{en:values.titleEN.trim(),uk:values.text.trim()},
+        description:{en:values.descriptionEN.trim(),uk:values.detail.trim()},assets:sdk.config.listing.assets,genre
+      }))throw Error(t('Draft changed. Review before retrying.','Чернетка змінилася. Перевірте перед повторною спробою.'))
+      resetEditor()
     })
   }
 
@@ -521,7 +520,7 @@ export function DeveloperProjects({game,analytics,nick}:{game:string;nick:string
             <p className="release-info">{t('English required. Ukrainian optional.','Англійська обов’язкова. Українська додаткова.')}</p>
             {staleText&&<p role="alert">{t('SDK text changed. Copy your edits before reloading.','SDK змінив текст. Скопіюйте свої правки перед оновленням.')}</p>}
             {sdk.error&&<p role="alert">{sdk.error}</p>}
-            <form key={editingText??listingKey} className="listing-editor" onSubmit={event=>save(event,true)}>
+            <form key={editingText??listingKey} className="listing-editor" onSubmit={saveListing}>
               <ListingFields disabled={busy||!sdk.config} onDirty={markText} locale={listingLanguage} select={selectListingLanguage}
                 en={{title:latest?latest.name.en||latest.name.uk:detail.title_en||detail.title,description:latest?.description.en??detail.description_en??''}}
                 uk={{title:latest?.name.uk??detail.title??'',description:latest?.description.uk??detail.description??''}}
@@ -652,17 +651,10 @@ export function DeveloperProjects({game,analytics,nick}:{game:string;nick:string
     </div>}
     </>
   }
-  if(creating)return <div className="dev-panel">
-    {home}
-    <h2>{t('New project','Новий проєкт')}</h2>
-    {status}
-    <form className="dev-form" onSubmit={event=>save(event,false)}>
-        <label>{t('English title','Назва англійською')} <input name="title_en" lang="en" required maxLength={96}/></label>
-        <label>{t('English description (optional)','Опис англійською (необов’язково)')} <textarea name="description_en" lang="en" maxLength={4000}/></label>
-        <label>{t('Game ID','ID гри')} <input name="game" required maxLength={27} pattern={'[a-z0-9][a-z0-9_\\-]{0,26}'}/></label>
-        <button disabled={busy}>{t('Create project','Створити проєкт')}</button>
-      </form>
-    </div>
+  if(creating)return <NewProject create={async values=>{
+    try{await project('create',{text:'',detail:'',...values});return 'created'}
+    catch(error){if(error instanceof ProjectIDConflict)return 'conflict';throw error}
+  }} onCreated={id=>openDeveloperPage(projectURL(id))}/>
   return <ProjectsLanding projects={projects} loaded={loaded} error={!!error} notice={status} navigation={toolbar}/>
 }
 

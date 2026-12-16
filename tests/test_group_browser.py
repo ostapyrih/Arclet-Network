@@ -3,6 +3,7 @@ import os
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import urlparse
+from catalog_browser_fixture import use_legacy_catalog
 from playwright.sync_api import expect, sync_playwright
 
 root = Path(__file__).resolve().parents[1]
@@ -94,6 +95,7 @@ with sync_playwright() as pw:
     page.set_default_timeout(6000)
     page.on('pageerror',lambda error:errors.append(str(error)))
     page.route('**/*',route)
+    use_legacy_catalog(page)
     page.add_init_script("""Object.defineProperty(navigator,'clipboard',{value:{
         async writeText(value){window.copiedInvite=value}
       }});""")

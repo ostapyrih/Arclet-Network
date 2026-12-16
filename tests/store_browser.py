@@ -2,6 +2,7 @@
 import base64
 import os
 import secrets
+from catalog_browser_fixture import use_legacy_catalog
 from playwright.sync_api import sync_playwright
 from identity import PORT, send
 
@@ -32,6 +33,7 @@ with sync_playwright() as pw:
                route.fulfill(json=catalog, headers={"Access-Control-Allow-Origin":"*"}))
     origin = f"http://127.0.0.1:{PORT}"
     home = origin + "/store/"
+    use_legacy_catalog(page)
     page.goto(home)
     banner_icon = page.locator(".banner .icon-art svg.game-icon")
     banner_icon.wait_for()

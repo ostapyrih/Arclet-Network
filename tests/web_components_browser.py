@@ -1,6 +1,7 @@
 """Browser fixtures through the production web entry point; no external writes."""
 import os
 from pathlib import Path
+from catalog_browser_fixture import use_legacy_catalog
 from playwright.sync_api import expect, sync_playwright
 
 base = 'http://127.0.0.1:8787'
@@ -49,6 +50,7 @@ with sync_playwright() as pw:
     page=browser.new_page(viewport=dict(width=360,height=740))
     page.set_default_timeout(5000)
     page.route('**/*',route)
+    use_legacy_catalog(page)
     page.goto(base+'/store/')
     expect(page.locator('.arc-initial')).to_have_text('E')
     expect(page.get_by_role('alert')).to_contain_text('The catalog is unavailable.')

@@ -1,6 +1,7 @@
 """CLI access moves to Account settings without breaking terminal-issued links."""
 import os
 from pathlib import Path
+from catalog_browser_fixture import use_legacy_catalog
 from playwright.sync_api import expect, sync_playwright
 
 base='http://127.0.0.1:8787'
@@ -51,6 +52,7 @@ with sync_playwright() as pw:
     browser=pw.chromium.launch(executable_path=os.getenv('CHROMIUM','/usr/bin/chromium'),args=['--no-sandbox'])
     p=browser.new_page(viewport=dict(width=390,height=900),permissions=['clipboard-read','clipboard-write'])
     p.route('**/*',route)
+    use_legacy_catalog(p)
     p.on('pageerror',lambda e: errors.append(str(e)))
     signin=base+'/developer/cli/?code=c0ffee24'
     p.goto(signin)

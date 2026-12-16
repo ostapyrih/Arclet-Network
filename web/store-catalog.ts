@@ -1,10 +1,10 @@
-import {useEffect,useSyncExternalStore} from 'react'
-import {parseCatalog,type CatalogGame} from './store-catalog-data'
-import {storeBase} from './store-media'
+import {useEffect,useState,useSyncExternalStore} from 'react'
+import type {CatalogGame} from './store-catalog-data'
+import {readStoreCatalog,readStoreGame,type CatalogEdition} from './store-catalog-read'
 
 export {parseCatalog,type CatalogGame} from './store-catalog-data'
 
-type Snapshot={games?:ReadonlyMap<string,CatalogGame>;status:'loading'|'ready'|'error'}
+type Snapshot=Partial<CatalogEdition>&{status:'loading'|'ready'|'error'}
 let snapshot:Snapshot={status:'loading'}
 let freshUntil=0
 let pending:Promise<void>|undefined
@@ -19,11 +19,9 @@ export function refreshStoreCatalog(force=true){
  pending=Promise.resolve().then(async()=>{
   publish({...snapshot,status:'loading'})
   try{
-   const response=await fetch(storeBase+'catalog.json',{credentials:'omit',cache:'no-cache'})
-   if(!response.ok)throw Error('Store catalog unavailable')
-   const games=parseCatalog(await response.json())
+   const edition=await readStoreCatalog()
    freshUntil=Date.now()+30_000
-   publish({games,status:'ready'})
+   publish({...edition,status:'ready'})
   }catch{
    freshUntil=0
    publish({...snapshot,status:'error'})
@@ -44,4 +42,23 @@ export function useStoreCatalog(enabled=true,revision=0){
   return ()=>window.removeEventListener('online',online)
  },[enabled])
  return catalog
+}
+
+// The list, developer console and profile need only summaries. Fetch the
+// complete listing for the game being shown, never one request per card.
+export function useStoreGame(revision:string|undefined,summary:CatalogGame|undefined){
+ const [attempt,retry]=useState(0)
+ const [result,set]=useState<{revision:string;summary:CatalogGame;attempt:number;game?:CatalogGame}>()
+ useEffect(()=>{
+  if(!revision||!summary)return
+  const controller=new AbortController()
+  readStoreGame(revision,summary,controller.signal).then(game=>{
+   if(!controller.signal.aborted)set({revision,summary,attempt,game})
+  }).catch(()=>{
+   if(!controller.signal.aborted)set({revision,summary,attempt})
+  })
+  return ()=>controller.abort()
+ },[revision,summary,attempt])
+ const selected=result?.revision===revision&&result?.summary===summary&&result?.attempt===attempt?result:undefined
+ return {game:revision?selected?.game:summary,failed:!!selected&&!selected.game,retry:()=>retry(n=>n+1)}
 }

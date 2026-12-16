@@ -1,0 +1,66 @@
+.profile-page:has(.new-project)>.developer-profile-heading{display:none}
+.new-project{color:#f4f6fb;min-width:0}
+.new-project svg{display:block;width:17px;height:17px;flex:none}
+.developer a.new-project-back{display:inline-flex;align-items:center;gap:7px;min-height:36px;color:#c3ccda;font-weight:650;font-size:13px;text-decoration:none}
+.developer a.new-project-back:hover{color:#bcfa75}
+.new-project-back svg{width:14px;height:14px}
+.new-project-heading{margin:20px 0 26px}
+.new-project-heading .developer-workspace-links{justify-content:flex-start;gap:6px 12px}
+.developer .new-project-heading a.developer-docs-link{min-height:24px;color:#a9b5c6}
+.developer .new-project-heading a.developer-docs-link:hover{color:#bcfa75}
+.new-project-heading .developer-docs-link svg{width:12px;height:12px}
+.new-project h1{font-size:clamp(31px,5vw,47px);letter-spacing:-.055em;line-height:1.04;margin:4px 0 9px}
+.developer .new-project-heading p{margin:0;color:#c3ccda;font-size:15px}
+.new-project-grid{display:grid;grid-template-columns:minmax(0,1.66fr) minmax(0,1fr);gap:20px;align-items:start}
+.new-project-card{min-width:0;margin:0;padding:24px;border:1px solid #333b49;border-radius:16px;background:#1b2029}
+.new-project-card fieldset{margin:0;border:0;padding:0;min-width:0}
+.new-project-field+.new-project-field{margin-top:22px}
+.new-project-card label{margin:0 0 7px;font-size:14px;font-weight:700}
+.new-project .new-project-card :is(input,textarea){margin:0;min-height:44px;padding:10px 12px;border:1px solid #455061;border-radius:9px;background:#141920;color:#f4f6fb;font:15px/1.5 system-ui,sans-serif}
+.new-project .new-project-card textarea{min-height:82px;margin-bottom:10px}
+.new-project-card :is(input,textarea)::placeholder{color:#8e9aab}
+.new-project .new-project-card #create-game-id{font:14px/1.5 ui-monospace,monospace}
+.new-project .new-project-card :is(input,textarea):focus-visible{outline:2px solid #bcfa75;outline-offset:1px}
+.new-project .new-project-card :is(input,textarea)[aria-invalid=true]{border-color:#e69587}
+.developer .new-project :is(p.new-project-note,p.new-project-error){font-size:12px;margin:6px 0 0;overflow-wrap:anywhere}
+.developer .new-project p.new-project-note{color:#a9b5c6}
+.developer .new-project p.new-project-error{color:#ffb5a7}
+.new-project-note code{display:inline;padding:0;margin:0;border:0;background:none;color:#dfe6ef;font:inherit;font-family:ui-monospace,monospace}
+.new-project-optional{border-block:1px solid #333b49;margin-top:22px}
+.new-project-optional summary{display:flex;align-items:center;gap:9px;min-height:49px;list-style:none;color:#dfe6ef;font-size:14px;font-weight:660;cursor:pointer}
+.new-project-optional summary:hover{color:#bcfa75}
+.new-project-optional summary::-webkit-details-marker{display:none}
+.new-project-optional summary svg{width:15px;height:15px;color:#a9b5c6}
+.new-project-optional[open] summary svg{transform:rotate(45deg)}
+.new-project-optional summary small{color:#a9b5c6;font-size:12px;font-weight:500;margin-left:auto}
+.developer .new-project .new-project-optional .new-project-error{margin:0 0 10px}
+.new-project-actions{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:21px}
+.developer .new-project-actions p.new-project-note{margin:0;line-height:1.35}
+.developer .new-project-actions button.release-action.primary:not(.link){min-height:44px;display:inline-flex;align-items:center;justify-content:center;gap:9px;flex:none;font-weight:760;font-size:14px}
+.new-project-next{padding:20px;background:#161c23}
+.new-project-next h2{margin:0;font-size:17px;letter-spacing:-.02em}
+.new-project-next ol{list-style:none;margin:13px 0 0;padding:0}
+.new-project-next li{position:relative;display:grid;grid-template-columns:30px minmax(0,1fr);align-items:start;gap:11px;padding:0 0 15px}
+.new-project-next li:last-child{padding-bottom:0}
+.new-project-next li:not(:last-child)::after{position:absolute;content:"";top:30px;bottom:0;left:14px;border-left:1px solid #394452}
+.new-project-next li>span{display:grid;place-items:center;width:30px;height:30px;border:1px solid #36434e;border-radius:8px;color:#b9c9b8;background:#212a30}
+.new-project-next li:first-child>span{color:#bcfa75;background:#263627;border-color:#446044}
+.new-project-next b{display:block;font-size:13px;letter-spacing:-.01em;margin-bottom:2px}
+.developer .new-project-next li p{margin:0;color:#a9b5c6;font-size:12px}
+@media(max-width:700px){
+ .new-project-grid{grid-template-columns:1fr;gap:12px}
+ .new-project-heading{margin:11px 0 16px}
+ .new-project h1{margin:4px 0 7px}
+ .developer .new-project-heading p{font-size:13px;line-height:1.45}
+ .new-project-card,.new-project-next{padding:15px;border-radius:13px}
+ .new-project-field+.new-project-field,.new-project-optional{margin-top:17px}
+ .new-project-optional summary{min-height:44px;font-size:13px;gap:7px}
+ .new-project-optional summary small{font-size:11px}
+ .new-project-actions{align-items:flex-start;flex-direction:column;margin-top:15px;gap:8px}
+ .new-project-actions p{order:2}
+ .new-project .new-project-card :is(input,textarea,#create-game-id){font-size:16px}
+ .developer .new-project-actions button.release-action.primary:not(.link){width:100%}
+ .new-project-next h2{font-size:15px}
+ .new-project-next ol{margin-top:10px}
+ .new-project-next li{gap:9px;padding-bottom:11px}
+}

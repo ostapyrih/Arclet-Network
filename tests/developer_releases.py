@@ -4,6 +4,7 @@ import secrets
 from pathlib import Path
 
 from identity import PORT, send
+from catalog_browser_fixture import use_legacy_catalog
 from playwright.sync_api import expect, sync_playwright
 from services import sql
 
@@ -65,6 +66,7 @@ with sync_playwright() as pw:
             expect(page.locator('#build-'+digest+' .dev-test')).to_have_count(1)
 
     login(owner_cookie)
+    use_legacy_catalog(page)
     page.goto(base+'/developer/')
     expect(page.get_by_role('link',name='Review queue')).to_be_visible()
     page.get_by_role('link',name='Orbital Garden',exact=False).click()

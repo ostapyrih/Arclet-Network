@@ -10,7 +10,7 @@ import {Cover,GameIcon} from './cover'
 import {ScreenshotGallery} from './screenshot-gallery'
 import {useEffect,useState,useRef} from 'react'
 import {localized,t} from './language'
-import {refreshStoreCatalog,useStoreCatalog,type CatalogGame as Game} from './store-catalog'
+import {refreshStoreCatalog,useStoreCatalog,useStoreGame,type CatalogGame as Game} from './store-catalog'
 import {type Device,labels,consoleLabel,size,hasJob} from './console-data'
 export {consoleLabel} from './console-data'
 function gameCover(g:Game){
@@ -117,15 +117,16 @@ export function Companion({nick,shop,link}:CompanionProps){
   catch(e){setError(e instanceof Error?e.message:t('Connection unavailable','Немає з’єднання'));return false}
   finally{setBusy(false)}
  }
+ const detailID=storeFragmentID(hash)
+ const summary=detailID?catalog.games?.get(detailID):undefined
+ const featured=games.find(g=>g.genre==='rpg')??games[0]
+ const complete=useStoreGame(catalog.revision,shop?(summary??(!query&&!genre?featured:undefined)):undefined)
  if(!shop)return <Consoles nick={nick} devices={devices} selected={d} busy={busy} link={link}
   error={error} refreshError={refreshError} refresh={async()=>{await refresh().catch(()=>{})}}
   select={number=>{select(number);setError('');sessionStorage.setItem(storageKey,String(number))}} send={send}/>
 
  const visible=games.filter(g=>(!genre||catalogGenre(g)===genre)&&
    [g.name.uk,g.name.en,g.author,g.publisher,g.id].join(' ').toLowerCase().includes(query.trim().toLowerCase()))
- const detailID=storeFragmentID(hash)
- const detail=detailID?catalog.games?.get(detailID):undefined
- const featured=games.find(g=>g.genre==='rpg')??games[0]
  async function queueInstall(g:Game,destination:Device){
   const operation=installOperation(destination,g)
   if(busy||!operation||hasJob(destination,g.id))return
@@ -205,10 +206,12 @@ export function Companion({nick,shop,link}:CompanionProps){
     </>}
    </ModalFrame>
   {!catalog.games&&catalog.status==='loading'?<p>{t('Loading the catalog…','Завантажуємо каталог…')}</p>:!catalog.games&&catalog.status==='error'?<p role="alert">{t('The catalog is unavailable.','Каталог недоступний.')} <button type="button" className="link" onClick={()=>void refreshStoreCatalog()}>{t('Try again','Спробувати знову')}</button></p>:
-   detail?<><a className="back" href="#">← {t('All games','Усі ігри')}</a>{banner(detail,true)}
-    <ProductDetails game={detail}/></>:
+   summary?<><a className="back" href="#">← {t('All games','Усі ігри')}</a>
+    {complete.game?<>{banner(complete.game,true)}<ProductDetails game={complete.game}/></>:
+     complete.failed?<p role="alert">{t('Could not load this listing.','Не вдалося завантажити сторінку гри.')} <button type="button" className="link" onClick={()=>{void refreshStoreCatalog();complete.retry()}}>{t('Try again','Спробувати знову')}</button></p>:
+     <p role="status">{t('Loading the game…','Завантажуємо сторінку гри…')}</p>}</>:
    <>
-    {featured&&!query&&!genre&&banner(featured)}
+    {featured&&!query&&!genre&&banner(complete.game??featured)}
     <div className="filters">
      <h2>{t('All games','Усі ігри')}</h2>
      <input type="search" aria-label={t('Search games','Пошук ігор')} placeholder={t('Title, author or publisher','Назва, автор або видавець')} value={query} onChange={e=>search(e.target.value)}/>

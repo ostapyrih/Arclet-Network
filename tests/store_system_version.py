@@ -1,10 +1,10 @@
 """Render public Store details against a fixture of the signed catalog, without writes."""
 import os
 from pathlib import Path
+from catalog_browser_fixture import base as store_base, v1_documents
 from playwright.sync_api import expect, sync_playwright
 
 base = 'http://127.0.0.1:8787'
-catalog = 'https://ostapyrih.github.io/Arclet-Store/catalog.json'
 web = Path(__file__).resolve().parents[1] / 'web'
 original = 'https://github.com/Lorandil/TinyDungeon'
 port = 'https://github.com/ostapyrih/Arclet/tree/87d4b498a2154638f5d9d70ced82fd5f3e6805c1/games/tinydungeon'
@@ -27,12 +27,15 @@ with sync_playwright() as pw:
     fixture = dict(pinned)
     def route(r):
         url = r.request.url
-        if url.startswith(base+'/?test_language='):
+        if url.startswith(base+'/store/?test_language='):
             r.fulfill(path=web/'index.html')
         elif url in (base+'/id/app.js',base+'/id/app.css'):
             r.fulfill(path=web/'dist'/url.split('/')[-1])
-        elif url == catalog:
-            r.fulfill(json={'games':[fixture]},headers={'access-control-allow-origin':'*'})
+        elif url.startswith(store_base):
+            docs=v1_documents(dict(games=[fixture]))
+            path=url.removeprefix(store_base)
+            assert path in docs,path
+            r.fulfill(json=docs[path],headers={'access-control-allow-origin':'*'})
         else:
             r.fulfill(status=401)
     page.route('**/*',route)
@@ -48,7 +51,7 @@ with sync_playwright() as pw:
         ):
             fixture.clear()
             fixture.update(pinned,**changed)
-            page.goto(base+'/?test_language='+lang+'#'+fixture['id'])
+            page.goto(base+'/store/?test_language='+lang+'#'+fixture['id'])
             page.reload()
             info=page.locator('.product-details')
             expect(info).to_be_visible()

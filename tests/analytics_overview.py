@@ -4,6 +4,7 @@ import os
 from datetime import date, timedelta
 from pathlib import Path
 
+from catalog_browser_fixture import use_legacy_catalog
 from playwright.sync_api import expect, sync_playwright
 
 web = Path(__file__).resolve().parents[1] / 'web'
@@ -88,6 +89,7 @@ with sync_playwright() as pw:
     page.set_default_timeout(5000)
     page.on('pageerror', lambda error: errors.append(str(error)))
     page.route('**/*', route)
+    use_legacy_catalog(page)
     page.goto(base+'/developer/analytics/')
     nav = page.get_by_role('navigation', name='Developer Console')
     expect(nav.get_by_role('link', name='Analytics')).to_have_attribute('aria-current', 'page')

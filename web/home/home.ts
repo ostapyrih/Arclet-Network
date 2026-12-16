@@ -1,6 +1,5 @@
 import {legacyStoreCandidate,storeGamePath} from '../site-route'
-import {parseCatalog} from '../store-catalog-data'
-import {storeBase} from '../store-media'
+import {readStoreCatalog,readStoreGame} from '../store-catalog-read'
 import {languageStorageKey} from '../language-storage'
 
 const preference = new URLSearchParams(location.search).get('lang')
@@ -38,12 +37,12 @@ async function checkOldLink() {
  request = controller
  const expiry = setTimeout(() => controller.abort('timeout'), 8000)
  try {
-  const response = await fetch(storeBase + 'catalog.json', {credentials:'omit',cache:'no-cache',signal:controller.signal})
-  if (!response.ok) throw Error('Store catalog unavailable')
-  const games = parseCatalog(await response.json())
+  const {games,revision} = await readStoreCatalog(controller.signal)
+  const game = games.get(target)
+  if (game && revision) await readStoreGame(revision,game,controller.signal)
   // Replace rather than push; Back should leave the old deep link instead
   // of landing in a redirect loop. Do not steal a newer landing anchor.
-  if (!controller.signal.aborted && target === candidate() && games.has(target))
+  if (!controller.signal.aborted && target === candidate() && game)
    location.replace(storeGamePath(target))
  } catch {
   if (request === controller && target === candidate() &&

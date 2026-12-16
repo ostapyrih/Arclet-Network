@@ -1,6 +1,7 @@
 """Run after (cd web && npm run build); intercept every request, including catalog."""
 import os
 from pathlib import Path
+from catalog_browser_fixture import use_legacy_catalog
 from playwright.sync_api import expect, sync_playwright
 
 base = 'http://127.0.0.1:8787'
@@ -79,6 +80,7 @@ with sync_playwright() as pw:
     p = browser.new_page(viewport=dict(width=390, height=900))
     p.set_default_timeout(5000)
     p.route('**/*', route)
+    use_legacy_catalog(p)
     p.on('pageerror', lambda e: errors.append(str(e)))
     p.goto(url)
     svc = p.locator('.services')

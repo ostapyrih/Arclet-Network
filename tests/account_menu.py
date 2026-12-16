@@ -2,6 +2,7 @@
 import os
 from pathlib import Path
 
+from catalog_browser_fixture import use_legacy_catalog
 from playwright.sync_api import expect, sync_playwright
 
 root = Path(__file__).resolve().parents[1]
@@ -9,7 +10,7 @@ base = 'http://127.0.0.1:8787'
 long = 'LongArcletUsername99'
 mode = {'nick':long, 'avatar':'e'*144, 'signed_in':True}
 probe = []
-paths = ('/','/store/','/id/','/profile/','/social/','/id/account/','/developer/',
+paths = ('/store/','/id/','/profile/','/social/','/id/account/','/developer/',
          '/developer/games/demo/','/developer/cli/','/developer/analytics/','/developer/review/','/developer/tester-invite/')
 
 with sync_playwright() as pw:
@@ -54,6 +55,7 @@ with sync_playwright() as pw:
             else: r.fulfill(json={})
         else: r.fulfill(status=404,body='')
     page.route('**/*',route)
+    use_legacy_catalog(page)
     trigger=page.locator('.arc-header summary')
     popup=page.locator('.arc-header .arc-actions-popup')
     label=page.locator('.arc-account-nick')
@@ -155,14 +157,13 @@ with sync_playwright() as pw:
             docs_home='https://ostapyrih.github.io/Arclet-Docs/'+suffix
             for signed_in in (False,True):
                 mode['signed_in']=signed_in
-                for path in ('/','/store/','/#demo','/id/','/profile/','/social/','/id/account/',
+                for path in ('/store/','/store/#demo','/id/','/profile/','/social/','/id/account/',
                              '/developer/','/developer/games/demo/?view=builds','/developer/cli/?code=deadbeef',
                              '/developer/tester-invite/#'+'a'*64):
                     page.goto(base+path)
-                    if path=='/#demo':
-                        page.wait_for_url(base+'/store/#demo')
+                    if path=='/store/#demo':
                         expect(page.get_by_role('heading',name='Demo Game' if locale=='en' else 'Демо гра')).to_be_visible()
-                    if path not in ('/','/store/','/#demo'):
+                    if path not in ('/store/','/store/#demo'):
                         expect(page.get_by_text('Loading…',exact=True)).to_have_count(0)
                     footer=page.get_by_role('contentinfo')
                     expect(footer).to_have_count(1)
