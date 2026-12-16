@@ -383,11 +383,22 @@ func (l *limiter) allow() bool {
 	l.used++
 	return l.used <= 120
 }
+func writeWebSessionCookie(w http.ResponseWriter, token string, age int) {
+	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: token, Secure: true, HttpOnly: true, Path: "/", SameSite: http.SameSiteStrictMode, MaxAge: age})
+}
+
 func identity(db *sql.DB, matches *hub) http.Handler {
 	matchHost := os.Getenv("MATCH_HOST")
 	var budget, joins, calls limiter
 	workers := make(chan struct{}, 4)
+	settings := accountSettingsHTTP(db, &budget, workers)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		op := r.PathValue("op")
+		switch op {
+		case "account-settings", "account-profile", "account-password":
+			settings(w, r)
+			return
+		}
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Content-Type", "application/json")
 		send := func(status int, v result) {
@@ -397,7 +408,6 @@ func identity(db *sql.DB, matches *hub) http.Handler {
 			encoder.Encode(v)
 		}
 		fail := func(status int, msg string) { send(status, result{Error: msg}) }
-		op := r.PathValue("op")
 		actual := r.Header.Get("Content-Type")
 		expected := "application/json"
 		boundary := ""
@@ -569,7 +579,7 @@ func identity(db *sql.DB, matches *hub) http.Handler {
 			if op == "logout" {
 				age = -1
 			}
-			http.SetCookie(w, &http.Cookie{Name: cookieName, Value: out.Token, Secure: true, HttpOnly: true, Path: "/", SameSite: http.SameSiteStrictMode, MaxAge: age})
+			writeWebSessionCookie(w, out.Token, age)
 			out.Token = ""
 		}
 		if op == "package" {

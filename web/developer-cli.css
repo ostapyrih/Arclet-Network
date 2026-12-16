@@ -1,10 +1,4 @@
-.cli-settings{display:block;min-width:0}
-.cli-settings h1{font-size:clamp(28px,4vw,40px);margin:0 0 16px}
-.cli-settings-layout{display:grid;grid-template-columns:180px minmax(0,1fr);gap:14px;align-items:start}
-.cli-settings-nav{display:grid;background:#191e26;border:1px solid #303845;border-radius:12px;padding:5px;margin:0;gap:3px}
-.cli-settings-nav a{min-height:44px;display:flex;align-items:center;text-decoration:none;border-radius:8px;padding:6px 10px;color:#c3ccda}
-.cli-settings-nav a:hover,.cli-settings-nav a[aria-current=page]{background:#293728;color:#d4f5b5}
-.cli-settings-panel>p,.cli-approve p{font-size:14px;color:#a9b5c6}
+.cli-approve p{font-size:14px;color:#a9b5c6}
 .cli-section-header,.cli-build-actions,.cli-link-row{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
 .cli-section-header h3,.cli-approve h3{margin:0;font-size:16px}
 .cli-approve{padding:12px;background:#141a22;border:1px solid #384250;border-radius:10px;margin:12px 0}
@@ -23,4 +17,3 @@
 .cli-build-disclosure pre code{white-space:pre-wrap;overflow-wrap:anywhere;margin:0;padding:9px;font-size:12px}
 .cli-build-disclosure .cli-build-actions{justify-content:space-between;margin-bottom:0}
 .cli-build-disclosure [role=status]:empty{display:none}
-@media(max-width:730px){.cli-settings-layout{grid-template-columns:1fr;gap:8px}.cli-settings-nav{grid-template-columns:repeat(2,minmax(0,1fr))}}

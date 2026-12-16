@@ -8,11 +8,11 @@ import {followDeveloperLink,useDeveloperRoute} from './developer-navigation'
 import {DeveloperDocsLink} from './developer-docs'
 import {SiteFooter} from './site-footer'
 import {homePath,storePath,storeGamePath,storeInstallReturn} from './site-route'
-import {DeveloperCLI} from './developer-cli'
+import {AccountSettings,accountSettingsTitle} from './account-settings'
 import {MyProfile,Social} from './social'
 import {Companion} from "./companion"
 import {language, setLanguage, t} from './language'
-import {useEffect, useState, useRef, FormEvent} from 'react'
+import {useEffect, useState, useRef, useCallback, FormEvent} from 'react'
 import {createRoot} from 'react-dom/client'
 import './app.css'
 import './consoles.css'
@@ -41,7 +41,6 @@ if(testerInvite&&location.hash)history.replaceState(history.state,'',location.pa
 const developer=!testerInvite&&location.pathname.startsWith('/developer/')
 const profile=location.pathname==='/profile/'
 const settings=location.pathname==='/id/account/'
-const accountSettingsTitle=t('Account settings','Налаштування акаунта')
 const social=location.pathname==='/social/'
 const shop=location.pathname===storePath
 const publicPage=shop
@@ -64,7 +63,7 @@ function App(){
   const route=useDeveloperRoute()
   const path=route.split('?')[0]
   const legacyCLI=path==='/developer/cli/'
-  const cli=legacyCLI||settings
+  const accountPage=legacyCLI||settings
   const [linkOpen,setLinkOpen]=useState(false)
   const linkOpener=useRef<HTMLButtonElement>(null)
   const [mode,setMode]=useState<Mode>('login')
@@ -74,6 +73,10 @@ function App(){
   const [message,setMessage]=useState('')
   const [done,setDone]=useState(false)
   const signedIn=user&&!user.recovery
+  const onSignedOut=useCallback(()=>{
+    setUser(undefined);setMode('login');setDone(false);setSession('ready')
+    setMessage(t('Your session expired. Sign in again.','Сеанс завершився. Увійдіть знову.'))
+  },[])
   const change=(next:Mode)=>{setMode(next);setMessage('');setDone(false)}
   function openLinkDialog(trigger:HTMLButtonElement){
     linkOpener.current=trigger
@@ -124,7 +127,7 @@ function App(){
        </>}>
         <a href="/profile/" aria-current={profile?'page':undefined}>{profileTitle}</a>
         <a href="/developer/" aria-current={developer&&!legacyCLI?'page':undefined}>{developerTitle}</a>
-        {signedIn&&<a href="/id/account/" aria-current={cli?'page':undefined}>{accountSettingsTitle}</a>}
+        {signedIn&&<a href="/id/account/" aria-current={accountPage?'page':undefined}>{accountSettingsTitle}</a>}
         <div className="arc-language-row">
           <span aria-hidden="true">{t('Language','Мова')}</span>
           <div className="arc-language-switch" role="group" aria-label={t('Website language','Мова сайту')}>
@@ -143,10 +146,11 @@ function App(){
        <button onClick={()=>void checkSession()}>{t('Retry','Повторити')}</button>
      </section></div>:
      testerInvite&&(!validTestInvite(inviteToken)||signedIn)?<TesterInvite key={user?.nick} nick={user?.nick} token={inviteToken}/>:
-     (developer||social||profile||settings)&&user&&!user.recovery?<div className="profile-page" onClick={developer?followDeveloperLink:undefined}>
+     accountPage&&signedIn?<AccountSettings key={user.nick} user={user} route={route} legacy={legacyCLI} onSignedOut={onSignedOut}/>:
+     (developer||social||profile)&&user&&!user.recovery?<div className="profile-page" onClick={developer?followDeveloperLink:undefined}>
        {developer&&!legacyCLI&&<div className="profile-heading developer-profile-heading"><h1>{developerTitle}</h1><DeveloperDocsLink/></div>}
       {message&&<p role="alert">{message}</p>}
-      {cli?<DeveloperCLI key={user.nick} nick={user.nick} legacy={legacyCLI}/>:developer?<Developer key={user.nick+":"+path}/>:profile?<MyProfile key={user.nick} me={user.nick}
+      {developer?<Developer key={user.nick+":"+path}/>:profile?<MyProfile key={user.nick} me={user.nick}
         onAvatarChange={avatar=>setUser(current=>current?.nick===user.nick?{...current,avatar}:current)}/>:<Social key={user.nick} me={user.nick}/>}
     </div>:shop?<>{message&&<p role="alert">{message}</p>}<Companion key={user?.nick} nick={user?.nick} shop/></>:signedIn?<>
       {message&&<p className="console-error" role="alert">{message}</p>}
@@ -177,7 +181,7 @@ function App(){
          <button onClick={()=>setUser({nick:user.nick,avatar:user.avatar})}>{t('I saved the code','Код збережено')}</button>
       </> : <>
           <h1>{mode==='login'?t('Sign in to Arclet ID','Увійти в Arclet ID'):labels[mode]}</h1>
-           {!user&&mode==='login'&&<p>{cli?t('Sign in to Arclet ID to authorize the CLI.','Увійдіть в Arclet ID, щоб авторизувати CLI.'):developer?t('Sign in to open the Developer Console.','Увійдіть, щоб відкрити кабінет розробника.'):social?t('Sign in to open Community.','Увійдіть, щоб відкрити спільноту.'):testerInvite?t('Sign in to review this invitation. You will be asked to accept it next.','Увійдіть, щоб переглянути запрошення. Після входу ви зможете прийняти його.'):profile?t('Sign in to see your profile and achievements.','Увійдіть, щоб переглянути профіль і досягнення.'):t('Sign in to link a console and manage games.','Увійдіть, щоб прив’язати консоль і керувати іграми.')}</p>}
+           {!user&&mode==='login'&&<p>{legacyCLI?t('Sign in to Arclet ID to authorize the CLI.','Увійдіть в Arclet ID, щоб авторизувати CLI.'):settings?t('Sign in to manage your account settings.','Увійдіть, щоб керувати налаштуваннями акаунта.'):developer?t('Sign in to open the Developer Console.','Увійдіть, щоб відкрити кабінет розробника.'):social?t('Sign in to open Community.','Увійдіть, щоб відкрити спільноту.'):testerInvite?t('Sign in to review this invitation. You will be asked to accept it next.','Увійдіть, щоб переглянути запрошення. Після входу ви зможете прийняти його.'):profile?t('Sign in to see your profile and achievements.','Увійдіть, щоб переглянути профіль і досягнення.'):t('Sign in to link a console and manage games.','Увійдіть, щоб прив’язати консоль і керувати іграми.')}</p>}
         <form key={mode} onSubmit={e=>submit(mode,e)}>
              <label>{t('Username','Ім’я користувача')}<input name="nick" required autoComplete="username" pattern="[a-zA-Z0-9_]{3,20}" placeholder={t('3–20 letters, digits, or underscores','3–20 латинських літер, цифр або _')}/></label>
              {mode==='register' && <label>{t('Email (optional)','Електронна пошта (необов’язково)')}<input name="email" type="email" maxLength={254} autoComplete="email"/></label>}

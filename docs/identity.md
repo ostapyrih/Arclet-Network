@@ -35,9 +35,39 @@ credentials or code, 409 for conflicting links or nickname, 429 for a busy
 service, 503 for database failure. The single-instance request budget is
 shared. Set proxy rate limits before opening public registration.
 
+## Account settings
+
+The signed-in web settings use the existing `__Host-arclet` cookie only.
+All three operations are `POST /api/v1/id/{operation}` with JSON and `Cache-Control: no-store`.
+They neither accept a console credential nor take a target username/account ID.
+
+- `account-settings`: `{}` reads `{nick, display_name, email}`. `nick` is
+  immutable. Unset private fields are returned as empty strings.
+- `account-profile`: `{display_name, email}` replaces both private fields.
+  Send an empty value to clear it. A display name is optional, at most
+  64 Unicode code points and 256 UTF-8 bytes after trim; no control characters,
+  bidi formatting controls or line separators. Contact email is optional,
+  unverified, and limited to 254 bytes; no messages are sent. It is not
+  usable for login or recovery. Neither field is published to Community,
+  console clients, or the usual identity `me` endpoint.
+- `account-password`: `{current_password, new_password}` changes a
+  password after verifying the current one. The new password must be
+  10–63 UTF-8 bytes; use characters available on the console keyboard if
+  you sign in directly on a console. Existing passwords of up to 128
+  bytes are accepted as the current password. Success returns `{}` and a
+  new session cookie; all old browser sessions are signed out. The
+  operation leaves console sessions, approved pairings, CLI connections,
+  console ownership, and the recovery code unchanged. It does not send email.
+
+The UI can distinguish `invalid`, `invalid_name`, `invalid_email` and
+`invalid_password_length` (400), `denied` (401), `forbidden` or
+`incorrect_password` (403), `busy` (429) and `unavailable` (503).
+Never log request bodies, passwords, contact fields or session cookies.
+
 ## Checks
 
 Use a disposable local Compose database. The tests create random accounts.
-Run python3 tests/identity.py and optionally python3 tests/browser.py with
-Playwright and Chromium installed. Both connect to loopback only. API_PORT
-selects a different local port. Run go test ./... for unit checks.
+Run `python3 tests/identity.py` and `python3 tests/account_settings.py`.
+With Playwright and Chromium installed, also run `python3 tests/browser.py`.
+These tests connect to loopback only. `API_PORT` selects a different local port.
+Run `go test ./...` for unit checks.

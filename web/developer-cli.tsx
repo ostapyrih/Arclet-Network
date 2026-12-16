@@ -6,17 +6,19 @@ import './developer-cli.css'
 
 type Login = {id:number; created_at:string; expires:string}
 
+class CLIExpired extends Error {}
 async function request(action:string, fields:Record<string,string|number>={}) {
   const response=await fetch('/api/v1/id/developer',{
     method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,...fields})
   })
+  if(response.status===401&&action!=='cliApprove')throw new CLIExpired()
   if(response.status===401)throw Error(t('The code is invalid or has expired. Run arclet login again.','Код недійсний або прострочений. Запустіть arclet login ще раз.'))
   if(response.status===429)throw Error(t('Too many attempts. Wait a minute and try again.','Забагато спроб. Спробуйте за хвилину.'))
   if(!response.ok)throw Error(t('The request failed. Try again.','Не вдалося виконати запит. Спробуйте знову.'))
   return response.json()
 }
 
-export function DeveloperCLI({nick,legacy}:{nick:string;legacy:boolean}) {
+export function DeveloperCLI({nick,legacy,onSignedOut}:{nick:string;legacy:boolean;onSignedOut:()=>void}) {
   const [logins,setLogins]=useState<Login[]>()
   const [message,setMessage]=useState('')
   const [failure,setFailure]=useState('')
@@ -27,7 +29,11 @@ export function DeveloperCLI({nick,legacy}:{nick:string;legacy:boolean}) {
     setLogins(data.developer||[])
   }
   const loadFailure=t('Could not load CLI sessions.','Не вдалося завантажити сеанси CLI.')
-  useEffect(()=>{void refresh().catch(()=>setFailure(loadFailure))},[])
+  const reportFailure=(reason:unknown,fallback:string)=>{
+    if(reason instanceof CLIExpired)onSignedOut()
+    else setFailure(fallback)
+  }
+  useEffect(()=>{void refresh().catch(error=>reportFailure(error,loadFailure))},[])
 
   async function perform(action:string, fields:Record<string,string|number>, message:string) {
     setBusy(true)
@@ -38,7 +44,7 @@ export function DeveloperCLI({nick,legacy}:{nick:string;legacy:boolean}) {
       setMessage(message)
       await refresh()
     }catch(reason){
-      setFailure(reason instanceof Error?reason.message:t('Connection unavailable.','Немає з’єднання.'))
+      reportFailure(reason,reason instanceof Error?reason.message:t('Connection unavailable.','Немає з’єднання.'))
     }finally{
       setBusy(false)
     }
@@ -51,50 +57,39 @@ export function DeveloperCLI({nick,legacy}:{nick:string;legacy:boolean}) {
     form.reset()
   }
 
-  const access=t('CLI access','Доступ до CLI')
-  return <div className="developer cli-settings">
-    <h1>{t('Account settings','Налаштування акаунта')}</h1>
-    <div className="cli-settings-layout">
-      <nav className="cli-settings-nav" aria-label={t('Account settings','Налаштування акаунта')}>
-        <a href="/profile/">{t('My profile','Мій профіль')}</a>
-        <a href={legacy?location.pathname:'/id/account/'} aria-current="page">{access}</a>
-      </nav>
-      <section className="release-card cli-settings-panel">
-        <h2>{access}</h2>
-        <p>{t('Manage terminals connected to your Arclet ID. Sessions last 30 days.','Керуйте терміналами, під’єднаними до вашого Arclet ID. Сеанси діють 30 днів.')}</p>
-        {legacy&&<div className="cli-approve">
-          <h3>{t('CLI sign-in','Вхід у CLI')}</h3>
-          <p>{t('Confirm the code from your own terminal as','Підтвердьте код зі свого термінала як')} <strong>@{nick}</strong>.</p>
-          <form onSubmit={approve}>
-            <label>{t('Code from your terminal','Код із термінала')} <input name="code" required pattern="[a-fA-F0-9]{8}" maxLength={8}
-              autoComplete="off" spellCheck={false}/></label>
-            <button type="submit" className="release-action primary" disabled={busy}>{t('Confirm sign-in','Підтвердити вхід')}</button>
-          </form>
-        </div>}
-        {message&&<p role="status">{message}</p>}
-        {failure&&<p role="alert">{failure}</p>}
-        <div className="cli-section-header">
-          <h3>{t('Active CLI sessions','Активні сеанси CLI')}</h3>
-          <button type="button" className="release-action" disabled={busy} onClick={()=>{
-            setFailure('');void refresh().catch(()=>setFailure(loadFailure))
-          }}>{t('Refresh','Оновити')}</button>
-        </div>
-        {!logins&&!failure&&<p role="status">{t('Loading sessions…','Завантаження сеансів…')}</p>}
-        {logins?.length===0&&<p>{t('No active sessions.','Активних сеансів немає.')}</p>}
-        {!!logins?.length&&<ul className="cli-sessions">{logins.map(item=><li key={item.id}>
-          <div><strong>{t('CLI session','Сеанс CLI')} #{item.id}</strong>
-            <small>{t('Connected','Під’єднано')}{' '}<time dateTime={item.created_at}>{new Date(item.created_at).toLocaleString(language)}</time></small>
-            <small>{t('Expires','Діє до')}{' '}<time dateTime={item.expires}>{new Date(item.expires).toLocaleDateString(language)}</time></small>
-          </div>
-          <button type="button" className="release-action" disabled={busy} onClick={()=>void perform('cliRevoke',{job:item.id},t('Access revoked.','Доступ відкликано.'))}>{t('Revoke','Відкликати')}</button>
-        </li>)}</ul>}
-        <p className="cli-connect">{t('To connect a terminal, run','Щоб під’єднати термінал, запустіть')} <code>arclet login</code>{' '}
-          {t('and confirm the code in your browser.','і підтвердьте код у браузері.')}</p>
-        <div className="cli-link-row">
-          {!legacy&&<a href="/developer/cli/">{t('Enter terminal code','Ввести код із термінала')}</a>}
-          <a href={cliDocsURL}>{t('CLI documentation','Документація CLI')} <span aria-hidden="true">↗</span></a>
-        </div>
-      </section>
+  return <div className="cli-access">
+    {legacy&&<div className="cli-approve">
+      <h3>{t('CLI sign-in','Вхід у CLI')}</h3>
+      <p>{t('Confirm the code from your own terminal as','Підтвердьте код зі свого термінала як')} <strong>@{nick}</strong>.</p>
+      <form onSubmit={approve}>
+        <label>{t('Code from your terminal','Код із термінала')} <input name="code" required pattern="[a-fA-F0-9]{8}" maxLength={8}
+          autoComplete="off" spellCheck={false}/></label>
+        <button type="submit" className="account-button primary" disabled={busy}>{t('Confirm sign-in','Підтвердити вхід')}</button>
+      </form>
+    </div>}
+    {message&&<p role="status">{message}</p>}
+    {failure&&<p role="alert">{failure}</p>}
+    <div className="cli-section-header">
+      <h3>{t('Active CLI sessions','Активні сеанси CLI')}</h3>
+      <button type="button" className="account-button" disabled={busy} onClick={()=>{
+        setFailure('');setMessage('');setBusy(true)
+        void refresh().catch(error=>reportFailure(error,loadFailure)).finally(()=>setBusy(false))
+      }}>{t('Refresh','Оновити')}</button>
+    </div>
+    {!logins&&!failure&&<p role="status">{t('Loading sessions…','Завантаження сеансів…')}</p>}
+    {logins?.length===0&&<p>{t('No active sessions.','Активних сеансів немає.')}</p>}
+    {!!logins?.length&&<ul className="cli-sessions">{logins.map(item=><li key={item.id}>
+      <div><strong>{t('CLI session','Сеанс CLI')} #{item.id}</strong>
+        <small>{t('Connected','Під’єднано')}{' '}<time dateTime={item.created_at}>{new Date(item.created_at).toLocaleString(language)}</time></small>
+        <small>{t('Expires','Діє до')}{' '}<time dateTime={item.expires}>{new Date(item.expires).toLocaleDateString(language)}</time></small>
+      </div>
+      <button type="button" className="account-button danger" disabled={busy} onClick={()=>void perform('cliRevoke',{job:item.id},t('Access revoked.','Доступ відкликано.'))}>{t('Revoke','Відкликати')}</button>
+    </li>)}</ul>}
+    <p className="cli-connect">{t('To connect a terminal, run','Щоб під’єднати термінал, запустіть')} <code>arclet login</code>{' '}
+      {t('and confirm the code in your browser.','і підтвердьте код у браузері.')}</p>
+    <div className="cli-link-row">
+      {!legacy&&<a className="account-button primary" href="/developer/cli/">{t('Enter terminal code','Ввести код із термінала')}</a>}
+      <a href={cliDocsURL}>{t('CLI documentation','Документація CLI')} <span aria-hidden="true">↗</span></a>
     </div>
   </div>
 }

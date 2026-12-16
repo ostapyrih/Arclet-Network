@@ -14,7 +14,7 @@ payload=dict(game='ardubreakout', title='ArduBreakout', owned=True)
 def route(r):
     global login,tokens
     u=r.request.url
-    if u.startswith(base+'/developer/') or u in (base+'/id/account/',base+'/profile/'):
+    if u.startswith(base+'/developer/') or u.split('?')[0] in (base+'/id/account/',base+'/profile/'):
         return r.fulfill(path=web/'index.html')
     if u in (base+'/id/app.js',base+'/id/app.css'):
         return r.fulfill(path=web/'dist'/u.split('/')[-1])
@@ -23,6 +23,8 @@ def route(r):
     if u.endswith('/id/login'):
         login=True
         return r.fulfill(json={'nick':'Example'})
+    if u.endswith('/id/account-settings'):
+        return r.fulfill(json={'nick':'Example','display_name':'','email':''})
     if u.endswith('/id/developer'):
         body=r.request.post_data_json
         action=body['action']
@@ -68,6 +70,8 @@ with sync_playwright() as pw:
     p.get_by_label('Account menu · @Example').click()
     p.get_by_role('link',name='Account settings',exact=True).click()
     expect(p).to_have_url(base+'/id/account/')
+    p.get_by_role('navigation',name='Account settings').get_by_role('link',name='CLI access').click()
+    expect(p).to_have_url(base+'/id/account/?tab=cli')
     expect(p.get_by_text('CLI session #4',exact=True)).to_be_visible()
     expect(p.get_by_role('heading',name='Account settings')).to_be_visible()
     expect(p.get_by_role('heading',name='CLI sign-in')).to_have_count(0)
