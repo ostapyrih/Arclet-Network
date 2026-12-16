@@ -119,6 +119,7 @@ func main() {
 	go expirePackages(db)
 	handler := http.NewServeMux()
 	handler.Handle("POST /api/v1/id/{op}", identity(db, matches))
+	handler.HandleFunc("GET /api/v1/id/java-cover", javaCoverHTTP(db))
 	builds := developerBuilds(db, make(chan struct{}, 1))
 	assets := developerAssets(db, make(chan struct{}, 6))
 	handler.Handle("POST /api/v1/developer/services/{game}", serviceSettings(db))

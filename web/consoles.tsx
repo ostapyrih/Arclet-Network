@@ -6,6 +6,7 @@ import {Actions} from './actions'
 import {activeJob,consoleLabel,hasJob,labels,size,type Device,type Job} from './console-data'
 import {Dropdown} from './dropdown'
 import {JavaImport} from './java-import'
+import {JavaArtwork} from './java-import-art'
 import {t} from './language'
 
 type Controls={
@@ -139,10 +140,14 @@ function Library({device:d,busy,send}:{device:Device}&Pick<Controls,'busy'|'send
   {matches.map(id=>{
    const name=title(id)
    const active=hasJob(d,id)
+   const java=d.owner&&/^java-[a-f0-9]{8}(?:[a-f0-9]{8})?$/.test(id)
+   const art=java?d.java_media?.[id]:undefined
+   const cover=art?.cover?'/api/v1/id/java-cover?'+new URLSearchParams({console:String(d.number),game:id}):undefined
    const initials=name.match(/[A-ZА-ЯІЇЄҐ]/g)?.slice(0,2).join('')
-   return <div className="game" key={id}>
+   return <div className={'game'+(java?' private-java-game':'')} key={id}>
     <div className="rowMain">
-     <span className="gameIcon" aria-hidden="true">{initials?.length===2?initials:Array.from(name).slice(0,2).join('').toUpperCase()}</span>
+     {!java&&<span className="gameIcon" aria-hidden="true">{initials?.length===2?initials:Array.from(name).slice(0,2).join('').toUpperCase()}</span>}
+     {java&&<JavaArtwork key={cover} title={name} icon={art?.icon} url={cover}/>}
      <div><b>{name}</b><p className="gdesc">{t('Version','Версія')} {version(d.games[id])}</p></div>
     </div>
     <Actions label={t('Actions for ','Дії ')+name}>

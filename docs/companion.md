@@ -69,6 +69,25 @@ Run python3 tests/java_import.py /path/to/test.jar against disposable
 local Compose. It uses Chromium, a test MIDlet with automatic and custom
 screens, and moves the expiry of its own test job into the past.
 
+### Private artwork
+
+Existing Java ME uploads can still send raw J2P. The Console web importer
+can send a multipart J2P upload with a 16 × 16 RGB332 library icon and optional
+web cover (JPEG/PNG, at most 512 × 512 pixels and 256 KiB). It reads the icon
+of the selected MIDlet locally in the browser or uses an owner's override.
+No art downloads or public Store listings are involved. A cover is decoded
+and rewritten as JPEG to remove metadata; it never goes to the console.
+
+Only the linked console owner can send or see web artwork. Guests retain the
+normal owner-approved raw import flow. The API derives the suite ID from the
+validated J2P package, stages the artwork with that exact job and keeps it
+only if the owner successfully installs the suite. Pending packages and their
+artwork expire together. Installed artwork is retained when the same suite
+is updated without new artwork, and removed on owner sync after uninstall
+or owner unlink. There is a per-console limit of 64 Java artwork entries.
+New firmware opts in to receive the compact icon, which it stores locally
+for offline use. Older firmware still imports the unchanged same J2P bytes.
+
 ## Closed play sessions
 
 Apply migration 032 and update the API before enabling reports in firmware.

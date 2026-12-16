@@ -23,7 +23,12 @@ func companion(ctx context.Context, tx *sql.Tx, uid int64, device []byte, op str
  WHERE q.device=c.device AND (owner_id=$1 OR requester=$1)
  ORDER BY state IN ('pending','queued','running') DESC,q.id DESC LIMIT 50) recent)
  )::jsonb || CASE WHEN owner_id=$1 AND c.serial IS NOT NULL
- THEN jsonb_build_object('serial',c.serial) ELSE '{}'::jsonb END ORDER BY number),'[]') FROM consoles c JOIN profile_links USING(device) WHERE account_id=$1`, uid).Scan(&out.Devices)
+ THEN jsonb_build_object('serial',c.serial) ELSE '{}'::jsonb END
+ || CASE WHEN owner_id=$1 THEN jsonb_build_object('java_media',coalesce(
+ (SELECT jsonb_object_agg(m.game,jsonb_strip_nulls(jsonb_build_object(
+ 'icon',replace(encode(m.icon,'base64'),chr(10),''),'cover',CASE WHEN m.cover IS NOT NULL THEN true END)))
+ FROM java_private_media m WHERE m.device=c.device AND m.owner_id=$1 AND c.games ? m.game),'{}'))
+ ELSE '{}'::jsonb END ORDER BY number),'[]') FROM consoles c JOIN profile_links USING(device) WHERE account_id=$1`, uid).Scan(&out.Devices)
 	}
 	// Serialize claims, acknowledgements and decisions on the same console.
 	var owner int64
@@ -74,11 +79,29 @@ func companion(ctx context.Context, tx *sql.Tx, uid int64, device []byte, op str
 		if game == "" {
 			return errConflict
 		}
-		return tx.QueryRowContext(ctx, `INSERT INTO commands(device,requester,game,operation,state,package,expires,title)
-  SELECT $1,$2,$3,'import',CASE WHEN $4 THEN 'queued' ELSE 'pending' END,$5,now()+interval '24 hours',$6
-  WHERE (SELECT count(*) FROM commands WHERE device=$1 AND package IS NOT NULL)<8
-  AND (SELECT count(*) FROM commands WHERE device=$1 AND state IN ('queued','running','pending'))<40 RETURNING id`,
-			device, uid, game, owner == uid, in.payload, suiteTitle(in.payload)).Scan(&in.Job)
+		if len(in.javaIcon) > 0 || len(in.javaCover) > 0 {
+			if owner != uid {
+				return errDenied
+			}
+			// Console row is already locked, so staging and promotion share a
+			// bounded limit across existing and pending artwork.
+			var count int
+			if err := tx.QueryRowContext(ctx, `SELECT count(DISTINCT game) FROM (
+ SELECT game FROM java_private_media WHERE device=$1 AND owner_id=$2
+ UNION ALL SELECT game FROM commands WHERE device=$1 AND requester=$2 AND state IN ('queued','running')
+ AND operation='import' AND (java_icon IS NOT NULL OR java_cover IS NOT NULL)
+ ) all_media WHERE game<>$3`, device, uid, game).Scan(&count); err != nil {
+				return err
+			}
+			if count >= maxJavaMediaPerConsole {
+				return errJavaMediaCapacity
+			}
+		}
+		return tx.QueryRowContext(ctx, `INSERT INTO commands(device,requester,game,operation,state,package,expires,title,java_icon,java_cover)
+ SELECT $1,$2,$3,'import',CASE WHEN $4 THEN 'queued' ELSE 'pending' END,$5,now()+interval '24 hours',$6,$7,$8
+ WHERE (SELECT count(*) FROM commands WHERE device=$1 AND package IS NOT NULL)<8
+ AND (SELECT count(*) FROM commands WHERE device=$1 AND state IN ('queued','running','pending'))<40 RETURNING id`,
+			device, uid, game, owner == uid, in.payload, suiteTitle(in.payload), in.javaIcon, in.javaCover).Scan(&in.Job)
 	case "enqueue":
 		if !gameID.MatchString(in.Game) || (in.Operation != "install" && in.Operation != "update" && in.Operation != "remove") {
 			return errDenied
@@ -126,6 +149,12 @@ func companion(ctx context.Context, tx *sql.Tx, uid int64, device []byte, op str
   WHERE device=$1`, device, in.Firmware, in.Free, string(games), string(names)); err != nil {
 			return err
 		}
+		if uid == owner {
+			if _, err = tx.ExecContext(ctx, `DELETE FROM java_private_media WHERE device=$1 AND
+ (owner_id<>$2 OR NOT ($3::jsonb ? game))`, device, owner, string(games)); err != nil {
+				return err
+			}
+		}
 		if needsSerial && uid == owner && in.Action == "home" {
 			if key := serialKey(); key != nil {
 				if serial := deviceSerial(key, in.FactoryMAC); serial == "" {
@@ -141,10 +170,20 @@ func companion(ctx context.Context, tx *sql.Tx, uid int64, device []byte, op str
 				return errDenied
 			}
 			if _, err = tx.ExecContext(ctx, `WITH current_job AS (
-    SELECT id, detail FROM commands WHERE device=$1 AND id=$2 AND state='running'
+    SELECT id, detail, java_icon, java_cover, requester FROM commands
+    WHERE device=$1 AND id=$2 AND state='running'
+    AND ((java_icon IS NULL AND java_cover IS NULL) OR (requester=$6 AND $6=$7 AND expires>statement_timestamp()))
   ), updated AS (
     UPDATE commands q SET state=$3,detail=$4 FROM current_job j WHERE q.id=j.id
-    RETURNING game,title,operation,state,j.detail AS prior_detail
+    RETURNING game,title,operation,state,j.detail AS prior_detail,j.java_icon,j.java_cover,j.requester
+  ), media AS (
+    INSERT INTO java_private_media(device,owner_id,game,icon,cover)
+    SELECT $1,requester,game,java_icon,java_cover FROM updated
+    WHERE state='done' AND operation='import' AND $5::jsonb ? game
+    AND (java_icon IS NOT NULL OR java_cover IS NOT NULL)
+    ON CONFLICT(device,game) DO UPDATE SET owner_id=excluded.owner_id,
+      icon=coalesce(excluded.icon,java_private_media.icon),
+      cover=coalesce(excluded.cover,java_private_media.cover)
   ), counted AS (
     INSERT INTO store_downloads_daily(game,day,installs,updates)
     SELECT game,(now() AT TIME ZONE 'UTC')::date,(operation='install')::int,(operation='update')::int
@@ -153,18 +192,22 @@ func companion(ctx context.Context, tx *sql.Tx, uid int64, device []byte, op str
      updates=store_downloads_daily.updates+excluded.updates
   ) UPDATE consoles SET game_titles=game_titles||jsonb_build_object(updated.game,updated.title) FROM updated
      WHERE device=$1 AND updated.state='done' AND operation='import' AND title<>'' AND games ? updated.game
-       AND NOT game_titles ? updated.game`, device, in.Job, in.Outcome, in.Detail, string(games)); err != nil {
+       AND NOT game_titles ? updated.game`, device, in.Job, in.Outcome, in.Detail, string(games), uid, owner); err != nil {
 				return err
 			}
 		}
 		return tx.QueryRowContext(ctx, `WITH picked AS (UPDATE commands SET state='running' WHERE id=(
- SELECT id FROM commands WHERE device=$1 AND ($2 OR operation<>'import') AND (operation<>'test' OR ($3 AND requester=$4 AND $4=$5 AND `+firmwareTestAccess("commands.game", "$4", "commands.build_hash")+`)) AND (expires IS NULL OR expires>now()) AND state IN ('queued','running') ORDER BY (state='running') DESC,id LIMIT 1) RETURNING *)
+ SELECT id FROM commands WHERE device=$1 AND ($2 OR operation<>'import')
+ AND ((java_icon IS NULL AND java_cover IS NULL) OR (requester=$4 AND $4=$5))
+ AND (operation<>'test' OR ($3 AND requester=$4 AND $4=$5 AND `+firmwareTestAccess("commands.game", "$4", "commands.build_hash")+`)) AND (expires IS NULL OR expires>now()) AND state IN ('queued','running') ORDER BY (state='running') DESC,id LIMIT 1) RETURNING *)
  SELECT coalesce((SELECT `+commandFields+`::jsonb||jsonb_build_object('hash',q.build_hash)
  || CASE WHEN q.operation='test' THEN jsonb_build_object(
  'testPermit',encode((SELECT b.test_permit FROM developer_builds b WHERE b.project=q.game AND b.sha512=q.build_hash),'hex'),
  'serverTime',floor(extract(epoch FROM statement_timestamp()))::bigint) ELSE '{}'::jsonb END
+ || CASE WHEN $6 AND q.operation='import' AND q.java_icon IS NOT NULL THEN
+ jsonb_build_object('icon',replace(encode(q.java_icon,'base64'),chr(10),'')) ELSE '{}'::jsonb END
  FROM picked q JOIN accounts a ON a.id=q.requester),'{}'),
- `+consoleLabel+` FROM consoles WHERE device=$1`, device, in.java, in.PrivateTests && in.testLease && in.Action == "home", uid, owner).Scan(&out.Command, &out.Value)
+ `+consoleLabel+` FROM consoles WHERE device=$1`, device, in.java, in.PrivateTests && in.testLease && in.Action == "home", uid, owner, in.javaIcons).Scan(&out.Command, &out.Value)
 	}
 	return errDenied
 }

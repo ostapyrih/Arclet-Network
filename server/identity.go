@@ -12,6 +12,7 @@ import (
 	"errors"
 	"io"
 	"log"
+	"mime"
 	"net/http"
 	"net/mail"
 	"os"
@@ -61,6 +62,9 @@ type request struct {
 	Token                                      string
 
 	FactoryMAC string `json:"factoryMac"`
+
+	javaIcon, javaCover []byte
+	javaIcons           bool
 }
 type result struct {
 	private        bool
@@ -394,11 +398,21 @@ func identity(db *sql.DB, matches *hub) http.Handler {
 		}
 		fail := func(status int, msg string) { send(status, result{Error: msg}) }
 		op := r.PathValue("op")
-		content := "application/json"
+		actual := r.Header.Get("Content-Type")
+		expected := "application/json"
+		boundary := ""
 		if op == "import" {
-			content = "application/octet-stream"
+			expected = "application/octet-stream"
+			if media, params, err := mime.ParseMediaType(actual); err == nil && media == "multipart/form-data" {
+				boundary = params["boundary"]
+				if len(boundary) < 1 || len(boundary) > 70 {
+					fail(400, "Invalid multipart upload.")
+					return
+				}
+				expected = actual
+			}
 		}
-		if r.Header.Get("Content-Type") != content || r.Header.Get("Sec-Fetch-Site") == "cross-site" {
+		if actual != expected || r.Header.Get("Sec-Fetch-Site") == "cross-site" {
 			fail(403, "forbidden")
 			return
 		}
@@ -421,9 +435,12 @@ func identity(db *sql.DB, matches *hub) http.Handler {
 				fail(400, "console")
 				return
 			}
-			in.payload, err = io.ReadAll(http.MaxBytesReader(w, r.Body, maxPackage))
-			if err != nil {
-				fail(413, "size")
+			if err := readJavaImport(w, r, boundary, &in); err != nil {
+				if errors.Is(err, errJavaImportSize) {
+					fail(413, "Java import or image exceeds the size limit.")
+				} else {
+					fail(422, "Invalid Java import media.")
+				}
 				return
 			}
 		} else {
@@ -445,6 +462,7 @@ func identity(db *sql.DB, matches *hub) http.Handler {
 			}
 		}
 		in.java = r.URL.Query().Get("java") == "1"
+		in.javaIcons = r.URL.Query().Get("javaicon") == "1"
 		in.PrivateTests = r.URL.Query().Get("tests") == "1"
 		in.testLease = r.URL.Query().Get("testlease") == "1"
 		if op == "lobby" && in.Action == "gameRPC" && !calls.allow() {
@@ -488,7 +506,7 @@ func identity(db *sql.DB, matches *hub) http.Handler {
 		if err != nil {
 			var pg *pq.Error
 			switch {
-			case errors.Is(err, errTesterCapacity), errors.Is(err, errTesterInvite), errors.Is(err, errTestInviteLimit), errors.Is(err, errTestBuildSigning):
+			case errors.Is(err, errJavaMediaCapacity), errors.Is(err, errTesterCapacity), errors.Is(err, errTesterInvite), errors.Is(err, errTestInviteLimit), errors.Is(err, errTestBuildSigning):
 				fail(409, err.Error())
 			case errors.Is(err, errPublishUnavailable):
 				fail(503, "GitHub Store publishing is not configured")

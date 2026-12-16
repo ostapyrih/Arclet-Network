@@ -113,6 +113,11 @@ func unlink(ctx context.Context, tx *sql.Tx, uid int64, device []byte, op string
 	if !out.Owner {
 		return nil
 	}
+	if out.Owner {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM java_private_media WHERE device=$1`, device); err != nil {
+			return err
+		}
+	}
 	if successor != 0 {
 		_, err := tx.ExecContext(ctx, "UPDATE consoles SET owner_id=$2 WHERE device=$1", device, successor)
 		return err
