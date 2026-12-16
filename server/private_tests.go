@@ -8,15 +8,37 @@ import (
 	"os"
 )
 
-// Same visibility rules as private build downloads, plus console ownership.
-const testAccess = `EXISTS(SELECT FROM developer_projects p WHERE p.game=$1 AND
- (p.owner_id=$2 OR EXISTS(SELECT FROM developer_testers WHERE project=p.game AND account_id=$2)
- OR (EXISTS(SELECT FROM developer_reviewers WHERE account_id=$2) AND
- EXISTS(SELECT FROM developer_submissions WHERE project=p.game AND sha512=$3 AND status IN ('review','approved')))))`
+// Common b alias for listing, download, firmware and Development checks.
+const storeReleasedBuild = `b.original_release OR EXISTS(
+ SELECT FROM developer_submissions s WHERE s.project=b.project AND s.sha512=b.sha512
+ AND NOT s.listing_only AND s.status='published')`
+const groupVisibleBuild = `b.test_shared OR ` + storeReleasedBuild
+
+func buildTestAccess(game, account, hash string) string {
+	// All SQL fragments passed here are program constants, not input strings.
+	return `EXISTS(SELECT FROM developer_builds b JOIN developer_projects p ON p.game=b.project
+ WHERE b.project=` + game + ` AND b.sha512=` + hash + ` AND (
+ p.owner_id=` + account + ` OR ((` + groupVisibleBuild + `) AND
+ EXISTS(SELECT FROM developer_testers t WHERE t.project=b.project AND t.account_id=` + account + `))
+ OR (EXISTS(SELECT FROM developer_reviewers r WHERE r.account_id=` + account + `) AND
+ EXISTS(SELECT FROM developer_submissions s WHERE s.project=b.project AND s.sha512=b.sha512
+ AND NOT s.listing_only AND s.status IN ('review','approved')))))`
+}
+
+var testAccess = buildTestAccess("$1", "$2", "$3")
 
 func queueTest(ctx context.Context, tx *sql.Tx, uid int64, in request, out *result) error {
 	if !projectID.MatchString(in.Game) || !buildHash.MatchString(in.Code) {
 		return errConflict
+	}
+	// An unauthorized legacy job must not occupy the console's one active
+	// slot for this game when a freshly authorized build is queued.
+	if _, err := tx.ExecContext(ctx, `UPDATE commands q SET state='cancelled' FROM consoles c
+ WHERE q.device=c.device AND c.number=$4 AND c.owner_id=$2 AND q.game=$1 AND q.requester=$2
+ AND q.operation='test' AND q.state IN ('queued','running')
+ AND (q.expires<=now() OR NOT `+buildTestAccess("q.game", "$2", "q.build_hash")+`) AND `+testAccess,
+		in.Game, uid, in.Code, in.Console); err != nil {
+		return err
 	}
 	return tx.QueryRowContext(ctx, `INSERT INTO commands(device,requester,game,operation,state,expires,build_hash)
  SELECT c.device,$2,$1,'test','queued',now()+interval '30 minutes',$3 FROM consoles c
@@ -103,7 +125,9 @@ func checkDevelopment(ctx context.Context, tx *sql.Tx, uid int64, in request) er
 	}
 	var denied bool
 	err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM development_modules d JOIN developer_projects p USING(game)
- WHERE game=$1 AND version=$2 AND owner_id<>$3 AND NOT EXISTS(SELECT FROM developer_testers WHERE project=d.game AND account_id=$3))`, in.Game, *in.Version, uid).Scan(&denied)
+ JOIN developer_builds b ON b.project=d.game AND b.sha512=d.sha512
+ WHERE d.game=$1 AND d.version=$2 AND owner_id<>$3 AND NOT ((`+groupVisibleBuild+`) AND
+ EXISTS(SELECT FROM developer_testers WHERE project=d.game AND account_id=$3)))`, in.Game, *in.Version, uid).Scan(&denied)
 	if err != nil {
 		return err
 	}

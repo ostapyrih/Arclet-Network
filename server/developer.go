@@ -109,6 +109,8 @@ func developerProject(ctx context.Context, tx *sql.Tx, uid int64, in request, ou
 	switch in.Action {
 	case "testConsole":
 		return queueTest(ctx, tx, uid, in, out)
+	case "invite", "uninvite", "createInvite", "revokeInvite", "acceptInvite", "publishTestBuild":
+		return editTestGroup(ctx, tx, uid, in, out)
 	case "activateTest":
 		return activateTest(ctx, tx, uid, in, fetchTest)
 	case "cliApprove", "cliTokens", "cliRevoke":
@@ -153,14 +155,13 @@ func developerProject(ctx context.Context, tx *sql.Tx, uid int64, in request, ou
 		 'listing_changes',CASE WHEN owner_id=$2 AND (baseline.id IS NOT NULL OR $3::integer>0) THEN diff.changes END,'legacy_version',$3::integer,
 		 'cover_removed',owner_id=$2 AND 'cover'=ANY(p.listing_removed_assets) AND NOT (p.assets ? 'cover'),
 		 'listing_revision',p.services_revision,'icon_removed',owner_id=$2 AND 'icon'=ANY(p.listing_removed_assets),
+		 'test_group',CASE WHEN owner_id=$2 THEN `+testerGroupView+` END,
 		 'testers',CASE WHEN owner_id=$2 THEN COALESCE((SELECT json_agg(a.nick ORDER BY a.nick)
 		   FROM developer_testers t JOIN accounts a ON a.id=t.account_id WHERE t.project=p.game),'[]') ELSE '[]' END,
 		 'builds',COALESCE((SELECT json_agg(b ORDER BY b.created_at DESC) FROM
-		   (SELECT sha512,version,bytes,architectures,policy,created_at,original_release,compatibility,
-		      original_release OR EXISTS(SELECT FROM developer_submissions released
-		        WHERE released.project=build.project AND released.sha512=build.sha512
-		        AND NOT released.listing_only AND released.status='published') AS published
-		    FROM developer_builds build WHERE project=$1) b),'[]'),
+		   (SELECT b.sha512,b.version,b.bytes,b.architectures,b.policy,b.created_at,b.original_release,b.compatibility,b.test_shared,
+		      (`+storeReleasedBuild+`) AS published
+		    FROM developer_builds b WHERE b.project=$1 AND (p.owner_id=$2 OR (`+groupVisibleBuild+`))) b),'[]'),
 		 'submissions',CASE WHEN owner_id=$2 THEN COALESCE((SELECT json_agg(s ORDER BY s.id DESC) FROM
 		   (SELECT s.id,s.sha512,s.listing_only,s.status,s.comment,s.dispatch_at,s.workflow_run,s.workflow_failed,CASE WHEN strpos(b.architectures,'WASM')>0 THEN
 		    EXISTS(SELECT FROM match_modules WHERE game=s.project AND version=b.version) END AS wasm_registered
@@ -168,7 +169,7 @@ func developerProject(ctx context.Context, tx *sql.Tx, uid int64, in request, ou
 		    WHERE s.project=$1) s),'[]') ELSE '[]' END)
 		 FROM developer_projects p `+listingBaselineJoin+` CROSS JOIN (SELECT $4::jsonb AS legacy) initial `+listingDiffJoin+`
 		 WHERE game=$1 AND (owner_id=$2 OR
-		   EXISTS(SELECT FROM developer_testers WHERE project=p.game AND account_id=$2))`, in.Game, uid, legacyVersion(in.Game), legacyListingBaseline(in.Game)).Scan(&data)
+		   EXISTS(SELECT FROM developer_testers WHERE project=p.game AND account_id=$2))`, in.Game, uid, legacyVersion(in.Game), legacyListingBaseline(in.Game), testGroupLimit).Scan(&data)
 	case "create":
 		if legacyGame(in.Game) || in.Game == "pixel-yard" {
 			return errConflict
@@ -187,22 +188,6 @@ func developerProject(ctx context.Context, tx *sql.Tx, uid int64, in request, ou
 		var game string
 		err = tx.QueryRowContext(ctx, `UPDATE developer_projects SET services_revision=services_revision+1,title=$3,description=$4,title_en=$5,description_en=$6,updated_at=now()
 		 WHERE game=$1 AND owner_id=$2 RETURNING game`, in.Game, uid, title, description, titleEN, descriptionEN).Scan(&game)
-	case "invite", "uninvite":
-		if !nickRE.MatchString(in.Text) {
-			return errConflict
-		}
-		var tester int64
-		err = tx.QueryRowContext(ctx, `SELECT a.id FROM accounts a, developer_projects p
-		 WHERE p.game=$1 AND p.owner_id=$2 AND lower(a.nick)=lower($3) AND a.id<>$2`, in.Game, uid, in.Text).Scan(&tester)
-		if err != nil {
-			return err
-		}
-		if in.Action == "invite" {
-			_, err = tx.ExecContext(ctx, `INSERT INTO developer_testers(project,account_id) VALUES($1,$2)
-			 ON CONFLICT DO NOTHING`, in.Game, tester)
-		} else {
-			_, err = tx.ExecContext(ctx, `DELETE FROM developer_testers WHERE project=$1 AND account_id=$2`, in.Game, tester)
-		}
 	case "swapScreens":
 		if !screenshotSlot(in.Code) || !screenshotSlot(in.Text) || in.Code == in.Text {
 			return errConflict

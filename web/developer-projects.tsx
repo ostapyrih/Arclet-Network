@@ -1,3 +1,5 @@
+import {TestGroup} from './test-group'
+import type {TestGroupState} from './test-group-api'
 import {AnalyticsOverview} from './analytics-overview'
 import {BuildCompatibilityFacts} from './build-compatibility'
 import {utf8Bytes} from './utf8-limit'
@@ -31,7 +33,7 @@ const changeLabels = {
   title:t('Title','Назва'),description:t('Description','Опис'),genre:t('Category','Категорія'),
   cover:t('Cover','Обкладинка'),icon:t('Game icon','Іконка гри'),screenshots:t('Screenshots','Скріншоти')
 }
-type ProjectDetail = Project & Listing & {legacy_version?:number; listing_changes?:(keyof typeof changeLabels)[]; cover_removed?:boolean; icon_removed?:boolean; listing_review_allowed:boolean; listing_has_changes:boolean; listing_revision:number; builds:Build[]; submissions:Submission[]; testers:string[]}
+type ProjectDetail = Project & Listing & {legacy_version?:number; listing_changes?:(keyof typeof changeLabels)[]; cover_removed?:boolean; icon_removed?:boolean; listing_review_allowed:boolean; listing_has_changes:boolean; listing_revision:number; builds:Build[]; submissions:Submission[]; testers:string[];test_group?:TestGroupState}
 type Review = (Build & {listing_only:false}|{listing_only:true;removed_assets?:('cover'|'icon')[]}) & Listing & {id:number; project:string; title:string; description:string; nick:string; status:'review'|'approved'; dispatch_at:string|null; workflow_run:number|null; workflow_failed:boolean}
 type Fields = Record<string, string | number>
 
@@ -439,7 +441,8 @@ export function DeveloperProjects({game,analytics}:{game:string;analytics:ReactN
     if(!loaded)return <div className="dev-panel">{home}{status}{!error&&<p>{t('Loading project…','Завантаження проєкту…')}</p>}</div>
     const entry=projects.find(p=>p.game===game)
     const tab=view==='services'&&(!entry||entry.owned)?'services':!entry||view==='analytics'?'analytics':entry.owned&&(view==='listing'||view==='access')?view:view==='builds'?'builds':'overview'
-    const releaseTab=tab==='overview'||tab==='builds'||tab==='listing'
+    const releaseTab=tab==='overview'||tab==='builds'||tab==='listing'||tab==='access'
+    const builds=detail?.owned?detail.builds:detail?.builds.filter(b=>b.test_shared)??[]
     const tabs=[
       ['overview',t('Overview','Огляд')],
       ['builds',t('Builds','Збірки')],
@@ -570,28 +573,30 @@ export function DeveloperProjects({game,analytics}:{game:string;analytics:ReactN
             <Dropzone build busy={busy} onFiles={upload} className="release-upload"
               title={progress?t('Uploading…','Завантаження…'):t('Drop your .arc build here','Перетягніть збірку .arc сюди')}
               hint={progress||t('One .arc package built with the pinned SDK, up to 100 MiB','Один пакет .arc до 100 МіБ, зібраний зафіксованою версією SDK')}/>
-            <p className="release-info">{t('Private testing and submitting for review are separate steps after upload.','Приватний тест і подання на перевірку — окремі дії після завантаження.')}</p>
+            <p className="release-info">{t('An upload stays private. Share it from Testers or submit it separately for Store review.','Завантажена збірка лишається приватною. Надішліть її у вкладці «Тестувальники» або окремо подайте на перевірку в магазин.')}</p>
           </>}
         </section>
         <section className="release-card">
           <div className="release-card-head">
-            <h2>{t('Versions and review','Версії та рев’ю')}</h2>
+            <h2>{detail.owned?t('Versions and review','Версії та рев’ю'):t('Shared test builds','Збірки для тестування')}</h2>
             {detail.owned&&<button type="button" className="release-action" disabled={busy} onClick={()=>setRevision(n=>n+1)}>{t('Refresh','Оновити')}</button>}
           </div>
-          {!detail.builds.length&&<p>{t('No uploaded builds yet.','Завантажених збірок ще немає.')}</p>}
+          {!builds.length&&<p>{detail.owned?t('No uploaded builds yet.','Завантажених збірок ще немає.'):
+            t('The project owner has not shared any test builds yet.','Власник проєкту ще не надіслав жодної тестової збірки.')}</p>}
           {detail.owned&&detail.builds.some(canSubmit)&&(!isStoreGenre(savedGenre)||screenshotCount<2)&&
             <p className="release-info"><a href={listingURL}>{t('A category and two distinct screenshots are required to submit a build.','Щоб подати збірку, виберіть категорію та додайте два різні скріншоти.')}</a></p>}
-          {!!detail.builds.length&&<>
+          {!!builds.length&&<>
             <div className="release-build-row release-build-head" aria-hidden="true">
               <span>{t('Version','Версія')}</span><span>{t('Status','Стан')}</span>
               <span className="release-arch">{t('Build','Збірка')}</span><span>{t('Actions','Дії')}</span>
             </div>
-            {detail.builds.map(build=>{
+            {builds.map(build=>{
               const submissions=buildReviews.filter(s=>s.sha512===build.sha512)
               const published=build.published
               const state:State=published
                 ?{text:build.version===publishedVersion?t('In Store','У магазині'):t('Previous release','Попередній реліз'),tone:'live'}
                 :submissions[0]?reviewState(submissions[0])
+                :build.test_shared?{text:t('Shared with test group','Доступна тестовій групі'),tone:'live'}
                 :{text:t('Private build','Приватна збірка'),tone:'draft'}
               const anchor='build-'+build.sha512
               return <details className="release-build" key={build.sha512} id={anchor} open={location.hash==='#'+anchor||undefined}>
@@ -636,20 +641,8 @@ export function DeveloperProjects({game,analytics}:{game:string;analytics:ReactN
           </details>
         </section>
       </div>}
-       {tab==='access'&&<><h3>{t('Testers','Тестувальники')}</h3>
-         <p>{t('Invited players can download private builds.','Запрошені гравці можуть завантажувати приватні збірки.')}</p>
-         <form className="dev-form" onSubmit={event=>{
-          event.preventDefault()
-          const text=String(new FormData(event.currentTarget).get('nick'))
-          void perform(async()=>{await project('invite',{game,text})})
-        }}>
-          <label>Arclet ID <input name="nick" required maxLength={20}/></label>
-           <button disabled={busy}>{t('Invite','Запросити')}</button>
-         </form>
-         {!detail.testers.length&&<p>{t('No testers invited yet.','Поки нікого не запрошено.')}</p>}
-         {detail.testers.map(text=><p key={text}>{text} <button disabled={busy}
-           className="dev-secondary" onClick={()=>void perform(async()=>{await project('uninvite',{game,text})})}>{t('Remove access','Відкликати доступ')}</button></p>)}
-       </>}
+      {tab==='access'&&detail.owned&&<TestGroup game={game} group={detail.test_group}
+        members={detail.testers} builds={detail.builds} refresh={()=>setRevision(n=>n+1)}/>}
     </div>}
     </>
   }

@@ -3,7 +3,7 @@ import {formatGameVersion as version} from './game-version'
 import {t} from './language'
 
 export type Build = {
-  policy:number; sha512:string; version:number; bytes:number; architectures:string; published:boolean; compatibility?:BuildCompatibility|null
+  policy:number; sha512:string; version:number; bytes:number; architectures:string; published:boolean; test_shared?:boolean; compatibility?:BuildCompatibility|null
 }
 export type Submission = {
   id:number; sha512:string|null; listing_only:boolean; status:'review'|'changes'|'approved'|'published';

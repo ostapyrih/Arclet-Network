@@ -1,0 +1,58 @@
+.developer .test-group{padding:clamp(14px,3vw,34px);border-radius:20px}
+.test-group>header{margin-bottom:20px}
+.test-group>header h2{margin-bottom:4px;letter-spacing:-.03em}
+.test-group p,.test-group small{color:#a9b5c6}
+.test-group p{margin:8px 0 0}
+.test-group-board{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);gap:18px}
+.test-group-build,.test-group-invitations{grid-column:1/-1}
+.test-group .release-card h3{margin:0;font-size:17px;line-height:1.2}
+.test-group .release-card{padding:12px 16px;border-radius:13px}
+.test-group-build{background:linear-gradient(100deg,#222f25,#191f27 65%);border-color:#41533f}
+.test-group-heading,.test-group-shared,.test-group-options,.test-group-input,.test-group-link-option,.test-group-person,
+.test-group-actions,.test-group li{display:flex;align-items:center;gap:8px}
+.test-group-heading,.test-group-link-option,.test-group li{justify-content:space-between}
+.test-group-heading>*,.test-group li>*,.test-group-link-option>div{min-width:0}
+.test-group-heading>button{max-width:45%;overflow-wrap:normal}
+.test-group-shared{flex-wrap:wrap;margin-top:8px}
+.test-group-seats{font-size:12px;color:#a9b5c6;text-align:right}
+.test-group-seats strong,.test-group-full{color:#bdfb73}
+.test-group-options{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:12px;margin:12px 0}
+.test-group label{margin:0 0 5px}
+.test-group label,.test-group-link-option strong{font-size:13px;color:#c3ccda}
+.test-group-link-option{border-left:1px solid #313b48;padding-left:12px}
+.test-group-link-option p{font-size:12px;margin:2px 0 0}
+.test-group-handle{display:flex;align-items:center;min-width:0;flex:1;background:#12171f;border:1px solid #455061;border-radius:9px;padding-left:9px;color:#a9b5c6}
+.test-group-handle:focus-within{outline:2px solid #bcfa75;outline-offset:2px}
+.test-group-handle input{border:0;width:100%;margin:0;background:transparent;padding:9px 5px;line-height:1.35;font-size:16px}
+.test-group-handle input:focus{outline:none}
+.developer .test-group button.release-action:not(.link),
+.developer .test-group-dialog button.release-action:not(.link){min-height:44px}
+.developer .test-group button.test-group-plain:not(.link){background:transparent;border-color:transparent;color:#becbdb}
+.developer .test-group button.test-group-plain:not(.link):hover{background:#242e3a}
+.test-group ul{margin:9px 0 0;padding:0;list-style:none}
+.test-group li{padding:6px 0;border-top:1px solid #313b48;min-height:54px}
+.test-group li small{display:block;font-size:11px}
+.test-group-person>span{display:grid;place-items:center;flex:none;width:33px;height:33px;border-radius:7px;
+ background:#223642;color:#afd5e8;border:1px solid #385468;font-size:12px}
+.test-group-actions{justify-content:flex-end;flex-wrap:wrap}
+.test-group-dialog{border:1px solid #465267;border-radius:14px;background:#1a222e;color:#f2f5f8;
+ width:min(440px,calc(100% - 28px));padding:18px;max-height:calc(100% - 28px)}
+.test-group-dialog::backdrop{background:#080b11bf}
+.test-group-dialog h3{margin:0;font-size:19px;line-height:1.25}
+.test-group-dialog p{color:#b7c3d5;margin:10px 0;font-size:13px}
+.test-group-dialog p[role=alert]{color:#ffb5a7}
+.test-group-dialog-field{display:block;margin:10px 0}
+.test-group-dialog-field>span{display:block;margin-bottom:4px}
+.test-group-dialog-field .test-group-input{display:flex;margin-top:4px}
+.test-group-dialog-field input{min-width:0;margin:0;padding:8px;font-size:14px}
+@media(max-width:730px){
+ .test-group-board,.test-group-options{grid-template-columns:minmax(0,1fr);gap:12px}
+ .test-group-link-option{border:0;border-top:1px solid #313b48;padding:10px 0 0}
+ .test-group .release-card{padding:10px}
+ .test-group .release-card h3{font-size:15px}
+ .test-group-seats{font-size:11px}
+}
+@media(max-width:355px){
+ .test-group-link-option{align-items:flex-start;flex-direction:column}
+ .test-group-dialog .test-group-input{flex-wrap:wrap}
+}

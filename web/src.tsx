@@ -1,3 +1,5 @@
+import {TesterInvite} from './test-group-invite'
+import {invitePath,validTestInvite} from './test-group-api'
 import {Actions} from './actions'
 import {hasPixelAvatar,PixelAvatar} from './pixel-avatar'
 import {ModalFrame} from './modal-frame'
@@ -29,7 +31,12 @@ async function request(op:Mode|'me', body:Record<string,string>={}):Promise<Acco
   return res.json()
 }
 
-const developer=location.pathname.startsWith('/developer/')
+const testerInvite=location.pathname===invitePath
+const inviteToken=testerInvite?location.hash.slice(1):''
+// A bearer invitation belongs only to this page's memory. Its fragment
+// never reaches the server, and clearing it avoids leaving it in history.
+if(testerInvite&&location.hash)history.replaceState(history.state,'',location.pathname+location.search)
+const developer=!testerInvite&&location.pathname.startsWith('/developer/')
 const profile=location.pathname==='/profile/'
 const social=location.pathname==='/social/'
 const shop=location.pathname==='/'
@@ -40,7 +47,14 @@ const profileTitle=t('My profile','Мій профіль')
 const communityTitle=t('Community','Спільнота')
 const consolesTitle=t('Consoles','Консолі')
 document.documentElement.lang=language
-document.title=shop?'Arclet Store':`${developer?developerTitle:profile?profileTitle:social?communityTitle:consolesTitle} · Arclet`
+document.title=shop?'Arclet Store':`${testerInvite?t('Test group invitation','Запрошення до тестової групи'):developer?developerTitle:profile?profileTitle:social?communityTitle:consolesTitle} · Arclet`
+function changeLanguage(next:string){
+ if(language===next)return
+ // The deliberate locale switch reloads the document. Carry the in-flight
+ // invitation through its fragment, which is consumed again at startup.
+ if(testerInvite&&validTestInvite(inviteToken))history.replaceState(history.state,'',location.pathname+location.search+'#'+inviteToken)
+ setLanguage(next)
+}
 function App(){
   const route=useDeveloperRoute()
   const path=route.split('?')[0]
@@ -72,7 +86,7 @@ function App(){
   }
   useEffect(()=>{void checkSession()},[])
   useEffect(()=>{
-    if(!developer&&!shop&&!social&&!profile&&game&&user&&!user.recovery)location.replace(back)
+    if(!testerInvite&&!developer&&!shop&&!social&&!profile&&game&&user&&!user.recovery)location.replace(back)
   },[user])
   async function submit(op:Mode, event?:FormEvent<HTMLFormElement>){
     event?.preventDefault()
@@ -92,7 +106,7 @@ function App(){
       <a className="brand" href="/" aria-label={shop?'Arclet Store':'Arclet ID'}><svg width="26" height="23" viewBox="0 0 10 8" aria-hidden="true"><path fill="currentColor" fillRule="evenodd" d="M3 0h4v1h1v2h1v2h1v3H7V6H3v2H0V5h1V3h1V1h1zM4 3v2h2V3z"/></svg>Arclet <span>{shop?'Store':'ID'}</span></a>
        <nav className="site-nav" aria-label={t('Main navigation','Головна навігація')}>
          <a href={shop?'/':back} aria-current={shop?'page':undefined}>{t('Store','Магазин')}</a>
-         <a href="/id/" aria-current={!developer&&!shop&&!social&&!profile?'page':undefined}>{consolesTitle}</a>
+         <a href="/id/" aria-current={!testerInvite&&!developer&&!shop&&!social&&!profile?'page':undefined}>{consolesTitle}</a>
          <a href="/social/" aria-current={social?'page':undefined}>{communityTitle}</a>
        </nav>
        <Actions label={t('Account menu','Меню акаунта')+(user?' · @'+user.nick:'')} trigger={<>
@@ -108,9 +122,9 @@ function App(){
           <span aria-hidden="true">{t('Language','Мова')}</span>
           <div className="arc-language-switch" role="group" aria-label={t('Website language','Мова сайту')}>
             <button type="button" lang="en" aria-label="English" aria-pressed={language==='en'} disabled={!!user?.recovery}
-              onClick={()=>{if(language!=='en')setLanguage('en')}}>EN</button>
+              onClick={()=>changeLanguage('en')}>EN</button>
             <button type="button" lang="uk" aria-label="Українська" aria-pressed={language==='uk'} disabled={!!user?.recovery}
-              onClick={()=>{if(language!=='uk')setLanguage('uk')}}>UK</button>
+              onClick={()=>changeLanguage('uk')}>UK</button>
           </div>
         </div>
         {user?<button className="link" disabled={busy} onClick={()=>submit('logout')}>{labels.logout}</button>:session==='ready'&&<a href="/id/">{labels.login}</a>}
@@ -121,6 +135,7 @@ function App(){
        <p role="alert">{t('Could not check your session.','Не вдалося перевірити сеанс.')}</p>
        <button onClick={()=>void checkSession()}>{t('Retry','Повторити')}</button>
      </section></div>:
+     testerInvite&&(!validTestInvite(inviteToken)||signedIn)?<TesterInvite key={user?.nick} nick={user?.nick} token={inviteToken}/>:
      (developer||social||profile)&&user&&!user.recovery?<div className="profile-page" onClick={developer?followDeveloperLink:undefined}>
        {developer&&<div className="profile-heading developer-profile-heading"><h1>{developerTitle}</h1><DeveloperDocsLink/></div>}
       {message&&<p role="alert">{message}</p>}
@@ -155,7 +170,7 @@ function App(){
          <button onClick={()=>setUser({nick:user.nick,avatar:user.avatar})}>{t('I saved the code','Код збережено')}</button>
       </> : <>
           <h1>{mode==='login'?t('Sign in to Arclet ID','Увійти в Arclet ID'):labels[mode]}</h1>
-           {!user&&mode==='login'&&<p>{cli?t('Sign in to Arclet ID to authorize the CLI.','Увійдіть в Arclet ID, щоб авторизувати CLI.'):developer?t('Sign in to open the Developer Console.','Увійдіть, щоб відкрити кабінет розробника.'):social?t('Sign in to open Community.','Увійдіть, щоб відкрити спільноту.'):profile?t('Sign in to see your profile and achievements.','Увійдіть, щоб переглянути профіль і досягнення.'):t('Sign in to link a console and manage games.','Увійдіть, щоб прив’язати консоль і керувати іграми.')}</p>}
+           {!user&&mode==='login'&&<p>{cli?t('Sign in to Arclet ID to authorize the CLI.','Увійдіть в Arclet ID, щоб авторизувати CLI.'):developer?t('Sign in to open the Developer Console.','Увійдіть, щоб відкрити кабінет розробника.'):social?t('Sign in to open Community.','Увійдіть, щоб відкрити спільноту.'):testerInvite?t('Sign in to review this invitation. You will be asked to accept it next.','Увійдіть, щоб переглянути запрошення. Після входу ви зможете прийняти його.'):profile?t('Sign in to see your profile and achievements.','Увійдіть, щоб переглянути профіль і досягнення.'):t('Sign in to link a console and manage games.','Увійдіть, щоб прив’язати консоль і керувати іграми.')}</p>}
         <form key={mode} onSubmit={e=>submit(mode,e)}>
              <label>{t('Username','Ім’я користувача')}<input name="nick" required autoComplete="username" pattern="[a-zA-Z0-9_]{3,20}" placeholder={t('3–20 letters, digits, or underscores','3–20 латинських літер, цифр або _')}/></label>
              {mode==='register' && <label>{t('Email (optional)','Електронна пошта (необов’язково)')}<input name="email" type="email" maxLength={254} autoComplete="email"/></label>}

@@ -487,6 +487,8 @@ func identity(db *sql.DB, matches *hub) http.Handler {
 		if err != nil {
 			var pg *pq.Error
 			switch {
+			case errors.Is(err, errTesterCapacity), errors.Is(err, errTesterInvite):
+				fail(409, err.Error())
 			case errors.Is(err, errPublishUnavailable):
 				fail(503, "GitHub Store publishing is not configured")
 			case errors.Is(err, errDenied) || errors.Is(err, sql.ErrNoRows):

@@ -39,6 +39,18 @@ Zero disables this warning. It does not impose a storage limit.
 
 Apply migrations 021 and 022 before updating console firmware. Rebuild Sessions
 packages with the new SDK so the reviewed digest covers their policy.
+The owner can test any uploaded build. To share a private build, explicitly
+send it to the project's test group. Upgrading preserves membership but does
+not share existing drafts. Public Store releases and independent Store review
+permissions are unchanged.
+
+Each group has up to 32 seats, counting members and reservations. Add testers
+by Arclet ID or create a seven-day, one-use invitation. Accepting converts the
+reservation to membership. Revocation or expiry releases a reservation.
+Removing a tester also blocks pending downloads but cannot erase files
+they already received. Keep invite tokens in URL fragments, and do not capture
+API request bodies in logs. The API stores only token digests.
+
 A project owner, invited tester or eligible reviewer can send a private game
 up to 2 MiB to a console they own. The job expires in 30 minutes. Confirm on
 the console after comparing the digest prefix. The loader checks the entire

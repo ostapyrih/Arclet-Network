@@ -214,12 +214,7 @@ func developerBuildsWithStore(db *sql.DB, slots chan struct{}, store githubBuild
 			err = db.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM developer_projects WHERE game=$1 AND owner_id=$2)`,
 				game, uid).Scan(&allowed)
 		} else {
-			err = db.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM developer_builds b JOIN developer_projects p ON p.game=b.project
-			 WHERE p.game=$1 AND b.sha512=$3 AND (p.owner_id=$2 OR
-			  EXISTS(SELECT FROM developer_testers WHERE project=p.game AND account_id=$2) OR
-			  (EXISTS(SELECT FROM developer_reviewers WHERE account_id=$2) AND
-			   EXISTS(SELECT FROM developer_submissions s WHERE s.project=b.project AND s.sha512=b.sha512 AND s.status IN ('review','approved')))))`,
-				game, uid, hash).Scan(&allowed)
+			err = db.QueryRowContext(ctx, `SELECT `+testAccess, game, uid, hash).Scan(&allowed)
 		}
 		if err != nil {
 			http.Error(w, "unavailable", http.StatusServiceUnavailable)
