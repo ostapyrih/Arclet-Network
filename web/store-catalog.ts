@@ -1,3 +1,4 @@
+import type {BuildCompatibility} from './build-compatibility'
 import {storeSystemVersion} from './store-system-version'
 import {parseGameVersion} from './game-version'
 import {useEffect,useSyncExternalStore} from 'react'
@@ -7,7 +8,7 @@ type Copy={en:string;uk:string}
 export type CatalogGame={
  id:string; name:Copy;description:Copy;genre:string;author:string;size:number
  version?:string;versionCode?:number;cover?:string;icon_base64?:string;screenshots:string[]
- publisher?:string;license?:string;source_url?:string;systemVersion?:string
+ publisher?:string;license?:string;source_url?:string;systemVersion?:string;compatibility?:BuildCompatibility
  display:string[];requires?:{axes?:number;features:string[]};uses?:{features:string[]};match?:string
 }
 
@@ -18,6 +19,26 @@ const str=(value:unknown)=>typeof value==='string'?value:undefined
 const nums=(value:unknown)=>typeof value==='number'&&Number.isSafeInteger(value)&&value>=0?value:undefined
 const strings=(value:unknown)=>Array.isArray(value)?value.filter((v):v is string=>typeof v==='string'):[]
 const copy=(value:unknown):Copy=>({en:str(record(value)?.en)??'',uk:str(record(value)?.uk)??''})
+function buildCompatibility(value:unknown,minimum:unknown):BuildCompatibility|undefined{
+ const data=record(value)
+ const sdk=str(data?.sdk_version)
+ const min=parseGameVersion(data?.min_system)
+ const floor=parseGameVersion(data?.min_system_floor)
+ if(!data||!sdk||!/^\d{1,5}\.\d{1,5}\.\d{1,5}$/.test(sdk))return
+ const parts=sdk.split('.').map(Number)
+ if(!parts.some(Boolean)||parts.some(part=>part>65535)||!min||!floor||floor>min||min!==parseGameVersion(minimum))return
+ const modes=strings(data.display)
+ if(!modes.length||modes.some(x=>x!=='mono'&&x!=='color'))return
+ function caps(value:unknown){
+  const payload=record(value)
+  if(!payload||!Array.isArray(payload.buttons)||!Array.isArray(payload.features))return
+  const axes=nums(payload.axes)
+  if(axes!==0&&axes!==2&&axes!==4)return
+  return {axes,buttons:strings(payload.buttons),features:strings(payload.features)}
+ }
+ const requires=caps(data.requires), uses=caps(data.uses)
+ if(requires&&uses)return {sdk_version:sdk,min_system:str(data.min_system)!,min_system_floor:str(data.min_system_floor)!,display:modes,requires,uses}
+}
 function sourceURL(value:unknown){
  if(typeof value!=='string')return
  try{
@@ -39,7 +60,7 @@ export function parseCatalog(payload:unknown):ReadonlyMap<string,CatalogGame>{
    genre:str(g.genre)??'',author:str(g.author)??'',size:nums(g.size)??0,
    version:versionCode===undefined?undefined:str(g.version),versionCode,
    cover:mediaURL(str(g.cover)),icon_base64:iconPaths(icon)?icon:undefined,screenshots:screenshotURLs(strings(g.screenshots)),
-   publisher:str(g.publisher),license:str(g.license),source_url:sourceURL(g.source_url),
+   compatibility:buildCompatibility(g.compatibility,g.min_system),publisher:str(g.publisher),license:str(g.license),source_url:sourceURL(g.source_url),
    display:strings(g.display),requires:requires&&{axes:nums(requires.axes),features:strings(requires.features)},
    uses:uses&&{features:strings(uses.features)},match:str(g.match)
   })

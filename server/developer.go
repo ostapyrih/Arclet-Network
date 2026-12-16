@@ -156,7 +156,7 @@ func developerProject(ctx context.Context, tx *sql.Tx, uid int64, in request, ou
 		 'testers',CASE WHEN owner_id=$2 THEN COALESCE((SELECT json_agg(a.nick ORDER BY a.nick)
 		   FROM developer_testers t JOIN accounts a ON a.id=t.account_id WHERE t.project=p.game),'[]') ELSE '[]' END,
 		 'builds',COALESCE((SELECT json_agg(b ORDER BY b.created_at DESC) FROM
-		   (SELECT sha512,version,bytes,architectures,policy,created_at,original_release,
+		   (SELECT sha512,version,bytes,architectures,policy,created_at,original_release,compatibility,
 		      original_release OR EXISTS(SELECT FROM developer_submissions released
 		        WHERE released.project=build.project AND released.sha512=build.sha512
 		        AND NOT released.listing_only AND released.status='published') AS published
@@ -339,7 +339,7 @@ func developerProject(ctx context.Context, tx *sql.Tx, uid int64, in request, ou
 		}
 		err = tx.QueryRowContext(ctx, `SELECT COALESCE(json_agg(s ORDER BY s.id),'[]') FROM
 		 (SELECT s.id,s.project,s.sha512,s.listing_only,s.title,s.description,s.title_en,s.description_en,s.assets,s.status,s.dispatch_at,s.workflow_run,s.workflow_failed,s.removed_assets,s.genre,
-		  b.version,b.bytes,b.architectures,b.policy,a.nick
+		  b.version,b.bytes,b.architectures,b.policy,b.compatibility,a.nick
 		  FROM developer_submissions s JOIN developer_projects p ON p.game=s.project
 		  LEFT JOIN developer_builds b ON b.project=s.project AND b.sha512=s.sha512
 		  JOIN accounts a ON a.id=p.owner_id WHERE s.status='review' OR (s.status='approved' AND
@@ -357,7 +357,8 @@ func developerProject(ctx context.Context, tx *sql.Tx, uid int64, in request, ou
 		 WHERE id=$1 AND NOT listing_only AND (status='review' OR status='approved' AND
 		  (workflow_failed OR workflow_run IS NULL AND dispatch_at<now()-interval '5 minutes'))
 		 RETURNING json_strip_nulls(json_build_object('id',id,'game',project,'sha512',sha512,'title',title,'description',description,'genre',genre,
-		  'title_en',title_en,'description_en',description_en,'assets',assets,'publisher',
+		  'title_en',title_en,'description_en',description_en,'assets',assets,
+		  'compatibility',(SELECT b.compatibility FROM developer_builds b WHERE b.project=developer_submissions.project AND b.sha512=developer_submissions.sha512),'publisher',
 		  (SELECT a.nick FROM developer_projects p JOIN accounts a ON a.id=p.owner_id WHERE p.game=developer_submissions.project)))`,
 			in.Job, uid).Scan(&data)
 		if err == sql.ErrNoRows {
@@ -422,9 +423,10 @@ func legacyVersion(game string) int {
 }
 
 type developerPackage struct {
-	policy  uint32
-	version int
-	arches  string
+	policy        uint32
+	version       int
+	arches        string
+	compatibility *buildCompatibility
 }
 
 // Check the immutable header and native segment ranges before accepting a
@@ -506,7 +508,12 @@ func inspectDeveloperPackage(game string, blob []byte) (developerPackage, error)
 		p.policy = flags
 	}
 	trailer := blob[end:]
-	if len(arches) == 0 || !(len(trailer) == 0 ||
+	compat, err := readBuildCompatibility(blob, end, meta, abi)
+	if err != nil {
+		return p, err
+	}
+	p.compatibility = compat
+	if len(arches) == 0 || compat == nil && !(len(trailer) == 0 ||
 		len(trailer) == 72 && string(trailer[:4]) == "ARSG" ||
 		len(trailer) == 200 && string(trailer[:4]) == "ARCC" && string(trailer[128:132]) == "ARSG") {
 		return p, errConflict

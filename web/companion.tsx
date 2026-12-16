@@ -1,3 +1,4 @@
+import {capabilityFacts,systemVersionLabel} from './build-compatibility'
 import {GameTitle} from './game-title'
 import {hasGameUpdate} from './game-version'
 import {catalogGenre,genreLabel,storeGenres} from './store-genres'
@@ -50,10 +51,10 @@ function ProductDetails({game:g}:{game:Game}){
   [t('Publisher','Видавець'),g.publisher],
   [t('Genre','Жанр'),category(g)],
   [t('Version','Версія'),g.version],
-  [t('System version','Версія системи'),g.systemVersion?t(`Arclet OS ${g.systemVersion} or newer`,`Arclet OS ${g.systemVersion} або новіша`):undefined],
+  [t('System version','Версія системи'),g.systemVersion?systemVersionLabel(g.systemVersion):undefined],
   [t('Download size','Розмір файлу'),size(g.size)],
   [t('Game ID','ID гри'),g.id],
-  [t('Capabilities','Можливості'),capabilities(g)],
+  ...(g.compatibility?capabilityFacts(g.compatibility):[[t('Capabilities','Можливості'),capabilities(g)]]),
   [t('License','Ліцензія'),g.license],
  ]
  const source=g.source_url

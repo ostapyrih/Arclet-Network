@@ -211,3 +211,24 @@ leaving existing submissions and published games unchanged. The optional
 as a 16×16 RGB332 `icon_base64` for launcher and web Store tiles. Keep GitHub
 private storage configured to transfer images. See sdk/docs/en/api.md in
 Arclet for fields and conflict handling.
+
+### Compatibility on new builds
+
+Build with the pinned SDK before uploading. New .arc uploads must contain the
+signed package's ACMP compatibility record (minimum Arclet OS version,
+automatic floor and SDK payload version). Required and optional features,
+buttons and axes come from the module rather than the editable listing.
+An empty optional set is valid. Invalid builds are rejected before private
+storage, with a reason and instructions to rebuild. Builds already in the
+catalog or review queue are not required to acquire a record retroactively.
+
+The uploader accepts the SDK 0.1.2 payload contract (ABI 0.1, automatic floor
+Arclet OS 0.1.36 or newer). A new supported SDK must be coordinated with the
+Network validator and Store publisher. Release order: publish the compatible
+SDK and CLI build path, update Store publishing, then roll out strict Network
+uploads. Do not deploy the strict uploader before developers can build a
+compatible .arc. Afterward, older CLI/SDK uploads must be rebuilt with the
+supported pin; existing builds and listing-only reviews remain usable.
+
+The record digest links metadata to exact build bytes, not compiler identity.
+The existing account, reviewer and Store signing controls still govern releases.

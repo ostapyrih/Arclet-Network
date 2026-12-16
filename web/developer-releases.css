@@ -78,3 +78,6 @@ main:has(.dev-release-header){width:min(1196px,100%)}
 @media(min-width:350px) and (max-width:730px){
   .developer .dev-nav.release-tabs:has(>a:nth-child(5)){grid-template-columns:repeat(3,minmax(0,1fr))}
 }
+.build-compatibility{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,170px),1fr));gap:7px 12px;margin:9px 0}
+.build-compatibility dt{color:#a9b5c6;font-size:12px}
+.build-compatibility dd{margin:0;overflow-wrap:anywhere}

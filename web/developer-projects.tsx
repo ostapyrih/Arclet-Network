@@ -1,3 +1,4 @@
+import {BuildCompatibilityFacts} from './build-compatibility'
 import {utf8Bytes} from './utf8-limit'
 import {GameTitle} from './game-title'
 import {formatGameVersion as version} from './game-version'
@@ -390,7 +391,7 @@ export function DeveloperProjects({game,analytics}:{game:string;analytics:ReactN
       <p>{item.project} · {item.nick}{item.listing_only?'':' · '+item.architectures}{isStoreGenre(item.genre)&&` · ${genreLabel(item.genre)}`}</p>
       {item.listing_only
         ?<p><a href={`/#${encodeURIComponent(item.project)}`}>{t('Compare with the published listing','Порівняти з опублікованою сторінкою')}</a></p>
-        :<><PolicyLabel flags={item.policy}/><TestBuild game={item.project} build={item}/></>}
+        :<><PolicyLabel flags={item.policy}/><BuildCompatibilityFacts data={item.compatibility}/><TestBuild game={item.project} build={item}/></>}
       <p>{item.description_en||item.description}</p>
       {item.title_en&&item.title&&item.title!==item.title_en&&<p lang="uk">{item.title}</p>}
       {item.description_en&&item.description&&<p lang="uk">{item.description}</p>}
@@ -566,7 +567,7 @@ export function DeveloperProjects({game,analytics}:{game:string;analytics:ReactN
           {detail.owned&&<>
             <Dropzone build busy={busy} onFiles={upload} className="release-upload"
               title={progress?t('Uploading…','Завантаження…'):t('Drop your .arc build here','Перетягніть збірку .arc сюди')}
-              hint={progress||t('One package up to 100 MiB','Один пакет до 100 МіБ')}/>
+              hint={progress||t('One .arc package built with the pinned SDK, up to 100 MiB','Один пакет .arc до 100 МіБ, зібраний зафіксованою версією SDK')}/>
             <p className="release-info">{t('Private testing and submitting for review are separate steps after upload.','Приватний тест і подання на перевірку — окремі дії після завантаження.')}</p>
           </>}
         </section>
@@ -602,6 +603,7 @@ export function DeveloperProjects({game,analytics}:{game:string;analytics:ReactN
                     <span>{Math.ceil(build.bytes/1024)} KiB</span><code title={build.sha512}>{build.sha512.slice(0,12)}</code>
                     <PolicyLabel flags={build.policy}/>
                   </p>
+                  <BuildCompatibilityFacts data={build.compatibility}/>
                   <div className="release-actions">
                     {published&&<a className="release-action" href={storeURL}>{t('Open in Store','Відкрити в магазині')} →</a>}
                     <a className="release-action" href={buildURL(game,build.sha512)}>{t('Download','Завантажити')}</a>

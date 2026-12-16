@@ -1,0 +1,126 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"database/sql"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"testing"
+)
+
+// Use only a disposable, freshly migrated database. All package storage calls
+// are intercepted by the local server.
+func TestDeveloperBuildUploadCompatibility(t *testing.T) {
+	dsn := os.Getenv("ARCLET_LISTING_TEST_DSN")
+	if dsn == "" {
+		t.Skip("requires disposable migrated PostgreSQL")
+	}
+	db, err := sql.Open("postgres", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	exec := func(query string, args ...any) {
+		t.Helper()
+		if _, err := db.Exec(query, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	account := func(nick string) int64 {
+		var id int64
+		if err := db.QueryRow("INSERT INTO accounts(nick,salt,password_hash,recovery_hash) VALUES($1,'','','') RETURNING id", nick).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	owner, reviewer := account("CompatOwner"), account("CompatReviewer")
+	const game = "test-game"
+	token := strings.Repeat("a", 64)
+	exec("INSERT INTO sessions(digest,account_id,expires) VALUES($1,$2,now()+interval '1 hour')", digest(token), owner)
+	exec("INSERT INTO developer_reviewers VALUES($1)", reviewer)
+	exec(`INSERT INTO developer_projects(game,owner_id,title,genre,assets)
+  VALUES($1,$2,'Test','puzzle','{"screen1":"one","screen2":"two"}')`, game, owner)
+	calls := 0
+	mock := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		switch {
+		case r.Method == "GET" && r.URL.Path == "/":
+			w.Write([]byte(`{"private":true}`))
+		case r.Method == "PUT" && strings.HasPrefix(r.URL.Path, "/contents/builds/test-game/"):
+			var insert struct{ Content []byte }
+			if err := json.NewDecoder(r.Body).Decode(&insert); err != nil || !bytes.Equal(insert.Content, compatibilityFixture(true, nil)) {
+				t.Errorf("wrong package reached storage: %v", err)
+			}
+			w.WriteHeader(http.StatusCreated)
+		default:
+			t.Errorf("unexpected build storage request: %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusBadRequest)
+		}
+	}))
+	defer mock.Close()
+	handler := developerBuildsWithStore(db, make(chan struct{}, 1), githubBuilds{api: mock.URL, token: "local-test-only", client: mock.Client()})
+	post := func(blob []byte) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/developer/builds/"+game, bytes.NewReader(blob))
+		req.SetPathValue("game", game)
+		req.Header.Set("Content-Type", "application/octet-stream")
+		req.AddCookie(&http.Cookie{Name: cookieName, Value: token})
+		out := httptest.NewRecorder()
+		handler.ServeHTTP(out, req)
+		return out
+	}
+	invalid := post(compatibilityFixture(false, nil)[:compatTestEnd])
+	if invalid.Code != 422 || !strings.Contains(invalid.Body.String(), "Missing build compatibility") || calls != 0 {
+		t.Fatalf("invalid upload reached storage or lacked actionable error: %d %q / %d calls", invalid.Code, invalid.Body, calls)
+	}
+	var count int
+	if err := db.QueryRow("SELECT count(*) FROM developer_builds WHERE project=$1", game).Scan(&count); err != nil || count != 0 {
+		t.Fatalf("invalid upload was persisted: %d %v", count, err)
+	}
+	valid := post(compatibilityFixture(true, nil))
+	var body struct {
+		SHA512        string              `json:"sha512"`
+		Compatibility *buildCompatibility `json:"compatibility"`
+	}
+	if err := json.Unmarshal(valid.Body.Bytes(), &body); err != nil || valid.Code != 200 || calls != 2 || body.Compatibility == nil || body.Compatibility.MinSystem != "0.1.37" || !buildHash.MatchString(body.SHA512) {
+		t.Fatalf("valid upload did not reach storage: %d %q / %d calls (%v)", valid.Code, valid.Body, calls, err)
+	}
+	var stored string
+	if err := db.QueryRow("SELECT compatibility->>'sdk_version' FROM developer_builds WHERE project=$1 AND sha512=$2", game, body.SHA512).Scan(&stored); err != nil || stored != "0.1.2" {
+		t.Fatalf("metadata not attached to its exact digest: %s %v", stored, err)
+	}
+	ctx := context.Background()
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	t.Setenv("ARCLET_ENV", "production")
+	t.Setenv("DEVELOPER_STORE_TOKEN", "test-not-used-for-network")
+	call := func(uid int64, in request) result {
+		t.Helper()
+		var out result
+		if err := developerProject(ctx, tx, uid, in, &out); err != nil {
+			t.Fatal(in.Action, err)
+		}
+		return out
+	}
+	if out := call(owner, request{Action: "get", Game: game}); !bytes.Contains(out.Developer, []byte("0.1.2")) {
+		t.Fatal("owner build details omitted compatibility")
+	}
+	call(owner, request{Action: "submit", Game: game, Code: body.SHA512})
+	var queue []struct {
+		ID            int64               `json:"id"`
+		SHA512        string              `json:"sha512"`
+		Compatibility *buildCompatibility `json:"compatibility"`
+	}
+	if err := json.Unmarshal(call(reviewer, request{Action: "queue"}).Developer, &queue); err != nil || len(queue) != 1 || queue[0].SHA512 != body.SHA512 || queue[0].Compatibility == nil || queue[0].Compatibility.MinSystem != "0.1.37" {
+		t.Fatalf("review omitted immutable metadata: %+v (%v)", queue, err)
+	}
+	if err := json.Unmarshal(call(reviewer, request{Action: "publish", Job: queue[0].ID}).Developer, &body); err != nil || body.SHA512 != queue[0].SHA512 || body.Compatibility == nil || body.Compatibility.SDKVersion != "0.1.2" {
+		t.Fatalf("Store dispatch omitted frozen compatibility: %+v (%v)", body, err)
+	}
+}

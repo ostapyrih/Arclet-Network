@@ -1,0 +1,130 @@
+package main
+
+import (
+	"bytes"
+	"crypto/ed25519"
+	"crypto/sha256"
+	"fmt"
+)
+
+const compatibilityBytes = 60
+
+type buildCapabilities struct {
+	Buttons  []string `json:"buttons"`
+	Features []string `json:"features"`
+	Axes     uint8    `json:"axes"`
+}
+
+type buildCompatibility struct {
+	SDKVersion string            `json:"sdk_version"`
+	MinSystem  string            `json:"min_system"`
+	Floor      string            `json:"min_system_floor"`
+	Display    []string          `json:"display"`
+	Requires   buildCapabilities `json:"requires"`
+	Uses       buildCapabilities `json:"uses"`
+}
+
+var compatButtons = []string{"up", "down", "left", "right", "a", "b", "x", "y", "l1", "r1", "l2", "r2", "start", "select", "l3", "r3"}
+var compatFeatures = []string{"audio", "net", "sd", "rumble", "local", "match", "server", "world", "sessions"}
+var compatDisplays = []string{"mono", "color"}
+
+func maskNames(mask uint32, names []string) []string {
+	result := make([]string, 0, len(names))
+	for bit, name := range names {
+		if mask&(1<<bit) != 0 {
+			result = append(result, name)
+		}
+	}
+	return result
+}
+func versionTuple(raw []byte, maximum uint16) (string, uint64, bool) {
+	a, b, c := le.Uint16(raw), le.Uint16(raw[2:]), le.Uint16(raw[4:])
+	if a > maximum || b > maximum || c > maximum || a == 0 && b == 0 && c == 0 {
+		return "", 0, false
+	}
+	return fmt.Sprintf("%d.%d.%d", a, b, c), uint64(a)<<32 | uint64(b)<<16 | uint64(c), true
+}
+
+type buildCompatibilityError string
+
+func (e buildCompatibilityError) Error() string {
+	return string(e) + " Rebuild with the current pinned Arclet SDK and upload the new .arc."
+}
+
+const missingCompatibility buildCompatibilityError = "Missing build compatibility metadata (minimum OS, SDK version, and capabilities)."
+
+// Keep in lockstep with the Store publisher's independently checked SDK
+// registry. This records a supported payload contract, not compiler identity.
+var supportedBuildSDK = map[string]struct {
+	floor uint64
+	abi   uint32
+}{
+	"0.1.2": {1<<16 | 36, 1 << 16}, // Arclet OS 0.1.36; ABI major 0, minor 1.
+}
+
+func readBuildCompatibility(blob []byte, end int, manifest []byte, abi uint32) (*buildCompatibility, error) {
+	// Developer packager appends ACMP after the last aligned native/WASM segment.
+	// Legacy callers may still inspect packages with no record.
+	rest := blob[end:]
+	if len(rest) < 4 || string(rest[:4]) != "ACMP" {
+		return nil, nil
+	}
+	if len(rest) < compatibilityBytes || le.Uint16(rest[4:]) != 1 || le.Uint16(rest[6:]) != compatibilityBytes {
+		return nil, buildCompatibilityError("Invalid build compatibility record.")
+	}
+	sdk, _, ok := versionTuple(rest[8:14], 65535)
+	if !ok {
+		return nil, buildCompatibilityError("Missing or invalid pinned SDK version.")
+	}
+	minimum, minimumInt, ok := versionTuple(rest[14:20], 255)
+	if !ok {
+		return nil, buildCompatibilityError("Missing or invalid minimum Arclet OS version.")
+	}
+	floor, floorInt, ok := versionTuple(rest[20:26], 255)
+	flags := le.Uint16(rest[26:28])
+	if !ok || minimumInt < floorInt || flags > 1 || (flags == 1) != (minimumInt > floorInt) {
+		return nil, buildCompatibilityError("Invalid minimum Arclet OS version or compatibility floor.")
+	}
+	supported, ok := supportedBuildSDK[sdk]
+	if !ok {
+		return nil, buildCompatibilityError("Unsupported pinned SDK version: " + sdk + ".")
+	}
+	if abi != supported.abi {
+		return nil, buildCompatibilityError("Package ABI does not match the pinned SDK version.")
+	}
+	if floorInt < supported.floor {
+		return nil, buildCompatibilityError("Minimum Arclet OS compatibility floor is too low for the pinned SDK version.")
+	}
+	mode := manifest[13]
+	aReq, aUse := manifest[14], manifest[15]
+	bReq, bUse := le.Uint32(manifest[16:]), le.Uint32(manifest[20:])
+	fReq, fUse := le.Uint32(manifest[24:]), le.Uint32(manifest[28:])
+	if mode == 0 || mode&^3 != 0 || aReq != 0 && aReq != 2 && aReq != 4 || bReq&^0xffff != 0 || fReq&^0x1ff != 0 {
+		return nil, buildCompatibilityError("Invalid required capabilities (display, axes, buttons or features).")
+	}
+	if aUse < aReq || aUse != 0 && aUse != 2 && aUse != 4 || bUse&^0xffff != 0 || fUse&^0x1ff != 0 || bReq&^bUse != 0 || fReq&^fUse != 0 {
+		return nil, buildCompatibilityError("Invalid optional capabilities (axes, buttons or features).")
+	}
+	sum := sha256.Sum256(blob[:end+28])
+	if !bytes.Equal(sum[:], rest[28:60]) {
+		return nil, buildCompatibilityError("Build compatibility does not match the package bytes.")
+	}
+	trailer := rest[compatibilityBytes:]
+	signed := len(trailer) == 72 && string(trailer[:4]) == "ARSG"
+	certified := len(trailer) == 200 && string(trailer[:4]) == "ARCC" && string(trailer[128:132]) == "ARSG"
+	if !signed && !certified {
+		return nil, buildCompatibilityError("Missing or invalid package signature envelope.")
+	}
+	// Verify consistency when a signer public key is embedded. The account,
+	// reviewer and release key remain separate authorization gates.
+	if certified {
+		pub := ed25519.PublicKey(trailer[8:40])
+		if !bytes.Equal(pub[:4], trailer[132:136]) || !ed25519.Verify(pub, blob[:len(blob)-72], trailer[136:]) {
+			return nil, buildCompatibilityError("Package signature does not match the uploaded build.")
+		}
+	}
+	return &buildCompatibility{SDKVersion: sdk, MinSystem: minimum, Floor: floor, Display: maskNames(uint32(mode), compatDisplays),
+		Requires: buildCapabilities{Buttons: maskNames(bReq, compatButtons), Features: maskNames(fReq, compatFeatures), Axes: aReq},
+		Uses:     buildCapabilities{Buttons: maskNames(bUse&^bReq, compatButtons), Features: maskNames(fUse&^fReq, compatFeatures), Axes: aUse},
+	}, nil
+}
