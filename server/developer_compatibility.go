@@ -60,6 +60,7 @@ var supportedBuildSDK = map[string]struct {
 	abi   uint32
 }{
 	"0.1.2": {1<<16 | 36, 1 << 16}, // Arclet OS 0.1.36; ABI major 0, minor 1.
+	"0.1.3": {1<<16 | 36, 1 << 16}, // Game SDK distributed by SDK Manager v0.1.4.
 }
 
 func readBuildCompatibility(blob []byte, end int, manifest []byte, abi uint32) (*buildCompatibility, error) {

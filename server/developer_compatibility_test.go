@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/ed25519"
 	"crypto/sha256"
+	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -134,5 +135,32 @@ func TestSignedSDKCompatibilityFixture(t *testing.T) {
 	pkg, err := inspectNewBuildUpload("jumper", blob)
 	if err != nil || pkg.compatibility == nil || pkg.compatibility.SDKVersion != "0.1.2" || pkg.compatibility.MinSystem != "0.1.36" || len(pkg.compatibility.Display) != 2 || pkg.arches != "ESP32, ESP32-S3" {
 		t.Fatalf("real SDK artifact did not satisfy upload contract: %+v %v", pkg, err)
+	}
+}
+
+func TestGameSDK013UploadCompatibility(t *testing.T) {
+	for _, c := range []struct {
+		name, want string
+		pin, abi, floor uint16
+	}{
+		{"existing SDK","",2,1,36},
+		{"SDK manager v0.1.4 payload","",3,1,36},
+		{"mismatched ABI","ABI does not match",3,2,36},
+		{"unverified floor","compatibility floor is too low",3,1,35},
+		{"unknown game SDK","Unsupported pinned SDK version",4,1,36},
+	} {
+		t.Run(c.name,func(t *testing.T) {
+			b:=compatibilityFixture(true,func(b []byte){
+				le.PutUint16(b[332:],c.pin)
+				le.PutUint16(b[290:],c.abi)
+				le.PutUint16(b[344:],c.floor)
+			})
+			p,err:=inspectNewBuildUpload("test-game",b)
+			if c.want!="" {
+				if err==nil||!strings.Contains(err.Error(),c.want) { t.Fatalf("got %v, want %s",err,c.want) }
+				return
+			}
+			if err!=nil||p.compatibility==nil||p.compatibility.SDKVersion!=fmt.Sprintf("0.1.%d",c.pin) || p.compatibility.Floor!="0.1.36" { t.Fatalf("%+v %v",p,err) }
+		})
 	}
 }
