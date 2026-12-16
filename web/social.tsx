@@ -1,3 +1,4 @@
+import {avatarPalette,PixelAvatar} from './pixel-avatar'
 import {ByteLimit,utf8Bytes} from './utf8-limit'
 import {AsyncState} from './async-state'
 import {Actions} from './actions'
@@ -18,7 +19,6 @@ const labels:Record<string,string>={
  block:t('Block','Заблокувати'),unblock:t('Unblock','Розблокувати')
 }
 const tabs:Record<string,string>={history:t('Chat','Чат'),contacts:labels.friend,activity:t('Game history','Історія ігор'),awards:t('Achievements','Досягнення')}
-const palette=['#000000','#1d2b53','#7e2553','#008751','#ab5236','#5f574f','#c2c3c7','#fff1e8','#ff004d','#ffa300','#ffec27','#00e436','#29adff','#83769c','#ff77a8','#ffccaa']
 const emoji=['👋','👍','❤️','😂','🎮','🔥']
 const stamp=(at:string)=>new Date(at).toLocaleString(language,{dateStyle:'short',timeStyle:'short'})
 async function api(action:string,nick='',text='',cursor=0):Promise<Page>{
@@ -26,19 +26,6 @@ async function api(action:string,nick='',text='',cursor=0):Promise<Page>{
  if(!r.ok)throw Error(r.status===409?t('A request already exists.','Такий запит уже існує.'):t('This profile or action is unavailable. Check the username and your session.','Цей профіль або дія недоступні. Перевірте ім’я користувача та свій сеанс.'))
  const data=await r.json()
  return {next:0,unread:0,...data,items:data.items??[]}
-}
-function Avatar({code}:{code:string}){
- const ref=useRef<HTMLCanvasElement>(null)
- useEffect(()=>{
-  const ctx=ref.current!.getContext('2d')!
-  for(let i=0;i<144;i++){
-   const x=i%12,y=Math.floor(i/12),seed=Number(code)
-   const bit=((Math.min(x,11-x)+1)*13+(y+1)*7+seed*3)%11
-   const color=code.length===144?parseInt(code[i],16):x>0&&x<11&&y>0&&y<11&&bit<6?8+seed:1
-   ctx.fillStyle=palette[color];ctx.fillRect(x,y,1,1)
-  }
- },[code])
- return <canvas aria-label={t('Avatar','Аватар')} width="12" height="12" ref={ref}/>
 }
 async function thumbnail(file:File){
  if(!['image/png','image/jpeg','image/webp'].includes(file.type)||file.size>5242880)throw Error(t('Choose a PNG, JPEG, or WebP file up to 5 MiB.','Виберіть файл PNG, JPEG або WebP до 5 МіБ.'))
@@ -51,7 +38,7 @@ async function thumbnail(file:File){
  const data=ctx.getImageData(0,0,12,12).data
  let code=''
  for(let i=0;i<data.length;i+=4){
-  const distances=palette.map(hex=>[0,1,2].reduce((dist,k)=>dist+(data[i+k]-parseInt(hex.slice(1+2*k,3+2*k),16))**2,0))
+  const distances=avatarPalette.map(hex=>[0,1,2].reduce((dist,k)=>dist+(data[i+k]-parseInt(hex.slice(1+2*k,3+2*k),16))**2,0))
   code+=distances.indexOf(Math.min(...distances)).toString(16)
  }
  return code
@@ -116,7 +103,7 @@ function Progress({awards=false}){
   {expanded&&<Pager data={page} cursor={cursor} go={go}/>}
  </section>
 }
-export function MyProfile({me}:{me:string}){
+export function MyProfile({me,onAvatarChange}:{me:string;onAvatarChange?: (code:string)=>void}){
  const [editing,edit]=useState(false)
  const [busy,lock]=useState(false)
  const [error,warn]=useState('')
@@ -128,7 +115,7 @@ export function MyProfile({me}:{me:string}){
  const p=page?.items[0]
  async function act(action:string,text:string){
   lock(true);warn('');setAvatarNote('')
-  try{await api(action,me,text);reload(x=>x+1);return true}
+  try{await api(action,me,text);if(action==='avatar')onAvatarChange?.(text);reload(x=>x+1);return true}
   catch(e){warn(errText(e));return false}
   finally{lock(false)}
  }
@@ -152,14 +139,14 @@ export function MyProfile({me}:{me:string}){
   <section className="id-hero">
    {loadError?<AsyncState kind="error" retry={{label:retry,onClick:()=>reload(x=>x+1),className:"id-btn"}}>{loadError}</AsyncState>:!p?<AsyncState kind="loading">{loading}</AsyncState>:<>
     <div className="id-row">
-     <Avatar code={p.avatar}/>
+     <PixelAvatar code={p.avatar}/>
      <div><h2>@{p.nick}</h2><small className={p.status==='online'?'id-online':''}>{labels[p.status]}</small></div>
      <button className="id-btn" aria-expanded={editing} onClick={()=>edit(!editing)}>{editing?t('Done','Готово'):t('Edit profile','Редагувати профіль')}</button>
     </div>
     {error&&<p role="alert">{error}</p>}
     {editing&&<div className="id-editor"><div><label>{t('Status','Статус')}<Dropdown label={t('Status','Статус')} value={p.status} disabled={busy||avatarLoading} onChange={v=>void act('status',v)}
     options={['online','away','dnd','invisible','offline'].map(value=>({value,label:labels[value]}))}/></label>
-   <div className="portraits">{[0,1,2,3,4,5].map(i=><button key={i} aria-pressed={p.avatar===String(i)} disabled={busy||avatarLoading} aria-label={`${t('Avatar','Аватар')} ${i+1}`} onClick={()=>act('avatar',String(i))}><Avatar code={String(i)}/></button>)}</div>
+   <div className="portraits">{[0,1,2,3,4,5].map(i=><button key={i} aria-pressed={p.avatar===String(i)} disabled={busy||avatarLoading} aria-label={`${t('Avatar','Аватар')} ${i+1}`} onClick={()=>act('avatar',String(i))}><PixelAvatar code={String(i)}/></button>)}</div>
    </div><div className="avatar-upload">
     <h3>{t('Custom avatar','Власний аватар')}</h3>
     <Dropzone className="account-drop" title={t('Drop an avatar here','Перетягніть аватар сюди')}
@@ -258,7 +245,7 @@ function Thread({me,peer,refresh,open,back}:{me:string,peer:string,refresh:()=>v
   {notice&&<p role="status">{notice}</p>}
   {loadError?<AsyncState kind="error" retry={{label:retry,onClick:()=>reload(v=>v+1),className:"id-btn"}}>{loadError}</AsyncState>:!p?<AsyncState kind="loading">{loading}</AsyncState>:<>
    <div className="id-row id-peer">
-    <Avatar code={p.avatar}/><div><h2>@{p.nick}</h2><small>{labels[p.status||p.state]}{p.game&&' · '+p.game}</small></div>
+    <PixelAvatar code={p.avatar}/><div><h2>@{p.nick}</h2><small>{labels[p.status||p.state]}{p.game&&' · '+p.game}</small></div>
     <Actions label={t('Contact actions','Дії з контактом')}>
      {p.state==='friend'&&<>
       {['history','contacts','activity'].map(key=><button key={key} aria-pressed={tab===key} onClick={()=>{view(key);go(0)}}>{tabs[key]}</button>)}

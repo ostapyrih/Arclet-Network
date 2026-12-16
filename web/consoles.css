@@ -139,3 +139,28 @@
  .arc-header .brand{font-size:0;gap:0}
  .arc-header .arc-actions summary,.arc-header .site-nav a{padding-inline:4px}
 }
+
+/* Only the site-header account disclosure, not the other Actions menus. */
+.arc-header .arc-initial{flex:none;overflow:hidden}
+.arc-header .arc-initial canvas{display:block;width:100%;height:100%;image-rendering:pixelated}
+.arc-account-nick{display:block;min-width:0;max-width:16ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.arc-account-caret{flex:none}
+.arc-header .arc-language-row{display:flex;align-items:center;justify-content:space-between;gap:8px;
+  padding:6px 9px;margin:3px 0;border-block:1px solid var(--edge);color:var(--muted);font-size:12px}
+.arc-language-switch{display:flex;align-items:center;gap:2px;padding:2px;border-radius:8px;background:#12161c;border:1px solid var(--edge)}
+.arc-header .arc-actions-popup .arc-language-switch button{width:auto;min-width:36px;min-height:32px;padding:4px 7px;
+  color:var(--muted);font-size:12px;font-weight:700;text-align:center;border-radius:6px}
+.arc-header .arc-actions-popup .arc-language-switch button[aria-pressed=true]{color:var(--lime);background:#263429}
+.arc-header .arc-actions-popup .arc-language-switch button:focus-visible{outline:2px solid var(--lime);outline-offset:-1px}
+@media(max-width:730px){
+ .arc-header .arc-actions:has(.arc-account-nick){flex:0 1 auto;min-width:0}
+ .arc-header .arc-actions:has(.arc-account-nick) summary{min-width:0}
+}
+@media(max-width:440px){
+ .arc-header:has(.arc-account-nick) .site-nav a{padding-inline:3px}
+ .arc-header summary:has(.arc-account-nick) .arc-initial{width:24px;height:24px}
+ .arc-header summary:has(.arc-account-nick) .arc-account-caret{display:none}
+}
+@media(max-width:340px){
+ .arc-header:has(.arc-account-nick) .site-nav a{font-size:11px}
+}

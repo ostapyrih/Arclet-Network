@@ -81,6 +81,7 @@ type result struct {
 	Devices        json.RawMessage `json:"devices,omitempty"`
 	Command        json.RawMessage `json:"command,omitempty"`
 	Nick           string          `json:"nick,omitempty"`
+	Avatar         string          `json:"avatar,omitempty"`
 	Recovery       string          `json:"recovery,omitempty"`
 	Token          string          `json:"token,omitempty"`
 	Code           string          `json:"code,omitempty"`
@@ -123,12 +124,12 @@ func authenticate(ctx context.Context, tx *sql.Tx, op string, in request, out *r
 		salt := []byte(secret(16))
 		out.Recovery = secret(16)
 		err := tx.QueryRowContext(ctx, `INSERT INTO accounts(nick,email,salt,password_hash,recovery_hash)
-   VALUES($1,nullif($2,''),$3,$4,$5) RETURNING id,nick`, in.Nick, in.Email, salt, derive(in.Password, salt), digest(out.Recovery)).Scan(&uid, &out.Nick)
+   VALUES($1,nullif($2,''),$3,$4,$5) RETURNING id,nick,CASE WHEN $6 THEN avatar ELSE '' END`, in.Nick, in.Email, salt, derive(in.Password, salt), digest(out.Recovery), in.Device == "").Scan(&uid, &out.Nick, &out.Avatar)
 		return uid, err
 	}
 	var salt, hash, recovery []byte
-	err := tx.QueryRowContext(ctx, `SELECT id,nick,salt,password_hash,recovery_hash FROM accounts
-  WHERE lower(nick)=lower($1) FOR UPDATE`, in.Nick).Scan(&uid, &out.Nick, &salt, &hash, &recovery)
+	err := tx.QueryRowContext(ctx, `SELECT id,nick,salt,password_hash,recovery_hash,CASE WHEN $2 THEN avatar ELSE '' END FROM accounts
+  WHERE lower(nick)=lower($1) FOR UPDATE`, in.Nick, in.Device == "" && op == "login").Scan(&uid, &out.Nick, &salt, &hash, &recovery, &out.Avatar)
 	if err == sql.ErrNoRows {
 		derive(in.Password, make([]byte, 32))
 		return 0, errDenied
@@ -245,9 +246,10 @@ func action(ctx context.Context, tx *sql.Tx, op string, in request, out *result)
 		}
 		var device []byte
 		var slot sql.NullInt64
-		err = tx.QueryRowContext(ctx, `SELECT a.id,a.nick,s.device,s.slot,coalesce(c.owner_id=a.id,false)
+		err = tx.QueryRowContext(ctx, `SELECT a.id,a.nick,s.device,s.slot,coalesce(c.owner_id=a.id,false),
+    CASE WHEN $2='me' AND s.slot IS NULL THEN a.avatar ELSE '' END
    FROM sessions s JOIN accounts a ON s.account_id=a.id LEFT JOIN consoles c ON c.device=s.device
-   WHERE s.digest=$1 AND s.expires>now() FOR NO KEY UPDATE OF a,s`, digest(in.Token)).Scan(&uid, &out.Nick, &device, &slot, &out.Owner)
+   WHERE s.digest=$1 AND s.expires>now() FOR NO KEY UPDATE OF a,s`, digest(in.Token), op).Scan(&uid, &out.Nick, &device, &slot, &out.Owner, &out.Avatar)
 		if err != nil {
 			return err
 		}

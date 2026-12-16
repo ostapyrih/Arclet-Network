@@ -58,7 +58,7 @@ main:has(.projects-landing){width:min(1196px,100%)}
  .developer .projects-name a.projects-title-link{font-size:13px}
  .projects-icon{width:28px;height:28px}
  .projects-icon .game-icon{width:20px;height:20px}
- .projects-table .release-chip{width:fit-content;max-width:100%;white-space:normal;overflow-wrap:break-word;text-align:center;padding:3px 5px;gap:3px;font-size:10px}
+ .projects-table .release-chip{width:fit-content;max-width:100%;white-space:normal;overflow-wrap:break-word;text-align:center;padding:2px 4px;gap:3px;font-size:10px;line-height:1.2}
 }
 .projects-filters output{flex:none}
 @media(max-width:340px){

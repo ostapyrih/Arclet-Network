@@ -1,5 +1,5 @@
 import {Actions} from './actions'
-import {Dropdown} from './dropdown'
+import {hasPixelAvatar,PixelAvatar} from './pixel-avatar'
 import {ModalFrame} from './modal-frame'
 import {Developer} from './developer'
 import {followDeveloperLink,useDeveloperRoute} from './developer-navigation'
@@ -12,7 +12,7 @@ import {createRoot} from 'react-dom/client'
 import './app.css'
 import './consoles.css'
 
-type Account = {nick: string; recovery?: string}
+type Account = {nick: string; avatar?:string; recovery?: string}
 const labels = {login:t('Sign in','Увійти'), register:t('Create an Arclet ID','Створити Arclet ID'), recover:t('Recover account','Відновити обліковий запис'), approve:t('Confirm code','Підтвердити код'), logout:t('Sign out','Вийти')}
 type Mode = keyof typeof labels
 class SignedOut extends Error {}
@@ -94,15 +94,24 @@ function App(){
          <a href="/id/" aria-current={!developer&&!shop&&!social&&!profile?'page':undefined}>{consolesTitle}</a>
          <a href="/social/" aria-current={social?'page':undefined}>{communityTitle}</a>
        </nav>
-       <Actions label={t('Account menu','Меню акаунта')} trigger={<>
-         <span className="arc-initial" aria-hidden="true">{user?.nick[0].toUpperCase()||'☰'}</span>
-         <span className="arc-account-label">{t('Account','Акаунт')}</span>⌄
+       <Actions label={t('Account menu','Меню акаунта')+(user?' · @'+user.nick:'')} trigger={<>
+         <span className="arc-initial" aria-hidden="true">{user?.avatar&&hasPixelAvatar(user.avatar)
+           ?<PixelAvatar code={user.avatar} decorative/>:user?.nick[0].toUpperCase()||'☰'}</span>
+         {user?<span className="arc-account-nick" title={'@'+user.nick}>@{user.nick}</span>:
+           <span className="arc-account-label">{t('Account','Акаунт')}</span>}
+         <span className="arc-account-caret" aria-hidden="true">⌄</span>
        </>}>
-        {user&&<strong>@{user.nick}</strong>}
         <a href="/profile/" aria-current={profile?'page':undefined}>{profileTitle}</a>
         <a href="/developer/" aria-current={developer?'page':undefined}>{developerTitle}</a>
-        <Dropdown label={t('Website language','Мова сайту')} align="end" value={language} onChange={setLanguage}
-         options={[{value:'en',label:'English',lang:'en'},{value:'uk',label:'Українська',lang:'uk'}]}/>
+        <div className="arc-language-row">
+          <span aria-hidden="true">{t('Language','Мова')}</span>
+          <div className="arc-language-switch" role="group" aria-label={t('Website language','Мова сайту')}>
+            <button type="button" lang="en" aria-label="English" aria-pressed={language==='en'} disabled={!!user?.recovery}
+              onClick={()=>{if(language!=='en')setLanguage('en')}}>EN</button>
+            <button type="button" lang="uk" aria-label="Українська" aria-pressed={language==='uk'} disabled={!!user?.recovery}
+              onClick={()=>{if(language!=='uk')setLanguage('uk')}}>UK</button>
+          </div>
+        </div>
         {user?<button className="link" disabled={busy} onClick={()=>submit('logout')}>{labels.logout}</button>:session==='ready'&&<a href="/id/">{labels.login}</a>}
        </Actions>
     </header>
@@ -114,7 +123,8 @@ function App(){
      (developer||social||profile)&&user&&!user.recovery?<div className="profile-page" onClick={developer?followDeveloperLink:undefined}>
        {developer&&<div className="profile-heading"><h1>{developerTitle}</h1></div>}
       {message&&<p role="alert">{message}</p>}
-      {cli?<DeveloperCLI key={user.nick} nick={user.nick}/>:developer?<Developer key={user.nick+":"+path}/>:profile?<MyProfile key={user.nick} me={user.nick}/>:<Social key={user.nick} me={user.nick}/>}
+      {cli?<DeveloperCLI key={user.nick} nick={user.nick}/>:developer?<Developer key={user.nick+":"+path}/>:profile?<MyProfile key={user.nick} me={user.nick}
+        onAvatarChange={avatar=>setUser(current=>current?.nick===user.nick?{...current,avatar}:current)}/>:<Social key={user.nick} me={user.nick}/>}
     </div>:shop?<>{message&&<p role="alert">{message}</p>}<Companion key={user?.nick} nick={user?.nick} shop/></>:signedIn?<>
       {message&&<p className="console-error" role="alert">{message}</p>}
       <Companion key={user.nick} nick={user.nick} link={openLinkDialog}/>
@@ -141,7 +151,7 @@ function App(){
          <h1>{t('Save your recovery code','Збережіть код відновлення')}</h1>
          <p>{t('This code is shown only once. Save it in your password manager to recover your account without email.','Цей код показується лише раз. Збережіть його в менеджері паролів, щоб відновити обліковий запис без електронної пошти.')}</p>
         <code>{user.recovery}</code>
-         <button onClick={()=>setUser({nick:user.nick})}>{t('I saved the code','Код збережено')}</button>
+         <button onClick={()=>setUser({nick:user.nick,avatar:user.avatar})}>{t('I saved the code','Код збережено')}</button>
       </> : <>
           <h1>{mode==='login'?t('Sign in to Arclet ID','Увійти в Arclet ID'):labels[mode]}</h1>
            {!user&&mode==='login'&&<p>{cli?t('Sign in to Arclet ID to authorize the CLI.','Увійдіть в Arclet ID, щоб авторизувати CLI.'):developer?t('Sign in to open the Developer Console.','Увійдіть, щоб відкрити кабінет розробника.'):social?t('Sign in to open Community.','Увійдіть, щоб відкрити спільноту.'):profile?t('Sign in to see your profile and achievements.','Увійдіть, щоб переглянути профіль і досягнення.'):t('Sign in to link a console and manage games.','Увійдіть, щоб прив’язати консоль і керувати іграми.')}</p>}
@@ -158,6 +168,11 @@ function App(){
       {message && <p role="alert">{message}</p>}
     </section>
     </div>}
+    {shop&&<footer className="store-footer" role="contentinfo">
+      <a href={t('https://ostapyrih.github.io/Arclet-Docs/','https://ostapyrih.github.io/Arclet-Docs/uk/')}>
+        {t('For developers','Для розробників')}
+      </a>
+    </footer>}
   </>
 }
 createRoot(document.getElementById('root')!).render(<App/>)

@@ -35,14 +35,21 @@ def run():
     assert owner["owner"] and len(owner["recovery"]) == 32
     send("register", login | dict(nick=nick.lower()), 409)
     auth = console | dict(token=owner["token"])
-    assert send("me", auth)["nick"] == nick
+    assert send("me", auth)["nick"] == nick and "avatar" not in send("me", auth)
     send("me", auth | dict(slot=1), 401)
     send("me", auth | dict(device=secrets.token_hex(32)), 401)
     other = console | dict(slot=1)
     guest = dict(nick="B" + secrets.token_hex(5), password=secrets.token_hex(12))
     web = send("register", guest | dict(email="player@example.org"))
     cookie = web["cookie"]
-    assert send("me", {}, cookie=cookie)["nick"] == guest["nick"]
+    assert web["avatar"] == "0"
+    assert send("me", {}, cookie=cookie)["avatar"] == "0"
+    avatar = "e" * 144
+    send("social", dict(action="avatar", text=avatar), cookie=cookie)
+    assert send("me", {}, cookie=cookie)["avatar"] == avatar
+    assert send("login", guest)["avatar"] == avatar
+    assert "avatar" not in send("devices", {}, cookie=cookie)
+    send("me", {}, 401)
     pair = send("start", other)
     poll = other | dict(ticket=pair["ticket"])
     assert "nick" not in send("poll", poll)
@@ -66,7 +73,7 @@ def run():
     send("approve", dict(code=pending["code"]), cookie=webowner)
     reset = dict(nick=nick, recovery=owner["recovery"], password=secrets.token_hex(14))
     fresh = send("recover", console | reset)
-    assert fresh["recovery"] != owner["recovery"] and fresh["owner"]
+    assert fresh["recovery"] != owner["recovery"] and fresh["owner"] and "avatar" not in fresh
     send("recover", reset, 401)
     send("login", login, 401)
     send("me", auth, 401)
@@ -84,6 +91,15 @@ def run():
     with concurrent.futures.ThreadPoolExecutor(2) as pool:
         results = list(pool.map(lambda i: send("login", users[i] | dict(device=device, slot=i)), range(2)))
     assert sum(r["owner"] for r in results) == 1
+    recovery_account = send("register", dict(nick="Recover_" + secrets.token_hex(4), password=secrets.token_hex(12)))
+    before = recovery_account["cookie"]
+    send("social", dict(action="avatar", text=avatar), cookie=before)
+    web_reset = send("recover", dict(nick=recovery_account["nick"], password=secrets.token_hex(14),
+                                     recovery=recovery_account["recovery"]))
+    assert "avatar" not in web_reset and web_reset["recovery"] != recovery_account["recovery"]
+    assert send("me", {}, cookie=web_reset["cookie"])["avatar"] == avatar
+    send("me", {}, 401, before)
+
     print("ok   Arclet ID registration, pairing, replay, isolation, recovery, ownership race")
 
 
