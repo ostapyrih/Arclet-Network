@@ -53,7 +53,7 @@ def main():
             page.add_init_script("localStorage.setItem('arclet-language','uk')")
         name,value=cookie.split("=",1)
         page.context.add_cookies([dict(name=name,value=value,domain="127.0.0.1",path="/",secure=True)])
-        for view,selector in [("services",".svc-data"),("analytics",".svc-line"),("builds",".dev-build")]:
+        for view,selector in [("services",".svc-data"),("analytics",".svc-line"),("builds",".release-build")]:
             page.goto(f"http://127.0.0.1:{PORT}/developer/games/{game}/?view={view}")
             page.locator(selector).first.wait_for()
             for width in [1280,360]:
@@ -63,7 +63,8 @@ def main():
                         page.locator(f'a[href="#{tab}"]').click()
                         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
                 if view=="builds" and width==1280:
-                    page.locator(".dev-test summary").click()
+                    page.locator(".release-build > summary").first.click()
+                    page.locator(".dev-test summary").first.click()
                 assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
                 if "ARCLET_SCREENSHOTS" in os.environ:
                     page.screenshot(path=f"/tmp/{view}{width}.png",full_page=True)

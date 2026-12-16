@@ -45,33 +45,47 @@ export function Dropzone({title,hint,busy,build,accept,actionLabel,className,mul
 type ListingLanguage='en'|'uk'
 type ListingText={title:string;description:string}
 
-export function ListingFields({en,uk,locale,select}:{en:ListingText;uk:ListingText;locale:ListingLanguage;select:(locale:ListingLanguage)=>void}){
+export function ListingFields({en,uk,locale,select,category}:{en:ListingText;uk:ListingText;locale:ListingLanguage;
+  select:(locale:ListingLanguage)=>void;category:ReactNode}){
   const [draft,setDraft]=useState({en,uk})
+  const [open,setOpen]=useState<Partial<Record<`${ListingLanguage}:${keyof ListingText}`,boolean>>>({})
   const translated=locale==='uk'
-  const other=translated?'en':'uk'
-  const {title,description}=draft[locale]
-  function edit(field:keyof ListingText,value:string){
-    setDraft(current=>({...current,[locale]:{...current[locale],[field]:value}}))
+  function field(key:keyof ListingText){
+    const editing=open[`${locale}:${key}`]
+    const label=key==='title'?t('Game title','Назва гри'):t('Description','Опис')
+    const id='draft-'+key
+    const value=draft[locale][key]
+    const bytes=new TextEncoder().encode(value.trim()).length
+    const limit=key==='title'?(translated?47:31):4000
+    function edit(value:string){
+      setDraft(current=>({...current,[locale]:{...current[locale],[key]:value}}))
+    }
+    return <div className="listing-value-group">
+      <div className="listing-field-head">
+        {editing?<label htmlFor={id}>{label}</label>:<span>{label}</span>}
+        {editing?<small className={bytes>limit?'excess':''}>{bytes} / {limit} {t('bytes','Б')}</small>:
+          <button type="button" className="listing-pencil" aria-label={t('Edit: ','Редагувати: ')+label}
+            onClick={()=>setOpen(old=>({...old,[`${locale}:${key}`]:true}))}>
+            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 19h8M5 19l4-1L19 8l-3-3L6 15zM14 7l3 3"/></svg>
+          </button>}
+      </div>
+      {editing?key==='title'
+        ?<input autoFocus id={id} lang={locale} value={value} onChange={e=>edit(e.currentTarget.value)} required={!translated} maxLength={96}/>
+        :<textarea autoFocus id={id} lang={locale} value={value} onChange={e=>edit(e.currentTarget.value)} maxLength={4000}/>
+        :<p className="listing-value" lang={locale}>{value||t('Not set','Не вказано')}</p>}
+    </div>
   }
-  const count=(value:string,max:number)=>{
-    const n=new TextEncoder().encode(value.trim()).length
-    return <small className={n>max?'excess':''}>{n} / {max} {t('bytes','Б')}</small>
-  }
-  return <section className="listing-fields">
+  return <div className="listing-fields">
     <div className="listing-language" role="group" aria-label={t('Listing language','Мова лістингу')}>
       <button type="button" lang="en" aria-pressed={!translated} onClick={()=>select('en')}>English</button>
       <button type="button" lang="uk" aria-pressed={translated} onClick={()=>select('uk')}>Українська</button>
-      <small>{translated?t('Optional','Необов’язково'):t('Default','Основна')}</small>
     </div>
-    <input type="hidden" name={translated?'title_en':'title'} value={draft[other].title}/>
-    <input type="hidden" name={translated?'description_en':'description'} value={draft[other].description}/>
-    <label>{t('Game title','Назва гри')}{count(title,translated?47:31)}
-      <input name={translated?'title':'title_en'} lang={locale} value={title} onChange={e=>edit('title',e.target.value)}
-        placeholder={translated?'Назва гри':'Game title'} required={!translated} maxLength={96}/>
-    </label>
-    <label>{t('Description','Опис')}{count(description,4000)}
-      <textarea name={translated?'description':'description_en'} lang={locale} value={description} onChange={e=>edit('description',e.target.value)}
-        placeholder={translated?'Про що гра і як у неї грати?':'What is the game about? How do you play?'} maxLength={4000}/>
-    </label>
-  </section>
+    <input type="hidden" name="title_en" value={draft.en.title}/>
+    <input type="hidden" name="description_en" value={draft.en.description}/>
+    <input type="hidden" name="title" value={draft.uk.title}/>
+    <input type="hidden" name="description" value={draft.uk.description}/>
+    {field('title')}
+    {category}
+    {field('description')}
+  </div>
 }

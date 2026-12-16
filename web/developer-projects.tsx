@@ -10,10 +10,12 @@ import {useEffect, useRef, useState} from 'react'
 import type {DragEvent, FormEvent, ReactNode} from 'react'
 import {Services,PolicyLabel} from './services'
 import {t} from './language'
+import {catalogVersion,inReview,ProjectOverview,ReleaseChip,reviewState,version} from './developer-releases'
+import type {Build,State,Submission} from './developer-releases'
+import './developer-releases.css'
+import './developer-listing.css'
 
 type Project = {game:string; title:string; description:string; owned:boolean}
-type Build = {policy:number; sha512:string; version:number; bytes:number; architectures:string; original_release?:boolean}
-type Submission = {id:number; sha512:string|null; listing_only:boolean; status:'review'|'changes'|'approved'|'published'; comment:string; dispatch_at:string|null; wasm_registered:boolean|null; workflow_run:number|null; workflow_failed:boolean}
 type Listing = {genre?:string|null; title_en:string; description_en:string; assets:Record<string,string>}
 const changeLabels = {
   title:t('Title','Назва'),description:t('Description','Опис'),genre:t('Category','Категорія'),
@@ -31,7 +33,6 @@ const assetSlots = {
   icon:t('Game icon','Іконка гри'),
   ...Object.fromEntries(Array.from({length:6},(_,i)=>[`screen${i+1}`,`${t('Screenshot','Скріншот')} ${i+1}`]))
 }
-const version = (value:number) => [value>>16,value>>8&255,value&255].join('.')
 const submissionStatus = {review:t('In review','На перевірці'), changes:t('Changes requested','Потрібні зміни'), approved:t('Publishing via GitHub Actions','Публікується через GitHub Actions'), published:t('Published','Опубліковано')}
 const actionsURL = (run:number|null) => `https://github.com/ostapyrih/Arclet-Store/actions/${run?`runs/${run}`:'workflows/publish.yml'}`
 
@@ -53,7 +54,7 @@ async function project<T>(action:string, fields:Fields={}, signal?:AbortSignal):
 export function DeveloperProjects({game,analytics}:{game:string;analytics:ReactNode}) {
   const [dev,setDev]=useState(false)
   const [detail,setDetail]=useState<ProjectDetail>()
-  const [published,setPublished]=useState<{game:string;icon?:string;cover?:string}>()
+  const [published,setPublished]=useState<{game:string;icon?:string;cover?:string;version?:number}>()
   const [projects,setProjects]=useState<Project[]>([])
   const [queue,setQueue]=useState<Review[]>([])
   const [reviewer,setReviewer]=useState(false)
@@ -88,15 +89,18 @@ export function DeveloperProjects({game,analytics}:{game:string;analytics:ReactN
   const screenshotCount=new Set(Object.entries(detail?.assets||{})
     .filter(([slot])=>/^screen[1-6]$/.test(slot)).map(([,image])=>image)).size
   const publishedBuilds=new Set(detail?.submissions.filter(s=>!s.listing_only&&s.status==='published').map(s=>s.sha512))
-  const reviewOpen=detail?.submissions.some(s=>s.status==='review'||(s.status==='approved'&&(!s.listing_only||!!s.dispatch_at)))
+  const reviewOpen=detail?.submissions.some(inReview)
   const lastListingReview=detail?.submissions.find(s=>s.listing_only)
+  const overviewListingReview=lastListingReview&&lastListingReview.status!=='published'&&
+    !detail?.submissions.some(s=>!s.listing_only&&s.status==='published'&&s.id>lastListingReview.id)
+      ?lastListingReview:undefined
   const catalogIcon=published?.game===game&&!detail?.icon_removed?published.icon:undefined
   const publicCover=published?.game===game?published.cover:undefined
   const draftCover=detail?.assets.cover?assetURL(game,detail.assets.cover):undefined
   const coverChanged=detail?.listing_changes?.includes('cover')??!!draftCover
   const coverURL=detail?.cover_removed?undefined:coverChanged?draftCover:publicCover||draftCover
   useEffect(()=>{
-    if(!game||!detail?.owned||!detail.listing_review_allowed)return
+    if(!game||!detail)return
     const ctrl=new AbortController()
     fetch(storeBase+'catalog.json',{credentials:'omit',cache:'no-cache',signal:ctrl.signal})
       .then(r=>r.ok?r.json():undefined)
@@ -104,17 +108,31 @@ export function DeveloperProjects({game,analytics}:{game:string;analytics:ReactN
         const entry=data?.games?.find((entry:{id:string;kind?:string})=>entry.id===game&&entry.kind!=='system')
         const icon=entry?.icon_base64
         if(!ctrl.signal.aborted)setPublished({game,icon:typeof icon==='string'&&iconPaths(icon)?icon:undefined,
-          cover:typeof entry?.cover==='string'?mediaURL(entry.cover):undefined})
+          cover:typeof entry?.cover==='string'?mediaURL(entry.cover):undefined,version:catalogVersion(entry?.version)})
       }).catch(()=>{})
     return()=>ctrl.abort()
-  },[game,detail?.owned,detail?.listing_review_allowed])
-  const listingStatus=(s:Submission)=>s.status==='approved'
-    ?s.workflow_failed?t('Publishing failed','Помилка публікації'):s.dispatch_at?submissionStatus.approved
-      :t('Approved · not published','Схвалено · не опубліковано')
-    :submissionStatus[s.status]
-  const publishedVersion=detail?.builds.reduce((latest,build)=>
-    build.original_release||publishedBuilds.has(build.sha512)?Math.max(latest,build.version):latest,detail.legacy_version??0)??0
-  const canSubmit=(build:Build)=>!reviewOpen&&!build.original_release&&build.version>publishedVersion
+  },[game,!!detail,revision])
+  const recordedVersion=detail?.builds.reduce<number|undefined>((latest,build)=>
+    build.original_release||publishedBuilds.has(build.sha512)?Math.max(latest??0,build.version):latest,
+    detail.legacy_version||undefined)
+  const publicVersion=published?.game===game?published.version:undefined
+  const publishedVersion=publicVersion??recordedVersion
+  const listingPublished=publishedVersion!==undefined||detail?.listing_review_allowed===true
+  const canSubmit=(build:Build)=>!!detail?.owned&&!reviewOpen&&!build.original_release&&build.version>Math.max(recordedVersion??0,publicVersion??0)
+  const buildReviews=detail?.owned?detail.submissions.filter(s=>!s.listing_only):[]
+  const overviewBuildReview=buildReviews.find(inReview)??buildReviews.find(s=>s.status==='changes'&&
+    detail?.builds.some(b=>b.sha512===s.sha512&&b.version>(publishedVersion??-1)&&
+      buildReviews.find(review=>review.sha512===b.sha512)?.id===s.id))
+  const overviewBuildVersion=detail?.builds.find(b=>b.sha512===overviewBuildReview?.sha512)?.version
+  const storeURL='/#'+encodeURIComponent(game)
+  const buildsURL=projectURL(game)+'?view=builds'
+  const listingURL=projectURL(game)+'?view=listing'
+
+  useEffect(()=>{
+    if(!loaded||!detail||view!=='builds')return
+    const anchor=location.hash.slice(1)
+    if(anchor==='build-upload'||anchor.startsWith('build-'))document.getElementById(anchor)?.scrollIntoView({block:'nearest'})
+  },[loaded,!!detail,view])
 
   useEffect(()=>{
     const ctrl=new AbortController()
@@ -197,6 +215,15 @@ export function DeveloperProjects({game,analytics}:{game:string;analytics:ReactN
   const screens=Object.keys(assetSlots).filter(key=>/^screen[1-6]$/.test(key))
   const filled=screens.filter(key=>detail?.assets[key])
   const empty=screens.filter(key=>!detail?.assets[key])
+  const matchingRevision=listingRevision!==undefined&&detail?.listing_revision===listingRevision
+  const validGallery=!filled.length||screenshotCount>=2&&screenshotCount===filled.length
+  const eligibleListing=detail?.listing_review_allowed&&matchingRevision&&detail.listing_has_changes&&
+    !reviewOpen&&isStoreGenre(savedGenre)&&validGallery&&editingText===undefined
+  const listingBadge:State=overviewListingReview?reviewState(overviewListingReview)
+    :!detail?.listing_review_allowed?{text:t('Draft','Чернетка'),tone:'draft'}
+    :!matchingRevision?{text:t('Checking status','Перевіряємо стан'),tone:'draft'}
+    :detail.listing_has_changes?{text:t('Saved changes','Збережені зміни'),tone:'wait'}
+    :{text:t('No changes','Немає змін'),tone:'live'}
   const [progress,setProgress]=useState('')
 
   function upload(files:File[]){
@@ -263,6 +290,10 @@ export function DeveloperProjects({game,analytics}:{game:string;analytics:ReactN
     }
   }
 
+  function UploadGlyph(){
+    return <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 15V4m-4 4 4-4 4 4M5 14v5h14v-5"/></svg>
+  }
+
   function tile(slot:string,index:number){
     const cover=slot==='cover', fixed=cover
     const label=cover?assetSlots.cover:t('Screenshot ','Скріншот ')+(index+1)
@@ -299,11 +330,12 @@ export function DeveloperProjects({game,analytics}:{game:string;analytics:ReactN
           event.dataTransfer.effectAllowed='move'
           event.dataTransfer.setData('application/x-arclet-screenshot',slot)
         }} onDragEnd={finishDrag}>
-        <img src={cover?coverURL:assetURL(game,detail!.assets[slot])} alt={label} draggable={false}/>
+        <Dropzone busy={busy} title={replaceLabel} className="listing-media-button" onFiles={files=>uploadImages(files,[slot])}
+          icon={<><img src={cover?coverURL:assetURL(game,detail!.assets[slot])} alt={label} draggable={false}/>
+            {cover&&<span className="listing-drop-hint"><UploadGlyph/>{t('Drop a cover or choose a file','Перетягніть кавер або натисніть')}</span>}</>}/>
+        {!cover&&<span className="media-grip" aria-hidden="true">⠿</span>}
       </div>
       <div className="media-actions">
-        <Dropzone busy={busy} title={replaceLabel} onFiles={files=>uploadImages(files,[slot])}
-          icon={<svg aria-hidden="true" viewBox="0 0 24 24"><path d="m14 6 4 4M4 20l4-1 12-12a2.8 2.8 0 0 0-4-4L4 15l-1 5z"/></svg>}/>
         <button type="button" disabled={busy} aria-label={removeLabel} title={removeLabel} onClick={()=>{
           if(confirm(t('Remove this image?','Видалити це зображення?')))changeImages(async()=>{await project('removeAsset',{game,code:slot})})
         }}><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
@@ -384,15 +416,18 @@ export function DeveloperProjects({game,analytics}:{game:string;analytics:ReactN
   if(game){
     if(!loaded)return <div className="dev-panel">{home}{status}{!error&&<p>{t('Loading project…','Завантаження проєкту…')}</p>}</div>
     const entry=projects.find(p=>p.game===game)
-    const tab=view==='services'&&(!entry||entry.owned)?'services':!entry||view==='analytics'?'analytics':entry.owned&&(view==='listing'||view==='access')?view:'builds'
+    const tab=view==='services'&&(!entry||entry.owned)?'services':!entry||view==='analytics'?'analytics':entry.owned&&(view==='listing'||view==='access')?view:view==='builds'?'builds':'overview'
+    const releaseTab=tab==='overview'||tab==='builds'||tab==='listing'
     const tabs=[
+      ['overview',t('Overview','Огляд')],
       ['builds',t('Builds','Збірки')],
-      ...(entry?.owned?[['listing',t('Store listing','Сторінка в магазині')],['access',t('Testers','Тестувальники')]]:[]),
+      ...(entry?.owned?[['listing',t('Store listing','Лістинг')],['access',t('Testers','Тестувальники')]]:[]),
       ...(!entry||entry.owned?[['analytics',t('Analytics','Аналітика')],['services',t('Services','Сервіси')]]:[])
     ]
     return <>
-      <header className="dev-panel dev-project-heading">
-        {home}
+      <header className={'dev-project-heading'+(releaseTab?' dev-release-header':' dev-panel')}>
+        {releaseTab?<a className="dev-back" href="/developer/">← {t('All projects','Усі проєкти')}</a>:home}
+        <div className={releaseTab?'dev-release-top':undefined}>
         <div className="dev-project-identity">
           {entry?.owned&&detail&&<div className="dev-game-icon">
             <Dropzone busy={busy} title={detail.assets.icon||catalogIcon
@@ -408,121 +443,175 @@ export function DeveloperProjects({game,analytics}:{game:string;analytics:ReactN
               }}><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></svg></button>}
           </div>}
           <div className="dev-project-name">
-            <h2>{latest?.name.en||latest?.name.uk||entry?.title||game}</h2>
+            {releaseTab?<><div className="release-workspace">{t('Developer Console','Кабінет розробника')}</div>
+              <h1>{latest?.name.en||latest?.name.uk||entry?.title||game}</h1></>
+              :<h2>{latest?.name.en||latest?.name.uk||entry?.title||game}</h2>}
             {entry&&<p className="dev-id">{game} · {entry.owned?t('Project owner','Власник проєкту'):t('Tester','Тестувальник')}</p>}
           </div>
         </div>
-        {(entry||!detail)&&<nav className="dev-nav" aria-label={t('Project sections','Розділи проєкту')}>
-          {tabs.map(([id,label])=><a key={id} href={projectURL(game)+(id==='builds'?'':`?view=${id}`)}
+        {releaseTab&&entry&&<div className="release-actions">
+          {listingPublished&&<a className="release-action" href={storeURL}>{t('Open in Store','Відкрити в магазині')} →</a>}
+          {entry.owned&&<a className="release-action primary" href={(tab==='builds'?'':buildsURL)+'#build-upload'}>{t('↑ Upload build','↑ Завантажити збірку')}</a>}
+        </div>}
+        </div>
+        {(entry||!detail)&&<nav className={'dev-nav'+(releaseTab?' release-tabs':'')} aria-label={t('Project sections','Розділи проєкту')}>
+          {tabs.map(([id,label])=><a key={id} href={projectURL(game)+(id==='overview'?'':`?view=${id}`)}
             aria-current={tab===id?'page':undefined}>{label}</a>)}
         </nav>}
       </header>
       {status}
       {progress&&<p className="dev-notice" role="status">{progress}</p>}
-      {tab==='services'?<Services game={game} owner={!!entry?.owned}/>:tab==='analytics'?analytics:detail&&<div className="dev-panel">
-      {tab==='listing'&&<>
-       <div className="listing-review-bar">
-         <div>
-           <h3>{t('Store listing','Сторінка в магазині')}</h3>
-           {!detail.listing_review_allowed?<p>{t('The first Store release includes a build and its listing.','Перший випуск у магазині включає збірку та лістинг.')}</p>
-            :reviewOpen?<p>{t('Another review is already open for this game.','Для цієї гри вже триває перевірка.')}</p>
-            :!isStoreGenre(savedGenre)?<p>{t('Choose and save a category before submitting.','Перед поданням виберіть і збережіть категорію.')}</p>
-            :detail.listing_revision===listingRevision&&<p>{detail.listing_has_changes
-              ?t('Saved changes: ','Збережені зміни: ')+(detail.listing_changes||[]).map(field=>changeLabels[field]).join(', ')
-              :t('No saved changes to submit.','Немає збережених змін для подання.')}</p>}
-           {lastListingReview&&<p>{t('Listing review','Перевірка лістингу')} #{lastListingReview.id}: {listingStatus(lastListingReview)}
-             {lastListingReview.comment&&` · ${lastListingReview.comment}`}</p>}
-         </div>
-         {detail.listing_review_allowed&&detail.listing_has_changes&&detail.listing_revision===listingRevision&&!reviewOpen&&isStoreGenre(savedGenre)&&
-           (filled.length===0||(screenshotCount>=2&&screenshotCount===filled.length))&&
-           <button type="button" disabled={busy||editingText!==undefined||!sdk.config}
-             onClick={()=>void perform(async()=>{await project('submitListing',{game,cursor:sdk.config!.revision})},t('Listing submitted for review.','Лістинг подано на перевірку.'))}>
-             {t('Submit listing for review','Подати лістинг на перевірку')}
-           </button>}
-       </div>
-       {detail.listing_review_allowed&&filled.length>0&&(screenshotCount<2||screenshotCount!==filled.length)&&<p>
-         {t('Use at least two distinct screenshots, or leave all screenshot slots empty to keep the current gallery.','Додайте щонайменше два різні скріншоти або залиште всі слоти порожніми, щоб не міняти чинну галерею.')}</p>}
-      {staleText&&<p role="alert">{t('SDK text changed. Copy your edits before reloading.','SDK змінив текст. Скопіюйте свої правки перед оновленням.')}</p>}
-       {sdk.error&&<p role="alert">{sdk.error}</p>}
-       <form key={editingText??listingKey} onChange={()=>editText(editingText??listingKey)} className="listing-editor" onSubmit={event=>save(event,true)}>
-         <ListingFields locale={listingLanguage} select={selectListingLanguage}
-           en={{title:latest?latest.name.en||latest.name.uk:detail.title_en||detail.title,description:latest?.description.en??detail.description_en??''}}
-           uk={{title:latest?.name.uk??detail.title??'',description:latest?.description.uk??detail.description??''}}/>
-         <div className="listing-category">
-           <label>{t('Store category','Категорія в магазині')}
-             <Dropdown required label={t('Store category','Категорія в магазині')} value={genre} options={storeGenres}
-               disabled={busy||!sdk.config} onChange={value=>{editGenre(value);editText(editingText??listingKey)}}/>
-           </label>
-           <small>{t('Required for publication. Choose the category that best describes the game.','Обов’язково для публікації. Виберіть категорію, яка найкраще описує гру.')}</small>
-         </div>
-         <button type="submit" disabled={busy||staleText||!sdk.config||!isStoreGenre(genre)}>{t('Save listing','Зберегти лістинг')}</button>
-      </form>
-      <div className="media-heading">
-        <h3>{t('Listing media','Медіа лістингу')}</h3>
-        <small>PNG / JPEG · 2048 × 2048 px · 1 {t('MiB','МіБ')}</small>
-      </div>
-      <div className="media-manager">
-        <section className="media-cover"><h4>{assetSlots.cover}</h4>
-          {coverChanged&&publicCover&&<figure className="media-tile media-banner">
-            <figcaption>{t('Published in Store','Опубліковано в магазині')}</figcaption>
-            <img src={publicCover} alt={t('Published cover','Опублікована обкладинка')}/>
-          </figure>}
-          {coverChanged&&detail.listing_review_allowed&&<p>{detail.cover_removed?t('Draft · cover removed','Чернетка · обкладинку видалено'):t('Draft','Чернетка')}</p>}
-          {coverURL?tile('cover',0):<Dropzone busy={busy} title={t('Drop cover here','Перетягніть обкладинку')}
-            hint={t('One image','Одне зображення')} onFiles={files=>uploadImages(files,['cover'])}/>}
-        </section>
-        <section><h4>{t('Screenshots','Скріншоти')} · {filled.length}/6</h4>
-          <p>{t('Add 2–6 different screenshots. Drag to reorder. Drop a file on an image to replace it.','Додайте 2–6 різних скріншотів. Перетягуйте їх, щоб змінити порядок. Щоб замінити зображення, перетягніть на нього файл.')}</p>
-          <div className="media-grid">
-            {filled.map(tile)}
-            {empty.length>0&&<Dropzone busy={busy} multiple title={t('Drop screenshots here','Перетягніть скріншоти')}
-              hint={t('Available spaces','Вільних місць')+' — '+empty.length} onFiles={files=>uploadImages(files,empty)}/>}
+      {tab==='services'?<Services game={game} owner={!!entry?.owned}/>:tab==='analytics'?analytics:detail&&<div className={releaseTab?'release-workspace-content':'dev-panel'}>
+      {tab==='overview'&&<ProjectOverview buildsURL={buildsURL} listingURL={listingURL} published={publishedVersion}
+        owner={detail.owned} listingPublished={listingPublished} listingChanged={detail.listing_has_changes}
+        listingReview={overviewListingReview}
+        buildReview={overviewBuildReview} buildReviewVersion={overviewBuildVersion}/>}
+      {tab==='listing'&&<div className="release-panels">
+        <section className="release-card listing-review-bar">
+          <div className="release-card-head">
+            <div><h2>{t('Store listing','Лістинг магазину')}</h2>
+              <p className="release-info">{detail.listing_review_allowed
+                ?t('The listing is published separately from the build.','Лістинг публікується окремо від збірки.')
+                :t('The first Store release includes a build and its listing.','Перший випуск у магазині включає збірку та лістинг.')}</p>
+            </div>
+            <ReleaseChip state={listingBadge}/>
           </div>
-          {screenshotCount<filled.length&&<p role="alert">{t('Replace duplicate screenshots.','Замініть однакові скріншоти.')}</p>}
+          {overviewListingReview?.comment&&<p className="release-info">{overviewListingReview.comment}</p>}
+          {detail.listing_review_allowed&&<div className="listing-review-actions">
+            <p className="release-info listing-rule">{reviewOpen
+              ?t('Another review is already open for this game.','Для цієї гри вже триває перевірка.')
+              :editingText!==undefined?t('Save your edits before submitting.','Збережіть правки перед поданням.')
+              :!isStoreGenre(savedGenre)?t('Choose and save a category before submitting.','Перед поданням виберіть і збережіть категорію.')
+              :!validGallery?t('Use at least two distinct screenshots, or leave all screenshot slots empty to keep the current gallery.','Додайте щонайменше два різні скріншоти або залиште всі слоти порожніми, щоб не міняти чинну галерею.')
+              :!matchingRevision?t('Loading the saved listing…','Завантажуємо збережений лістинг…')
+              :detail.listing_has_changes
+                ?t('Saved changes: ','Збережені зміни: ')+(detail.listing_changes||[]).map(field=>changeLabels[field]).join(', ')
+                :t('The review button appears after you save changes to the listing.','Кнопка «Подати на рев’ю» з’явиться після збереження змін у лістингу.')}</p>
+            {eligibleListing&&<button type="button" className="release-action primary" disabled={busy}
+              onClick={()=>void perform(async()=>{await project('submitListing',{game,cursor:sdk.config!.revision})},t('Listing submitted for review.','Лістинг подано на перевірку.'))}>
+              {t('Submit listing for review','Подати лістинг на перевірку')}
+            </button>}
+          </div>}
         </section>
-      </div>
-      </>}
-      {tab==='builds'&&<>
-       <h3>{t('Builds','Збірки')}</h3>
-       {detail.owned&&<Dropzone build busy={busy} onFiles={upload}
-         title={progress?t('Uploading…','Завантаження…'):t('Drop your .arc build here','Перетягніть збірку .arc сюди')}
-         hint={progress||t('One package up to 100 MiB','Один пакет до 100 МіБ')}/>}
-       {sdk.config?.manifest&&<Capabilities data={sdk.config.manifest}/>}
-       <details className="dev-help"><summary>{t('SDK and Studio commands','Команди SDK та Studio')}</summary>
-        {detail.owned&&<>
-          <h4>{t('Connect an existing project','Прив’язати наявний проєкт')}</h4>
-          <p>{t('Use this Game ID in game.json. Replace the sample folder with your project path.','Укажіть цей Game ID у game.json. Підставте шлях до папки свого проєкту.')}</p>
-          <code>{`"id": "${game}"`}</code>
-          <code>{`./arclet login${networkArg}\n./arclet services games/${game}${networkArg}`}</code>
-          <p>{t('Studio syncs while the game runs. For an external editor add --watch.','Studio синхронізує проєкт під час гри. Для зовнішнього редактора додайте --watch.')}</p>
-          <h4>{t('Upload a build','Завантажити збірку')}</h4>
-          <code>{`./arclet upload games/${game}${networkArg}`}</code>
-        </>}
-        <code>{`./arclet run ${game}.arc --test-build`}</code>
-      </details>
-       {!detail.builds.length&&<p>{t('No builds yet.','Збірок ще немає.')}</p>}
-        {detail.owned&&detail.builds.some(canSubmit)&&!isStoreGenre(savedGenre)&&
-         <p><a href={`${projectURL(game)}?view=listing`}>{t('Choose and save a category in Store listing before submitting.','Перед поданням виберіть і збережіть категорію на вкладці «Сторінка в магазині».')}</a></p>}
-        {detail.owned&&detail.builds.some(canSubmit)&&screenshotCount<2&&
-         <p><a href={`${projectURL(game)}?view=listing`}>{t('Add at least two different screenshots in Store listing before submitting.','Перед поданням додайте щонайменше два різні скріншоти на вкладці «Сторінка в магазині».')}</a></p>}
-      {detail.builds.map(build=><div className="usage-game dev-build" key={build.sha512}>
-        <strong>{version(build.version)}</strong><span>{build.architectures}</span>
-        <span>{Math.ceil(build.bytes/1024)} KiB</span><code title={build.sha512}>{build.sha512.slice(0,12)}</code>
-        <PolicyLabel flags={build.policy}/>
-          {build.original_release&&<a href={`/#${encodeURIComponent(game)}`}>{t('Original Store release','Початковий випуск у магазині')}</a>}
-          {publishedBuilds.has(build.sha512)&&<a href={`/#${encodeURIComponent(game)}`}>{t('Published in Store','Опубліковано в магазині')}</a>}
-          <a href={buildURL(game,build.sha512)}>{t('Download','Завантажити')}</a>
-          {detail.owned&&canSubmit(build)&&<button disabled={busy||screenshotCount<2||reviewOpen||!isStoreGenre(savedGenre)}
-            onClick={()=>void perform(async()=>{await project('submit',{game,code:build.sha512})},t('Build submitted for review.','Збірку подано на перевірку.'))}>{t('Submit for review','Подати на перевірку')}</button>}
-        <TestBuild game={game} build={build} development={dev&&detail.owned}/>
-      </div>)}
-       {detail.owned&&detail.submissions.some(s=>!s.listing_only)&&<>
-         <header className="dev-heading"><h3>{t('Review submissions','Заявки на перевірку')}</h3>
-           <button className="dev-secondary" onClick={()=>setRevision(n=>n+1)}>{t('Refresh','Оновити')}</button></header>
-        {detail.submissions.filter(s=>!s.listing_only).map(s=><p key={s.id}>{t('Submission','Заявка')} #{s.id}: {s.status==='approved'&&s.workflow_failed?t('Publishing failed','Помилка публікації'):submissionStatus[s.status]}{s.comment&&` — ${s.comment}`}
-          {s.status==='published'&&s.wasm_registered!==null&&` · WASM: ${s.wasm_registered?t('registered','зареєстровано'):t('registration pending','очікує реєстрації')}`}</p>)}
-       </>}
-       </>}
+        <div className="listing-board">
+          <section className="release-card">
+            <h2>{t('Listing text','Текст лістингу')}</h2>
+            <p className="release-info">{t('English required. Ukrainian optional.','Англійська обов’язкова. Українська додаткова.')}</p>
+            {staleText&&<p role="alert">{t('SDK text changed. Copy your edits before reloading.','SDK змінив текст. Скопіюйте свої правки перед оновленням.')}</p>}
+            {sdk.error&&<p role="alert">{sdk.error}</p>}
+            <form key={editingText??listingKey} onChange={()=>editText(editingText??listingKey)} className="listing-editor" onSubmit={event=>save(event,true)}>
+              <ListingFields locale={listingLanguage} select={selectListingLanguage}
+                en={{title:latest?latest.name.en||latest.name.uk:detail.title_en||detail.title,description:latest?.description.en??detail.description_en??''}}
+                uk={{title:latest?.name.uk??detail.title??'',description:latest?.description.uk??detail.description??''}}
+                category={<div className="listing-category">
+                  <label>{t('Store category','Категорія в магазині')}
+                    <Dropdown required label={t('Store category','Категорія в магазині')} value={genre} options={storeGenres}
+                      disabled={busy||!sdk.config} onChange={value=>{editGenre(value);editText(editingText??listingKey)}}/>
+                  </label>
+                  <small>{t('Required for publication.','Обов’язково для публікації.')}</small>
+                </div>}/>
+              {editingText!==undefined&&<button type="submit" className="release-action primary" disabled={busy||staleText||!sdk.config||!isStoreGenre(genre)}>{t('Save listing','Зберегти лістинг')}</button>}
+            </form>
+          </section>
+          <section className="release-card listing-media media-manager">
+            <header><h2>{t('Media','Медіа')}</h2><p className="release-info">PNG / JPEG · 2048 × 2048 px · 1 {t('MiB','МіБ')}</p></header>
+            <div className="media-cover">
+              {coverChanged&&publicCover&&<figure className="media-tile media-banner listing-public-cover">
+                <figcaption>{t('Published in Store','Опубліковано в магазині')}</figcaption>
+                <img src={publicCover} alt={t('Published cover','Опублікована обкладинка')}/>
+              </figure>}
+              {coverChanged&&detail.listing_review_allowed&&<p className="release-info">{detail.cover_removed?t('Draft · cover removed','Чернетка · обкладинку видалено'):t('Draft','Чернетка')}</p>}
+              {coverURL?tile('cover',0):<Dropzone busy={busy} title={t('Drop cover here','Перетягніть обкладинку')}
+                className="listing-add-cover" icon={<span className="listing-drop-hint"><UploadGlyph/>{t('Drop a cover or choose a file','Перетягніть кавер або натисніть')}</span>}
+                onFiles={files=>uploadImages(files,['cover'])}/>}
+            </div>
+            <div>
+              <h3 className="listing-shot-title">{t('Screenshots','Скріншоти')} · {filled.length}/6</h3>
+              <div className="media-grid">{filled.map(tile)}</div>
+              {filled.length>1&&<p className="release-info">{t('Drag to reorder, or focus a screenshot and use Alt + ← / →.','Перетягніть скріншоти, щоб змінити порядок, або виберіть скріншот і натисніть Alt + ← / →.')}</p>}
+              {empty.length>0&&<Dropzone busy={busy} multiple title={t('Drop screenshots here','Перетягніть скріншоти')}
+                className="listing-add-shots" icon={<span className="listing-drop-hint"><UploadGlyph/>{t('Drop or add screenshots','Перетягніть або додайте скріншоти')}</span>}
+                onFiles={files=>uploadImages(files,empty)}/>}
+              {screenshotCount<filled.length&&<p role="alert">{t('Replace duplicate screenshots.','Замініть однакові скріншоти.')}</p>}
+            </div>
+          </section>
+        </div>
+      </div>}
+      {tab==='builds'&&<div className="release-panels">
+        <section className="release-card" id="build-upload">
+          <h2>{t('Builds','Збірки')}</h2>
+          <p className="release-info">{publishedVersion!==undefined
+            ?t('Current Store version: ','Поточна версія в магазині: ')+'v'+version(publishedVersion)
+            :listingPublished?t('Store version unavailable.','Версія в магазині недоступна.'):t('No Store release yet.','Релізу в магазині ще немає.')}</p>
+          {detail.owned&&<>
+            <Dropzone build busy={busy} onFiles={upload} className="release-upload"
+              title={progress?t('Uploading…','Завантаження…'):t('Drop your .arc build here','Перетягніть збірку .arc сюди')}
+              hint={progress||t('One package up to 100 MiB','Один пакет до 100 МіБ')}/>
+            <p className="release-info">{t('Private testing and submitting for review are separate steps after upload.','Приватний тест і подання на перевірку — окремі дії після завантаження.')}</p>
+          </>}
+        </section>
+        <section className="release-card">
+          <div className="release-card-head">
+            <h2>{t('Versions and review','Версії та рев’ю')}</h2>
+            {detail.owned&&<button type="button" className="release-action" disabled={busy} onClick={()=>setRevision(n=>n+1)}>{t('Refresh','Оновити')}</button>}
+          </div>
+          {!detail.builds.length&&<p>{t('No uploaded builds yet.','Завантажених збірок ще немає.')}</p>}
+          {detail.owned&&detail.builds.some(canSubmit)&&(!isStoreGenre(savedGenre)||screenshotCount<2)&&
+            <p className="release-info"><a href={listingURL}>{t('A category and two distinct screenshots are required to submit a build.','Щоб подати збірку, виберіть категорію та додайте два різні скріншоти.')}</a></p>}
+          {!!detail.builds.length&&<>
+            <div className="release-build-row release-build-head" aria-hidden="true">
+              <span>{t('Version','Версія')}</span><span>{t('Status','Стан')}</span>
+              <span className="release-arch">{t('Build','Збірка')}</span><span>{t('Actions','Дії')}</span>
+            </div>
+            {detail.builds.map(build=>{
+              const submissions=buildReviews.filter(s=>s.sha512===build.sha512)
+              const published=build.original_release||publishedBuilds.has(build.sha512)
+              const state:State=published
+                ?{text:build.version===publishedVersion?t('In Store','У магазині'):t('Previous release','Попередній реліз'),tone:'live'}
+                :submissions[0]?reviewState(submissions[0])
+                :{text:t('Private build','Приватна збірка'),tone:'draft'}
+              const anchor='build-'+build.sha512
+              return <details className="release-build" key={build.sha512} id={anchor} open={location.hash==='#'+anchor||undefined}>
+                <summary className="release-build-row">
+                  <strong>v{version(build.version)}</strong><ReleaseChip state={state}/>
+                  <span className="release-arch">{build.architectures}</span>
+                  <span className="release-action">{t('Details','Деталі')}</span>
+                </summary>
+                <div className="release-build-details">
+                  <p className="release-build-meta"><span>{build.architectures}</span>
+                    <span>{Math.ceil(build.bytes/1024)} KiB</span><code title={build.sha512}>{build.sha512.slice(0,12)}</code>
+                    <PolicyLabel flags={build.policy}/>
+                  </p>
+                  <div className="release-actions">
+                    {published&&<a className="release-action" href={storeURL}>{t('Open in Store','Відкрити в магазині')} →</a>}
+                    <a className="release-action" href={buildURL(game,build.sha512)}>{t('Download','Завантажити')}</a>
+                    {canSubmit(build)&&<button type="button" className="release-action primary" disabled={busy||screenshotCount<2||!isStoreGenre(savedGenre)}
+                      onClick={()=>void perform(async()=>{await project('submit',{game,code:build.sha512})},t('Build submitted for review.','Збірку подано на перевірку.'))}>{t('Submit for review','Подати на перевірку')}</button>}
+                  </div>
+                  {!!submissions.length&&<ul className="release-reviews">{submissions.map(s=><li key={s.id}>
+                    <strong>{t('Submission','Заявка')} #{s.id}</strong> · {reviewState(s).text}
+                    {s.comment&&<p>{s.comment}</p>}
+                    {s.status==='published'&&s.wasm_registered!=null&&<p>WASM: {s.wasm_registered?t('registered','зареєстровано'):t('registration pending','очікує реєстрації')}</p>}
+                  </li>)}</ul>}
+                  <TestBuild game={game} build={build} development={dev&&detail.owned}/>
+                </div>
+              </details>})}
+          </>}
+          <details className="dev-help release-help"><summary>{t('SDK and Studio commands','Команди SDK та Studio')}</summary>
+           {detail.owned&&<>
+             <h4>{t('Connect an existing project','Прив’язати наявний проєкт')}</h4>
+             <p>{t('Use this Game ID in game.json. Replace the sample folder with your project path.','Укажіть цей Game ID у game.json. Підставте шлях до папки свого проєкту.')}</p>
+             <code>{`"id": "${game}"`}</code>
+             <code>{`./arclet login${networkArg}\n./arclet services games/${game}${networkArg}`}</code>
+             <p>{t('Studio syncs while the game runs. For an external editor add --watch.','Studio синхронізує проєкт під час гри. Для зовнішнього редактора додайте --watch.')}</p>
+             <h4>{t('Upload a build','Завантажити збірку')}</h4>
+             <code>{`./arclet upload games/${game}${networkArg}`}</code>
+             {sdk.config?.manifest&&<Capabilities data={sdk.config.manifest}/>}
+           </>}
+           <code>{`./arclet run ${game}.arc --test-build`}</code>
+          </details>
+        </section>
+      </div>}
        {tab==='access'&&<><h3>{t('Testers','Тестувальники')}</h3>
          <p>{t('Invited players can download private builds.','Запрошені гравці можуть завантажувати приватні збірки.')}</p>
          <form className="dev-form" onSubmit={event=>{

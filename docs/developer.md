@@ -57,7 +57,10 @@ disposable local instance with Playwright and Chromium installed.
 
 ## Projects and reviews
 
-Any Arclet ID can create a private project. Upload a `.arc` from its page or
+Any Arclet ID can create a private project. **Overview** shows the Store build
+and listing separately, with a link to an in-progress or returned build review.
+In **Builds**, expand a version to download it, test it privately, submit it
+for review, or read reviewer comments. Upload a `.arc` from Builds or
 run `./arclet login`, confirm the terminal code in the browser, and then run
 `./arclet upload games/my-game` from the SDK. The 30-day CLI token is stored
 in macOS Keychain or Linux Secret Service and only permits build uploads to
@@ -103,6 +106,12 @@ the saved listing differs from the last published release or approved listing.
 The review holds the exact languages and media references from that revision;
 later edits stay in the draft. A new game must still submit a build for its first
 release. Only one review can be open per game at a time.
+
+In **Store listing**, use the pencils to edit the title and description in
+each language. Click or drop a file onto the cover or a screenshot to replace
+it. Drag the screenshot handles, or focus a screenshot and press Alt + Left
+or Alt + Right, to change the order. A pending cover change shows the published
+cover separately until the new listing goes live.
 
 Choose and save one Store category in the listing before submitting either a
 build review or a listing-only review. Category is part of the frozen review

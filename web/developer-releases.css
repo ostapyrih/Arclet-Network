@@ -1,0 +1,72 @@
+/* Approved Overview and Builds workspace; other Developer Console views keep their layout. */
+main:has(.dev-release-header){width:min(1196px,100%)}
+.profile-page:has(.dev-release-header)>.profile-heading{display:none}
+.developer .dev-release-header{padding:0;color:#f2f5f8}
+.dev-release-header .dev-back{color:#a9b5c6;font-size:12px;margin-bottom:12px}
+.dev-release-header h1{font-size:clamp(29px,4vw,48px);line-height:1.04;letter-spacing:-.05em;margin:7px 0}
+.dev-release-header :is(.dev-id,.dev-project-name p){font-size:12px;color:#a9b5c6;margin:0}
+.release-workspace,.release-card h2.release-eyebrow{font:800 10px/1.5 ui-monospace,monospace;letter-spacing:.1em;text-transform:uppercase}
+.release-workspace{color:#bdfb73;font-size:11px}
+.dev-release-top,.release-card-head,.release-card-foot,.release-focus-copy,.release-actions{display:flex;align-items:center;gap:10px}
+.dev-release-top,.release-card-head,.release-card-foot{justify-content:space-between}
+.release-actions{flex-wrap:wrap;gap:6px}
+.dev-release-header .release-tabs{display:flex;gap:4px;margin:16px 0 0;padding:4px;width:max-content;max-width:100%;
+  border:1px solid #303845;border-radius:11px;background:#12161c}
+.dev-release-header .release-tabs a{padding:7px 10px;font-size:12px;color:#a9b5c6;white-space:nowrap;text-align:center}
+.dev-release-header .release-tabs a[aria-current=page]{background:#293728;color:#d4f5b5}
+.release-board,.release-panels{display:grid;gap:12px;min-width:0}
+.release-board{grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr))}
+.release-card{min-width:0;overflow-wrap:anywhere;background:#191e26;border:1px solid #303845;border-radius:17px;padding:17px 19px}
+.release-card h2{margin:0;font-size:20px;line-height:1.2;letter-spacing:-.025em}
+.release-card h2.release-eyebrow{color:#a9b5c6}
+.release-main-text{display:block;color:#f2f5f8;font-size:17px;font-weight:770;margin-top:3px}
+.release-card-head{align-items:flex-start}
+.release-card-foot{border-top:1px solid #303845;padding-top:10px;margin-top:11px;color:#a9b5c6;font-size:11px}
+.release-info{color:#a9b5c6;font-size:12px;margin:4px 0}
+.release-focus{margin-top:12px;background:linear-gradient(90deg,#28281f,#191e26 60%);border-color:#494333}
+.release-focus .release-card-head{align-items:center}
+.release-focus h2{font-size:15px}
+.release-glyph{width:34px;height:34px;display:grid;place-items:center;flex:none;border-radius:8px;background:#453928;color:#f7ce86;font-size:18px}
+.release-chip{display:inline-flex;align-items:center;justify-self:start;gap:5px;max-width:100%;
+  background:#2c3542;color:#d0d9e7;border:1px solid #485365;border-radius:20px;font-size:11px;font-weight:650;padding:3px 8px;line-height:1.35}
+.release-card-head>.release-chip{flex:none;max-width:48%;overflow-wrap:normal}
+.release-chip.live{border-color:#455b40;background:#243724;color:#c9f39d}
+.release-chip.live::before{content:'';width:6px;height:6px;background:currentColor;flex:none;border-radius:50%}
+.release-chip.wait{border-color:#5a4b35;background:#3a3326;color:#f4d396}
+.developer :is(.release-action,button.release-action:not(.link)){display:inline-block;width:auto;border:1px solid #303845;
+  border-radius:9px;background:#202730;color:#f2f5f8;text-decoration:none;text-align:center;font-size:12px;font-weight:670;
+  line-height:1.4;padding:7px 10px;flex:none}
+.developer :is(.release-action,button.release-action:not(.link)).primary{background:#bdfb73;border-color:transparent;color:#15200f}
+.developer :is(a.release-action,button.release-action:not(.link)):hover{border-color:#91ac78}
+.dev-release-top .release-action{padding:9px 12px;font-size:13px}
+.developer button.release-upload:not(.link){display:flex;align-items:center;justify-content:center;gap:8px;flex-wrap:wrap;width:100%;min-height:65px;
+  background:#12171f;border:1px dashed #465263;border-radius:9px;margin:10px 0;color:#c9d4e5;padding:12px}
+.release-upload svg{width:17px;height:17px}
+.release-upload strong{padding:5px 9px;font-size:12px}
+.release-build-row{display:grid;grid-template-columns:minmax(0,1.3fr) repeat(2,minmax(0,1fr)) auto;gap:8px;align-items:center;min-width:0;
+  padding:9px 0;font-size:12px}
+.release-build-head{color:#a9b5c6;font-size:11px}
+.release-build{border-top:1px solid #303845;scroll-margin-top:24px}
+.release-build>summary{cursor:pointer;list-style:none}
+.release-build>summary::-webkit-details-marker{display:none}
+.release-build[open]>summary .release-action{background:#293728}
+.release-build-details{margin:2px 0 10px;padding:10px 12px;background:#12171f;border:1px solid #303845;border-radius:9px}
+.release-build-meta{display:flex;align-items:center;gap:9px;flex-wrap:wrap;font-size:12px;color:#a9b5c6;margin:0 0 8px}
+.release-build-meta code{font-size:11px;margin:0;padding:2px 4px;width:auto}
+.release-reviews{padding-inline-start:20px;margin-block:10px}
+.release-reviews li{margin-bottom:6px;font-size:13px}
+.release-reviews p{margin:4px 0;color:#c9d4e5}
+.release-card .release-help{border:0;border-left:3px solid #6f9351;border-radius:0;margin:8px 0 0;padding:2px 8px;color:#a9b5c6;font-size:12px}
+.release-help summary{cursor:pointer}
+#build-upload{scroll-margin-top:24px}
+@media(max-width:730px){
+  .dev-release-top{align-items:flex-start;flex-direction:column}
+  .dev-release-header .release-tabs{display:grid;grid-template-columns:repeat(3,1fr);width:100%;gap:3px}
+  .dev-release-header .release-tabs a{white-space:normal;padding:5px 3px;font-size:11px}
+  .release-board{grid-template-columns:1fr}
+  .release-card{padding:13px}
+  .release-focus .release-card-head{flex-wrap:wrap}
+  .release-build-row{grid-template-columns:minmax(0,1fr) minmax(0,1.35fr) auto;gap:5px}
+  .release-build-row .release-arch{display:none}
+  .developer button.release-upload:not(.link){min-height:54px;padding:8px;gap:6px}
+}

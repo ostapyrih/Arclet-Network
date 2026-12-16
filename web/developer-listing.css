@@ -1,0 +1,46 @@
+/* Listing editor layout. Image panels are the actual keyboard/click/drop targets. */
+.listing-board{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(0,1fr);gap:12px}
+.release-card.listing-review-bar{display:block;margin:0;padding:16px 19px}
+.listing-review-actions{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-top:9px}
+.listing-rule{border-left:3px solid #6f9351;padding:2px 8px}
+.listing-board .listing-editor{max-width:none;margin:10px 0 0;padding:0;border:0}
+.listing-board .listing-fields{max-width:none;padding:0;border:0;background:none}
+.listing-board .listing-language{display:flex;gap:4px;padding:3px;border:1px solid #303845;background:#12161c;border-radius:10px;width:max-content;margin-bottom:9px}
+.listing-board .listing-language button{padding:6px 9px;font-size:12px}
+.listing-field-head{display:flex;justify-content:space-between;align-items:center;min-height:27px;font-size:12px;font-weight:650;margin:0 0 2px}
+.listing-field-head label{display:inline;margin:0;font:inherit}
+.developer button.listing-pencil:not(.link){display:grid;place-items:center;width:28px;height:26px;border-radius:6px;color:#c6d7e9;
+  background:#202730;border:1px solid #303845;padding:3px;margin:0}
+.listing-pencil svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+.listing-value-group{min-width:0}
+.listing-value-group .listing-value,.listing-value-group input,.listing-value-group textarea{background:#12171f;color:#dce5f2;border:1px solid #303845;
+  border-radius:8px;margin:0;padding:8px;font-size:13px;white-space:pre-wrap;overflow-wrap:anywhere;min-height:35px}
+.developer .listing-board .listing-value-group textarea{min-height:90px;font-size:13px;line-height:1.45;padding:8px}
+.listing-board .listing-category{margin:9px 0;padding:0;border:0;background:none}
+.listing-board .listing-category label{margin-bottom:0;font-size:12px}
+.listing-board .listing-category small{margin:0;font-size:11px;color:#a9b5c6}
+.developer .listing-board .listing-category .arc-dropdown{width:100%;margin-top:4px}
+.release-card.listing-media{gap:8px;margin:0;padding:16px 19px;align-content:start}
+.listing-media figure{margin:0;padding:0;min-width:0}
+.listing-media .media-banner{width:100%}
+.listing-media .media-banner img{max-height:170px;aspect-ratio:2/1;object-fit:contain}
+.listing-media .media-grid{grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;margin:5px 0}
+.listing-media .listing-shot-title{margin:4px 0;font-size:13px}
+.developer .listing-media button:is(.listing-media-button,.listing-add-cover,.listing-add-shots):not(.link){
+  display:grid;justify-items:stretch;width:100%;padding:0;background:#12171f;color:#dce5f2;border:1px dashed #536176;border-radius:8px;overflow:hidden}
+.developer .listing-media button:is(.listing-media-button,.listing-add-cover,.listing-add-shots):is(:hover,:focus-visible,.over),
+.listing-media .media-over .listing-media-button{border-color:#bdfb73}
+.listing-drop-hint{display:flex;align-items:center;justify-content:center;gap:5px;padding:7px 5px;text-wrap:balance;font-size:11px}
+.listing-drop-hint svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.listing-media .listing-add-cover{min-height:65px}
+.listing-media .listing-add-shots{min-height:35px;margin-top:5px}
+.listing-public-cover figcaption{margin-bottom:4px;color:#a9b5c6;font-size:11px}
+.listing-media .media-actions{top:5px;right:5px;z-index:1}
+.developer .listing-media .media-actions button:not(.link){width:24px;height:24px;background:#171d27e6}
+.listing-media .media-actions svg{width:13px;height:13px}
+.listing-media .media-grip{position:absolute;bottom:5px;right:5px;background:#171d27e6;color:#dce5f2;
+  border-radius:4px;padding:0 5px;line-height:1.4;cursor:grab}
+@media(max-width:730px){
+  .listing-board{grid-template-columns:1fr}
+  .release-card:is(.listing-media,.listing-review-bar){padding:13px}
+}
