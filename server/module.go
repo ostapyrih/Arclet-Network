@@ -8,10 +8,8 @@ import (
 	"database/sql"
 	"encoding/binary"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log"
 	"net/http"
 	"runtime"
@@ -47,6 +45,9 @@ type catalogGame struct {
 	World               *worldPolicy
 	ID, Version, SHA512 string
 	Server, Size        int
+	BuildHash           string `json:"build_sha512"`
+	ReviewID            int64  `json:"review_id"`
+	ListingReviewID     int64  `json:"listing_review_id"`
 }
 
 func extract(g catalogGame, b []byte) ([]byte, int, error) {
@@ -77,22 +78,19 @@ func extract(g catalogGame, b []byte) ([]byte, int, error) {
 	return nil, 0, invalidModule
 }
 
-type fetchFile func(string, int) ([]byte, error)
+type fetchFile func(context.Context, string, int) ([]byte, error)
 
-func syncModules(db *sql.DB, root ed25519.PublicKey, get fetchFile) error {
-	data, err := get("catalog.json", 512<<10)
+func syncModules(ctx context.Context, db *sql.DB, root ed25519.PublicKey, get fetchFile) error {
+	games, err := readStoreGames(ctx, root, get, func(g catalogSummary) bool {
+		return g.Server == 1 || g.Sessions
+	})
 	if err != nil {
 		return err
 	}
-	sig, err := get("catalog.json.sig", 200)
-	if err != nil {
-		return err
-	}
-	var catalog struct{ Games []catalogGame }
-	if !verifyCatalog(root, data, sig) || json.Unmarshal(data, &catalog) != nil {
-		return invalidModule
-	}
-	for _, g := range catalog.Games {
+	for _, g := range games {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		if (g.Server != 1 && g.Sessions == nil) || !awardGame.MatchString(g.ID) || g.Size <= 0 || g.Size > 2<<20 {
 			continue
 		}
@@ -112,11 +110,19 @@ func syncModules(db *sql.DB, root ed25519.PublicKey, get fetchFile) error {
 				continue
 			}
 		}
-		var exists bool
-		if err := db.QueryRow("SELECT EXISTS(SELECT FROM match_modules WHERE game=$1 AND version=$2)", g.ID, major<<16|minor<<8|patch).Scan(&exists); err != nil {
-			return err
-		}
-		if exists {
+		var stored []byte
+		var rpc sql.NullBool
+		err := db.QueryRow("SELECT CASE WHEN rpc IS NULL THEN wasm END,rpc FROM match_modules WHERE game=$1 AND version=$2", g.ID, version).Scan(&stored, &rpc)
+		if err == nil {
+			if !rpc.Valid {
+				if vm, e := newVM(stored); e == nil {
+					hasRPC := vm.hasRPC()
+					vm.close()
+					if _, err := db.Exec("UPDATE match_modules SET rpc=$3 WHERE game=$1 AND version=$2 AND rpc IS NULL", g.ID, version, hasRPC); err != nil {
+						return err
+					}
+				}
+			}
 			if g.Sessions != nil {
 				if err := installPolicy(db, g, version); err != nil {
 					return err
@@ -124,7 +130,10 @@ func syncModules(db *sql.DB, root ed25519.PublicKey, get fetchFile) error {
 			}
 			continue
 		}
-		data, e := get("games/"+g.ID+"-"+g.Version+".arc", g.Size)
+		if err != sql.ErrNoRows {
+			return err
+		}
+		data, e := get(ctx, "games/"+g.ID+"-"+g.Version+".arc", g.Size)
 		if e != nil {
 			log.Print(e)
 			continue
@@ -155,14 +164,10 @@ func syncModules(db *sql.DB, root ed25519.PublicKey, get fetchFile) error {
 			vm.close()
 			continue
 		}
+		hasRPC := vm.hasRPC()
 		vm.close()
-		if err := registerModule(db, g, v, wasm); err != nil {
+		if err := registerModule(db, g, v, wasm, hasRPC); err != nil {
 			return err
-		}
-		if g.Sessions != nil {
-			if err := installPolicy(db, g, v); err != nil {
-				return err
-			}
 		}
 		log.Printf("registered %s %s", g.ID, g.Version)
 	}
@@ -172,19 +177,14 @@ func syncModules(db *sql.DB, root ed25519.PublicKey, get fetchFile) error {
 func watchStore(db *sql.DB) {
 	root, _ := hex.DecodeString(storeRoot)
 	client := http.Client{Timeout: 15 * time.Second}
-	get := func(path string, limit int) ([]byte, error) {
-		r, err := client.Get(storeSite + path)
-		if err != nil {
-			return nil, err
-		}
-		defer r.Body.Close()
-		if r.StatusCode != 200 {
-			return nil, fmt.Errorf("store status %d", r.StatusCode)
-		}
-		return io.ReadAll(io.LimitReader(r.Body, int64(limit+1)))
-	}
 	for {
-		if err := syncModules(db, root, get); err != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
+		get := func(ctx context.Context, path string, limit int) ([]byte, error) {
+			return storeFetch(ctx, &client, path, limit)
+		}
+		err := syncModules(ctx, db, root, get)
+		cancel()
+		if err != nil {
 			log.Print("match catalog: ", err)
 		}
 		time.Sleep(5 * time.Minute)
@@ -202,6 +202,12 @@ type vm struct {
 	ptr        uint32
 	window     time.Time
 	spent      time.Duration
+}
+
+func (v *vm) hasRPC() bool {
+	fn := v.module.ExportedFunction("arc_rpc")
+	return fn != nil && len(fn.Definition().ParamTypes()) == 0 &&
+		bytes.Equal(fn.Definition().ResultTypes(), []byte{api.ValueTypeI32})
 }
 
 func (v *vm) close() { v.rt.Close(context.Background()) }

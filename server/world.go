@@ -21,7 +21,7 @@ type worldPolicy struct {
 	Create   bool `json:"player_servers"`
 }
 
-func registerModule(db *sql.DB, g catalogGame, v int, code []byte) error {
+func registerModule(db *sql.DB, g catalogGame, v int, code []byte, rpc bool) error {
 	policy := worldPolicy{}
 	if g.World != nil {
 		policy = *g.World
@@ -37,6 +37,11 @@ func registerModule(db *sql.DB, g catalogGame, v int, code []byte) error {
 	}
 	if n, _ := res.RowsAffected(); n == 1 && g.World != nil {
 		if _, err = tx.Exec("INSERT INTO worlds(game,version,title) VALUES($1,$2,'Official')", g.ID, v); err != nil {
+			return err
+		}
+	}
+	if g.Sessions != nil {
+		if err := installPolicy(tx, g, v); err != nil {
 			return err
 		}
 	}

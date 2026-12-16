@@ -24,12 +24,21 @@ type sessionConfig struct {
 
 func (r *match) flexible() bool { return r.world != 0 || r.config != nil }
 
+func (r *match) joinable(used int) bool {
+	return r.config != nil && used > 0 && (!r.sealed || r.config.late) && used < r.config.capacity
+}
+
 var sessionName = regexp.MustCompile("^[A-Za-z0-9_-]{0,24}$")
 
 func (p sessionPolicy) valid(g catalogGame) bool {
 	return g.World == nil && p.Max >= 1 && p.Max <= 32 && (p.Relay || p.WASM) && p.WASM == (g.Server == 1) && (!p.Save || p.WASM)
 }
-func installPolicy(db *sql.DB, g catalogGame, v int) error {
+
+type policyWriter interface {
+	Exec(string, ...any) (sql.Result, error)
+}
+
+func installPolicy(db policyWriter, g catalogGame, v int) error {
 	p := g.Sessions
 	_, err := db.Exec(`INSERT INTO session_policy VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT DO NOTHING`, g.ID, v, p.Max, p.Create, p.Relay, p.WASM, p.Save)
 	return err
@@ -108,7 +117,7 @@ func (h *hub) sessionRequest(ctx context.Context, in request, out *result) error
 					}
 				}
 			}
-			joinable := used > 0 && (!r.sealed || c.late) && used < c.capacity
+			joinable := r.joinable(used)
 			if in.Action == "sessionFind" {
 				r.mu.Unlock()
 				if !r.room.Public || !joinable || in.Text != "" && c.tag != in.Text || in.Operation != "" && c.mode != in.Operation {

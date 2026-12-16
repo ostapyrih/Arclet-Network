@@ -66,7 +66,7 @@ async function project<T>(action:string, fields:Fields={}, signal?:AbortSignal):
   return response.json()
 }
 
-export function DeveloperProjects({game,analytics}:{game:string;analytics:ReactNode}) {
+export function DeveloperProjects({game,analytics,nick}:{game:string;nick:string;analytics:ReactNode}) {
   const [dev,setDev]=useState(false)
   const [detail,setDetail]=useState<ProjectDetail>()
   const testNow=useTestBuildClock(detail?.builds)
@@ -483,7 +483,7 @@ export function DeveloperProjects({game,analytics}:{game:string;analytics:ReactN
       </header>
       {status}
       {progress&&<p className="dev-notice" role="status">{progress}</p>}
-      {tab==='services'?<Services game={game} owner={!!entry?.owned}/>:tab==='analytics'?analytics:detail&&<div className={releaseTab?'release-workspace-content':'dev-panel'}>
+      {tab==='services'?<Services key={nick+":"+game} nick={nick} game={game} owner={!!entry?.owned}/>:tab==='analytics'?analytics:detail&&<div className={releaseTab?'release-workspace-content':'dev-panel'}>
       {tab==='overview'&&<ProjectOverview buildsURL={buildsURL} listingURL={listingURL} published={publishedVersion}
         owner={detail.owned} listingPublished={listingPublished} listingChanged={detail.listing_has_changes}
         listingReview={overviewListingReview}

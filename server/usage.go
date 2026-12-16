@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"log"
 	"sync"
 	"time"
@@ -147,7 +146,7 @@ func (h *hub) collect() {
 
 type gameUsage struct {
 	Environment                                         string
-	Services                                            json.RawMessage `json:",omitempty"`
+	Services                                            *gameServices `json:",omitempty"`
 	Rooms                                               []liveRoom
 	Errors                                              []serviceIncident
 	StorageBudget                                       int64
@@ -200,7 +199,7 @@ func usageReport(ctx context.Context, tx *sql.Tx, uid int64, in request, out *re
 		return err
 	}
 	if in.Game != "" && len(out.Usage) == 1 {
-		return services(ctx, tx, &out.Usage[0])
+		return services(ctx, tx, &out.Usage[0], out.Code, uid)
 	}
 	return nil
 }

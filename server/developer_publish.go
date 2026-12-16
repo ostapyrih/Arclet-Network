@@ -3,7 +3,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
@@ -104,46 +103,36 @@ func checkStoreWorkflow(ctx context.Context, db *sql.DB) error {
 func reconcileDeveloperReleases(db *sql.DB) {
 	client := http.Client{Timeout: 15 * time.Second}
 	root, _ := hex.DecodeString(storeRoot)
-	get := func(ctx context.Context, path string, limit int64) ([]byte, error) {
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, storeSite+path, nil)
-		if err != nil {
-			return nil, err
-		}
-		resp, err := client.Do(req)
-		if err != nil {
-			return nil, err
-		}
-		defer resp.Body.Close()
-		if resp.StatusCode != 200 {
-			return nil, fmt.Errorf("Store catalog: HTTP %d", resp.StatusCode)
-		}
-		return io.ReadAll(io.LimitReader(resp.Body, limit))
-	}
 	sync := func(ctx context.Context) error {
-		var pending bool
-		if err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM developer_submissions WHERE status='approved' AND (NOT listing_only OR dispatch_at IS NOT NULL))`).Scan(&pending); err != nil || !pending {
-			return err
-		}
-		data, err := get(ctx, "catalog.json", 512<<10)
+		rows, err := db.QueryContext(ctx, `SELECT DISTINCT project FROM developer_submissions
+		 WHERE status='approved' AND (NOT listing_only OR dispatch_at IS NOT NULL)`)
 		if err != nil {
 			return err
 		}
-		sig, err := get(ctx, "catalog.json.sig", 201)
-		if err != nil {
-			return err
-		}
-		var catalog struct {
-			Games []struct {
-				ID              string
-				BuildHash       string `json:"build_sha512"`
-				ReviewID        int64  `json:"review_id"`
-				ListingReviewID int64  `json:"listing_review_id"`
+		pending := make(map[string]bool)
+		for rows.Next() {
+			var game string
+			if err := rows.Scan(&game); err != nil {
+				rows.Close()
+				return err
 			}
+			pending[game] = true
 		}
-		if !verifyCatalog(ed25519.PublicKey(root), data, sig) || json.Unmarshal(data, &catalog) != nil {
-			return invalidModule
+		rows.Close()
+		if err := rows.Err(); err != nil || len(pending) == 0 {
+			return err
 		}
-		for _, game := range catalog.Games {
+		get := func(ctx context.Context, path string, limit int) ([]byte, error) {
+			return storeFetch(ctx, &client, path, limit)
+		}
+		games, err := readStoreGames(ctx, root, get, func(g catalogSummary) bool { return pending[g.ID] })
+		if err != nil {
+			return err
+		}
+		for _, game := range games {
+			if !pending[game.ID] {
+				continue
+			}
 			if err := markCatalogPublication(ctx, db, game.ID, game.BuildHash, game.ReviewID, game.ListingReviewID); err != nil {
 				return err
 			}

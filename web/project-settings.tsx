@@ -1,4 +1,3 @@
-import {useState} from 'react'
 import {t} from './language'
 
 type Caps={features?:string[];buttons?:string[];axes?:number}
@@ -31,25 +30,19 @@ export function Capabilities({data:m}:{data:Manifest}){
   </div>
 }
 
-export function MatchSettings({data,revision,busy,save}:{data:Manifest;revision:number;busy:boolean;save:(m:Manifest,rev:number)=>Promise<boolean>}){
-  const [draft,set]=useState<{m:Manifest;rev:number}>()
-  const [saved,done]=useState(false)
-  const m=draft?.m||data
+export function MatchSettings({data:m,busy,change}:{data:Manifest;busy:boolean;change:(policy:Pick<Manifest,'world'|'sessions'>)=>void}){
   const world=m.world
   const session:Sessions=m.sessions||{max_players:4,player_create:true,relay:true,wasm:!!m.server,save:false}
   function edit(changes:Partial<Sessions>){
-    done(false)
-    const s={...session,...changes}
-    const next=world?{...m,world:{max_players:changes.max_players??world.max_players,player_servers:changes.player_create??world.player_servers}}:{...m,sessions:s}
-    set({m:next,rev:draft?.rev??revision})
+    change(world?{world:{max_players:changes.max_players??world.max_players,player_servers:changes.player_create??world.player_servers}}:
+      {sessions:{...session,...changes}})
   }
-  const stale=draft&&draft.rev!==revision
-  return <form className="match-options" onSubmit={async e=>{
-    e.preventDefault()
-    if(await save(draft?.m??{...data,sessions:session},draft?.rev??revision)){set(undefined);done(true)}
-  }}>
+  return <div className="svc-policy">
     <h4>{world?t('Persistent world','Постійний світ'):t('Session settings','Налаштування сесій')}</h4>
-    {!world&&!m.sessions&&<p>{t('Save to add a Sessions policy to game.json. Requires the Sessions API.','Збережіть, щоб додати sessions у game.json. Для гри потрібен API Sessions.')}</p>}
+    {!world&&!m.sessions&&<>
+      <p>{t('No Sessions policy yet. Edit a value or add these defaults.','Політики сесій ще немає. Змініть параметр або додайте типові значення.')}</p>
+      <button type="button" className="dev-secondary" disabled={busy} onClick={()=>edit({})}>{t('Use defaults','Взяти типові значення')}</button>
+    </>}
     <fieldset disabled={busy}>
       <label>{t('Player limit','Ліміт гравців')} <input type="number" min="1" max="32" required name="max_players"
         value={(world?.max_players??session.max_players)||''} onChange={e=>edit({max_players:Number(e.target.value)})}/></label>
@@ -63,10 +56,6 @@ export function MatchSettings({data,revision,busy,save}:{data:Manifest;revision:
           onChange={e=>edit({save:e.target.checked})}/>{t('Save session state via arc_world','Зберігати стан сесії через arc_world')}</label>
       </>}
     </fieldset>
-    {stale&&<p role="alert">{t('Settings changed. Reload before saving.','Налаштування змінилися. Оновіть перед збереженням.')}</p>}
-    <button disabled={busy||!!stale||(!draft&&!!(m.sessions||world))} type="submit">
-      {t('Save settings','Зберегти налаштування')}</button>
-    {draft&&<button type="button" className="dev-secondary" onClick={()=>set(undefined)}>{stale?t('Reload','Оновити'):t('Cancel','Скасувати')}</button>}
-    {saved&&<small role="status">{t('Saved','Збережено')}</small>}
-  </form>
+    {!world&&!m.server&&<small>{t('Relay is required without WASM. Add a server module in game.json to save session state.','Без WASM потрібен Relay. Для збереження стану додайте серверний модуль у game.json.')}</small>}
+  </div>
 }

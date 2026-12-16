@@ -138,7 +138,7 @@ func activateTest(ctx context.Context, tx *sql.Tx, uid int64, in request, fetch 
 					return errConflict
 				}
 			}
-			if _, err = tx.ExecContext(ctx, "INSERT INTO match_modules(game,version,wasm) VALUES($1,$2,$3)", in.Game, version, code); err != nil {
+			if _, err = tx.ExecContext(ctx, "INSERT INTO match_modules(game,version,wasm,rpc) VALUES($1,$2,$3,$4)", in.Game, version, code, vm.hasRPC()); err != nil {
 				return err
 			}
 		}

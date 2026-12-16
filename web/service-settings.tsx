@@ -5,9 +5,9 @@ import {t} from './language'
 export const guides={
   matches:[t('Matchmaking','Матчі'),t('Create and discover multiplayer sessions. Configure sessions in game.json as in sdk/examples/session-lab. Poll the request each frame.','Створюйте й шукайте сесії. Заповніть sessions у game.json за прикладом sdk/examples/session-lab. Викликайте poll() кожен кадр.'),
     '#include <arclet/services.h>\narc::Services client;\nclient.find();'],
-  runtime:['Runtime · WASM / RPC',t('Set server in game.json to your server/*.cpp module. Implement ARC_RPC, then publish or register the version in Development. Use a unique nonce for each operation.','Укажіть модуль server/*.cpp у полі server в game.json. Реалізуйте ARC_RPC та опублікуйте версію або зареєструйте її в Development. Для кожної операції потрібен унікальний nonce.'),
+  runtime:['Runtime',t('Set server in game.json to your server/*.cpp module. Implement ARC_RPC, then publish or register the version in Development. Use a unique nonce for each operation.','Укажіть модуль server/*.cpp у полі server в game.json. Реалізуйте ARC_RPC та опублікуйте версію або зареєструйте її в Development. Для кожної операції потрібен унікальний nonce.'),
     '#include <arclet/services.h>\narc::Services client;\nclient.rpc("add", nonce, &delta, sizeof delta);'],
-  storage:[t('Game storage','Сховище гри'),t('Configure Sessions. Store up to 128 bytes per record. Poll until the operation completes and use the returned revision for updates.','Налаштуйте Sessions. Зберігайте до 128 байтів у записі. Дочекайтеся завершення через poll() і передавайте отриману ревізію для оновлень.'),
+  storage:['Cloud Data',t('Configure Sessions. Store up to 128 bytes per record. Poll until the operation completes and use the returned revision for updates.','Налаштуйте Sessions. Зберігайте до 128 байтів у записі. Дочекайтеся завершення через poll() і передавайте отриману ревізію для оновлень.'),
     '#include <arclet/services.h>\narc::Services client;\nclient.read("inventory", "items");'],
   awards:[t('Achievements','Досягнення'),t('Add an achievements array to game.json. Build the game to generate achievements.h. Report progress from the game.','Додайте масив achievements у game.json. Зберіть гру для генерації achievements.h. Передавайте прогрес із гри.'),
     '"achievements": [{"id":"five","title":"Five taps","goal":5}]\n\n#include "achievements.h"\nachievements::a_five.progress(taps);']
@@ -22,9 +22,11 @@ export function useSettings(game:string,owner:boolean){
   const [error,warn]=useState('')
   useEffect(()=>{
     if(!owner)return
-    let disposed=false
+    let disposed=false,reading=false
     const controller=new AbortController()
     async function read(){
+      if(reading||disposed)return
+      reading=true
       try{
         const r=await fetch('/api/v1/developer/services/'+game,{method:'POST',headers:{'Content-Type':'application/json'},body:'{}',signal:controller.signal})
         if(!r.ok)throw Error()
@@ -32,27 +34,25 @@ export function useSettings(game:string,owner:boolean){
         if(!disposed)set(old=>!old||data.revision>=old.revision?data:old)
         if(!disposed)warn('')
       }catch{if(!disposed)warn(t('Settings unavailable. Retrying…','Налаштування недоступні. Повторюємо…'))}
+      finally{reading=false}
     }
     void read()
     const timer=setInterval(()=>{if(!document.hidden)void read()},4000)
     return ()=>{disposed=true;clearInterval(timer);controller.abort()}
   },[game,owner])
-  async function update(revision:number,services:Config["services"],manifest?:Manifest,listing?:Draft){
+  async function update(revision:number,services:Config["services"],manifest?:Manifest,listing?:Draft,onFailure?:(status:number)=>void){
     if(!config||busy)return false
     lock(true)
     try{
       const r=await fetch('/api/v1/developer/services/'+game,{method:'POST',headers:{'Content-Type':'application/json'},
         body:JSON.stringify({revision,services,manifest,listing})})
-      if(!r.ok)throw Error()
+      if(!r.ok){onFailure?.(r.status);throw Error()}
       const next:Config=await r.json()
       set(old=>!old||next.revision>=old.revision?next:old)
       warn('')
       return true
-    }catch{warn(t('Change not saved. Check the latest settings and retry.','Зміну не збережено. Перевірте актуальні налаштування й повторіть.'));return false}
+    }catch{if(!onFailure)warn(t('Change not saved. Check the latest settings and retry.','Зміну не збережено. Перевірте актуальні налаштування й повторіть.'));return false}
     finally{lock(false)}
-  }
-  function toggle(key:Key){
-    if(config)return update(config.revision,{[key]:!config.services[key]})
   }
   async function reload(){
     const response=await fetch('/api/v1/developer/services/'+game,{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'})
@@ -60,31 +60,135 @@ export function useSettings(game:string,owner:boolean){
     const next:Config=await response.json()
     set(old=>!old||next.revision>=old.revision?next:old)
   }
-  return {config,busy,error,toggle,update,reload}
+  return {config,busy,error,update,reload}
 }
 
-export function ServiceHeader({game,id,state,owner}:{game:string;id:Key;state:ReturnType<typeof useSettings>;owner:boolean}){
-  const {config,busy,error,toggle}=state
+// Keep only the edited controls in this tab, never listing contents or an entire manifest.
+// All four flags, the SDK manifest and Store listing share one optimistic revision.
+type PolicyEdit=Pick<Manifest,'world'|'sessions'>
+type Pending={revision:number;flags:Config['services'];policy?:PolicyEdit}
+function restore(key:string):Pending|undefined{
+  try{
+    const p:Pending=JSON.parse(sessionStorage.getItem(key)||'null')
+    if(!p||!Number.isSafeInteger(p.revision)||!p.flags||Array.isArray(p.flags)||typeof p.flags!=='object')return
+    if(!Object.entries(p.flags).every(([k,v])=>Object.hasOwn(guides,k)&&typeof v==='boolean'))return
+    if(p.policy){
+      const world=!!p.policy.world
+      const value=p.policy.world||p.policy.sessions
+      const fields=world?['player_servers']:['player_create','relay','wasm','save']
+      if(!value||Object.keys(p.policy).length!==1||!Number.isFinite(value.max_players)||
+        Object.keys(value).length!==fields.length+1||!fields.every(f=>typeof (value as Record<string,unknown>)[f]==='boolean'))return
+    }
+    return p
+  }catch{return}
+}
+
+export function useServiceDraft(nick:string,game:string,owner:boolean){
+  const sdk=useSettings(game,owner)
+  const {config}=sdk
+  const key='arclet:services:v1:'+nick+':'+game
+  const [pending,set]=useState(()=>restore(key))
+  const [failure,fail]=useState<number>()
+  const [saved,done]=useState(false)
+  const [refreshing,refresh]=useState(false)
+  const busy=sdk.busy||refreshing
+  const stale=!!pending&&(failure===409||failure===-1||pending.revision!==config?.revision)
+  const manifest={...config?.manifest,...pending?.policy}
+  const flags={...config?.services,...pending?.flags}
+  const changed=(Object.keys(guides) as Key[]).filter(k=>pending?.flags[k]!==undefined||k==='matches'&&pending?.policy)
+  function remember(next?:Pending){
+    set(next)
+    try{
+      if(next)sessionStorage.setItem(key,JSON.stringify(next))
+      else sessionStorage.removeItem(key)
+    }catch{/* Private browsing may disable storage. Keep the in-memory draft. */}
+  }
+  function edit(flag?:Key,policy=pending?.policy){
+    if(!owner||!config||busy||stale)return
+    done(false)
+    const changes={...pending?.flags}
+    if(flag){
+      if(flag in changes)delete changes[flag]
+      else changes[flag]=!config.services[flag]
+    }
+    if(policy){
+      const same=(a?:object,b?:object)=>a===b||!!a&&!!b&&Object.entries(a).every(([k,v])=>v===Reflect.get(b,k))
+      if(same(policy.world,config.manifest.world)&&same(policy.sessions,config.manifest.sessions))policy=undefined
+    }
+    const dirty=!!policy||!!Object.keys(changes).length
+    remember(dirty?{revision:config.revision,flags:changes,policy}:undefined)
+    if(!dirty)fail(undefined)
+  }
+  async function save(){
+    if(!owner||!config||!pending||busy||stale)return
+    fail(undefined)
+    // An SDK may infer matches=true when a new sessions policy is present.
+    // Preserve the switch explicitly even when the previous flag was absent.
+    const patch=pending.policy?{...pending.flags,matches:!!flags.matches}:pending.flags
+    let status=0
+    if(await sdk.update(pending.revision,patch,pending.policy?manifest:undefined,undefined,code=>status=code)){
+      remember();done(true)
+    }else fail(status)
+  }
+  async function cancel(){
+    if(busy)return
+    if(stale){
+      refresh(true)
+      try{await sdk.reload()}catch{fail(-1);return}finally{refresh(false)}
+    }
+    remember();fail(undefined);done(false)
+  }
+  return {config,busy,readError:sdk.error,flags,manifest,edit,changed,save,cancel,stale,failure,saved}
+}
+
+export function ServiceHeader({game,id,state,owner}:{game:string;id:Key;state:ReturnType<typeof useServiceDraft>;owner:boolean}){
+  const {config,busy,stale,readError,flags,manifest,changed,failure,saved}=state
   const [label,help,example]=guides[id]
-  const enabled=config?.services[id]
+  const enabled=flags[id]
   const network=location.origin==='https://arclet.ostapyrih.com'?'':' --network '+location.origin
+  const limit=manifest.sessions?.max_players??manifest.world?.max_players??1
+  const badLimit=!Number.isInteger(limit)||limit<1||limit>32
   return <>
-    <div className="svc-switch"><h3>{label}</h3>
-      {owner&&<button type="button" disabled={!config||busy} role="switch" aria-label={label} aria-checked={!!enabled}
-        onClick={()=>void toggle(id)}>{enabled?t('Enabled','Увімкнено'):t('Enable','Увімкнути')}</button>}
-    </div>
-    {error&&<p role="alert">{error}</p>}
-    {owner&&<p>{t('SDK settings for the next build. Published versions stay unchanged.','Налаштування SDK для наступної збірки. Опубліковані версії залишаються без змін.')}</p>}
-    {config?.manifest&&id==='matches'&&<MatchSettings data={config.manifest} revision={config.revision} busy={busy}
-      save={(manifest,rev)=>state.update(rev,{matches:true},manifest)}/>}
-    {config?.manifest?.server&&id==='runtime'&&<p>WASM · {config.manifest.server}</p>}
-    {id==='awards'&&config?.manifest?.achievements?.map(a=><div className="svc-line" key={a.id}><strong>{a.title}</strong><span>{a.id}</span><b>{t('Goal','Ціль')} · {a.goal??1}</b></div>)}
+    <form className="match-options" onSubmit={e=>{e.preventDefault();void state.save()}}>
+      <div className="svc-switch"><h3>{label}</h3>
+        {owner&&config&&<button type="button" className="dev-secondary" disabled={busy||stale} role="switch" aria-label={label} aria-checked={!!enabled}
+          onClick={()=>state.edit(id)}>{enabled?t('Enabled','Увімкнено'):t('Disabled','Вимкнено')}</button>}
+      </div>
+      {owner&&readError&&failure===undefined&&<p role="alert">{readError}</p>}
+      {owner&&!config&&!readError&&<p role="status">{t('Loading SDK settings…','Завантаження налаштувань SDK…')}</p>}
+      {owner&&config&&<>
+        <p>{t('SDK draft for the next build. Published versions stay unchanged.','Чернетка SDK для наступної збірки. Опубліковані версії залишаються без змін.')}</p>
+        {id==='matches'&&<MatchSettings data={manifest} busy={busy||stale} change={policy=>state.edit(undefined,policy)}/>}
+        {id==='runtime'&&<p>{manifest.server?'WASM · '+manifest.server:t('No WASM module. Set server in game.json and implement arc_rpc for RPC calls.','Модуля WASM немає. Вкажіть server у game.json і реалізуйте arc_rpc для викликів RPC.')}</p>}
+        {id==='storage'&&<><h4>{t('Game records','Записи гри')}</h4><p>{t('Up to 128 bytes per record and 512 records per player per game.','До 128 байтів на запис і до 512 записів на гравця в одній грі.')}</p></>}
+        {id==='storage'&&!manifest.sessions&&<p>{t('Player records require a Sessions policy.','Для записів гравців потрібна політика сесій.')}</p>}
+        {id==='awards'&&manifest.achievements?.map(a=><div className="svc-line" key={a.id}><strong>{a.title}</strong><span>{a.id}</span><b>{t('Goal','Ціль')} · {a.goal??1}</b></div>)}
+        {id==='awards'&&!manifest.achievements?.length&&<p>{t('No achievements defined in game.json.','У game.json ще немає досягнень.')}</p>}
+        {!!changed.length&&<>
+          <p className="svc-dirty">{t('Unsaved','Не збережено')}: {changed.map(k=>guides[k][0]).join(', ')}</p>
+          {badLimit&&<p role="alert">{t('Set the player limit in Matchmaking to 1–32.','Вкажіть у «Матчах» ліміт від 1 до 32 гравців.')}</p>}
+          {failure===-1?<p role="alert">{t('Could not reload. Your edits are still here.','Не вдалося оновити. Ваші правки збережено локально.')}</p>:
+            stale?<p role="alert">{t('Settings changed elsewhere. Your edits were not saved. Reload to discard them and use the latest revision.','Налаштування змінилися деінде. Правки не збережено. Оновіть, щоб відкинути їх і завантажити останню ревізію.')}</p>:
+            failure!==undefined&&<p role="alert">{t('Change not saved. Check the settings and retry.','Зміну не збережено. Перевірте налаштування й повторіть.')}</p>}
+          <div className="svc-actions">
+            <button type="submit" disabled={busy||stale||badLimit}>{t('Save settings','Зберегти налаштування')}</button>
+            <button type="button" className="dev-secondary" disabled={busy} onClick={()=>void state.cancel()}>{stale?t('Discard and reload','Відкинути й оновити'):t('Cancel','Скасувати')}</button>
+          </div>
+        </>}
+        {saved&&<p role="status">{t('Saved. Sync your project before building.','Збережено. Синхронізуйте проєкт перед збіркою.')}</p>}
+      </>}
+    </form>
     <details className="dev-help" key={id}><summary>{t('Connect via SDK','Як підключити через SDK')}</summary>
-      <p>{t('Sign in, then run Studio or watch the source folder.','Увійдіть і запустіть Studio або відстеження папки з кодом.')}</p>
+      <p>{t('Sync before building. This also syncs listing text and media in both directions.','Синхронізуйте перед збіркою. Тексти й медіа лістингу також синхронізуються в обидва боки.')}</p>
       <code>{'./arclet login'+network+'\n./arclet services games/'+game+' --watch'+network}</code>
       <p>{t('game.json flag and C++ build constant','Прапорець game.json і константа C++')}</p>
       <code>{'"services": {"'+id+'": true}\n#include "arclet_services.h"\nARCLET_SERVICE_'+id.toUpperCase()}</code>
-      <p>{help}</p><code>{example}</code>
+      <p>{help}</p><small>{t('Example only','Приклад')}</small><code>{example}</code>
     </details>
+    {owner&&<div className="svc-test">
+      <strong>{t('Test a private build','Перевірити приватну збірку')}</strong>
+      <p><a href="?view=builds#build-upload">{t('Upload a build','Завантажити збірку')}</a> → <a href="?view=access">{t('Share with test group','Надіслати тестовій групі')}</a></p>
+      <small>{t('Sharing does not publish to Production. Register eligible service builds separately in Development under Builds → Test build.','Надсилання не публікує збірку в Production. Сумісні збірки реєструйте окремо в Development: Збірки → Тестувати збірку.')}</small>
+    </div>}
   </>
 }

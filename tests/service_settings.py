@@ -88,6 +88,8 @@ def exercise(directory):
         page.locator('a[href="#matches"]').click()
         switch.click()
         expect(switch).to_be_checked()
+        page.locator('.match-options button[type=submit]').click()
+        expect(page.locator('.match-options [role=status]')).to_be_visible()
         data=json.loads(meta.read_text())
         data['services']['storage']=False
         meta.write_text(json.dumps(data))
@@ -122,7 +124,7 @@ def exercise(directory):
         expect(page.locator('[name=max_players]')).to_have_value('8')
         page.locator('[name=max_players]').fill('12')
         page.locator('[name=player_create]').uncheck()
-        page.locator('.match-options button').first.click()
+        page.locator('.match-options button[type=submit]').click()
         expect(page.locator('.match-options [role=status]')).to_be_visible()
         data['sessions']['save']=True
         meta.write_text(json.dumps(data))

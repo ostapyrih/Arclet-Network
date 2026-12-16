@@ -75,27 +75,33 @@ func TestDevCatalog(t *testing.T) {
 		t.Skip("requires disposable Compose DB and signed SDK catalog")
 	}
 	root, _ := hex.DecodeString("d6c25379baa83bbec745415700bdaa2ecff773b2627c6dd00475cf6ac43be06c")
-	get := func(path string, limit int) ([]byte, error) { return os.ReadFile("/site/" + path) }
+	get := func(_ context.Context, path string, limit int) ([]byte, error) {
+		b, err := os.ReadFile("/site/" + path)
+		if os.IsNotExist(err) {
+			return nil, errStoreNotFound
+		}
+		return b, err
+	}
 	db, err := sql.Open("postgres", "sslmode=disable")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	if err = syncModules(db, root, get); err != nil {
+	if err = syncModules(context.Background(), db, root, get); err != nil {
 		t.Fatal(err)
 	}
 	var code []byte
 	if err = db.QueryRow("SELECT wasm FROM match_modules WHERE game='online-race' AND version=256").Scan(&code); err != nil {
 		t.Fatal(err)
 	}
-	data, _ := get("catalog.json", 0)
+	data, _ := get(context.Background(), "catalog.json", 0)
 	var catalog struct{ Games []catalogGame }
 	json.Unmarshal(data, &catalog)
 	for _, g := range catalog.Games {
 		if g.Server == 0 {
 			continue
 		}
-		b, _ := get("games/"+g.ID+"-"+g.Version+".arc", 0)
+		b, _ := get(context.Background(), "games/"+g.ID+"-"+g.Version+".arc", 0)
 		if _, _, err := extract(g, b); err != nil {
 			t.Fatal(err)
 		}
