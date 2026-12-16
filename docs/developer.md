@@ -85,9 +85,9 @@ to the intended account and retain only the rows being onboarded:
 ```sh
 docker compose exec -T db psql -U arclet -X -v ON_ERROR_STOP=1 -v nick=Thulaak <<'SQL'
 SELECT id AS owner_id FROM accounts WHERE nick=:'nick' \gset
-INSERT INTO developer_projects(game, owner_id, title)
-VALUES ('ardubreakout', :owner_id, 'ArduBreakout'),
-       ('arduventure', :owner_id, 'Arduventure');
+INSERT INTO developer_projects(game, owner_id, title, genre)
+VALUES ('ardubreakout', :owner_id, 'ArduBreakout', 'arcade'),
+       ('arduventure', :owner_id, 'Arduventure', 'rpg');
 SQL
 ```
 

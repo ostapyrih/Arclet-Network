@@ -75,6 +75,8 @@ func serviceSettings(db *sql.DB) http.HandlerFunc {
  description=CASE WHEN doc IS NULL THEN description ELSE coalesce(doc->'description'->>'uk','') END,
  description_en=CASE WHEN doc IS NULL THEN description_en ELSE coalesce(doc->'description'->>'en','') END,
  genre=coalesce(doc->>'genre',genre),
+ listing_removed_assets=ARRAY(SELECT slot FROM unnest(listing_removed_assets) slot
+   WHERE NOT coalesce(doc->'assets' ? slot,false)),
  assets=coalesce(doc->'assets',assets), services_revision=services_revision+1,updated_at=now()
  FROM draft WHERE game=$1 AND owner_id=$2 AND services_revision=$4 AND NOT EXISTS(
  SELECT FROM jsonb_each_text(doc->'assets') a WHERE NOT EXISTS(

@@ -114,7 +114,8 @@ func developerAssets(db *sql.DB, slots chan struct{}) http.Handler {
 			w.Write([]byte(name))
 			return
 		}
-		if _, err = db.ExecContext(ctx, `UPDATE developer_projects SET services_revision=services_revision+1,assets=jsonb_set(assets,ARRAY[$3::text],to_jsonb($4::text))
+		if _, err = db.ExecContext(ctx, `UPDATE developer_projects SET services_revision=services_revision+1,
+		 listing_removed_assets=array_remove(listing_removed_assets,$3::text),assets=jsonb_set(assets,ARRAY[$3::text],to_jsonb($4::text))
 		 WHERE game=$1 AND owner_id=$2`, game, uid, key, name); err != nil {
 			http.Error(w, "could not record the image; retry shortly", http.StatusServiceUnavailable)
 			return

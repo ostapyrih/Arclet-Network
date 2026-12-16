@@ -65,6 +65,46 @@ func TestDeveloperListingReview(t *testing.T) {
 			t.Fatalf("listing_has_changes = %t, want %t (%v): %s", detail.ListingHasChanges, want, err, details.Developer)
 		}
 	}
+	// Onboarding only seeds the bundled title. The Store's editorial art and
+	// translated descriptions are not private uploads or new developer edits.
+	const adventure = "arduventure"
+	exec(`INSERT INTO developer_projects(game,owner_id,title,genre)
+	 VALUES($1,$2,'Arduventure','rpg')`, adventure, owner)
+	checkCover := func(want string, removed bool) {
+		t.Helper()
+		var state struct {
+			Changes []string `json:"listing_changes"`
+			Removed bool     `json:"cover_removed"`
+			Version int      `json:"legacy_version"`
+		}
+		raw := call(owner, request{Action: "get", Game: adventure}, nil).Developer
+		if err := json.Unmarshal(raw, &state); err != nil || strings.Join(state.Changes, ",") != want ||
+			state.Removed != removed || state.Version != 0x010001 {
+			t.Fatalf("unexpected cover state: %s (%v)", raw, err)
+		}
+		hasChanges(adventure, want != "")
+	}
+	checkCover("", false)
+	call(owner, request{Action: "submitListing", Game: adventure}, errConflict)
+	call(owner, request{Action: "removeAsset", Game: adventure, Code: "cover"}, nil)
+	checkCover("cover", true)
+	call(owner, request{Action: "submitListing", Game: adventure, Cursor: 1}, nil)
+	var kept bool
+	if err := tx.QueryRowContext(ctx, `SELECT description=$2::jsonb->>'uk' AND description_en=$2::jsonb->>'en'
+	   AND 'cover'=ANY(removed_assets) FROM developer_submissions WHERE project=$1`,
+		adventure, legacyListingBaseline(adventure)).Scan(&kept); err != nil || !kept {
+		t.Fatalf("cover-only submission lost the inherited listing: %v", err)
+	}
+	exec(`UPDATE developer_submissions SET status='published' WHERE project=$1`, adventure)
+	checkCover("", true)
+	exec(`UPDATE developer_projects SET assets='{"cover":"new.png"}' WHERE game=$1`, adventure)
+	checkCover("cover", false)
+	// Historical stale removal markers cannot override a re-upload.
+	exec(`UPDATE developer_submissions SET assets='{"cover":"new.png"}',removed_assets='{}' WHERE project=$1`, adventure)
+	checkCover("", false)
+	exec(`UPDATE developer_projects SET description_en='New copy' WHERE game=$1`, adventure)
+	checkCover("description", false)
+
 	legacy := "ardubreakout"
 	exec(`INSERT INTO developer_projects(game,owner_id,title,description,title_en,description_en,genre)
 	 SELECT $1,$2,data->>'name',data->>'uk',data->>'name',data->>'en',data->>'genre' FROM (SELECT $3::jsonb AS data) original`,
@@ -91,7 +131,11 @@ func TestDeveloperListingReview(t *testing.T) {
 	 VALUES($1,$2,'','','A game','Before review',jsonb_build_object('icon',$3::text),'published',NULL)`, game, digest, icon)
 	hasChanges(game, false)
 	call(owner, submit, errConflict)
-	exec(`UPDATE developer_projects SET services_revision=6 WHERE game=$1`, game)
+	// Store mirrors the available translation. Materializing it isn't an edit.
+	exec(`UPDATE developer_projects SET title=title_en,description=description_en WHERE game=$1`, game)
+	hasChanges(game, false)
+	call(owner, submit, errConflict)
+	exec(`UPDATE developer_projects SET title='',description='',services_revision=6 WHERE game=$1`, game)
 	hasChanges(game, false)
 	submit.Cursor = 6
 	call(owner, submit, errConflict)

@@ -24,28 +24,46 @@ const listingBaselineJoin = ` LEFT JOIN LATERAL (
  ORDER BY s.id DESC LIMIT 1
 ) baseline ON true `
 
-const listingHasChanges = `CASE WHEN baseline.id IS NOT NULL THEN
- (p.title,p.description,p.title_en,p.description_en,p.assets)
- IS DISTINCT FROM (baseline.title,baseline.description,baseline.title_en,baseline.description_en,baseline.assets)
- OR p.genre IS DISTINCT FROM coalesce(baseline.genre,legacy->>'genre')
- OR NOT (p.listing_removed_assets @> baseline.removed_assets AND baseline.removed_assets @> p.listing_removed_assets)
- ELSE jsonb_typeof(legacy)='object' AND (
-   (coalesce(nullif(p.title,''),p.title_en),coalesce(nullif(p.title_en,''),p.title),
-    coalesce(nullif(p.description,''),p.description_en),coalesce(nullif(p.description_en,''),p.description))
-   IS DISTINCT FROM (legacy->>'name',legacy->>'name',legacy->>'uk',legacy->>'en')
-   OR p.genre IS DISTINCT FROM (legacy->>'genre')
-   OR p.assets <> '{}'::jsonb OR (legacy->>'cover')::boolean AND 'cover'=ANY(p.listing_removed_assets)
-   OR (legacy->>'icon')::boolean AND 'icon'=ANY(p.listing_removed_assets))
- END`
+// Resolve the same language fallbacks as Store, not raw database columns.
+// Operator-imported projects can have just a title. Keep their inherited
+// descriptions on the first media-only submission instead of publishing blanks.
+const listingDiffJoin = ` CROSS JOIN LATERAL (
+ SELECT p.description='' AND p.description_en='' AND
+   (baseline.id IS NULL OR (baseline.description,baseline.description_en)=(legacy->>'uk',legacy->>'en'))
+   AND jsonb_typeof(legacy)='object' AS inherit_copy
+) imported CROSS JOIN LATERAL (
+ SELECT CASE WHEN inherit_copy THEN legacy->>'uk' ELSE p.description END AS uk,
+        CASE WHEN inherit_copy THEN legacy->>'en' ELSE p.description_en END AS en
+) draft CROSS JOIN LATERAL (
+ SELECT array_remove(ARRAY[
+   CASE WHEN (coalesce(nullif(p.title,''),p.title_en),coalesce(nullif(p.title_en,''),p.title))
+    IS DISTINCT FROM (coalesce(nullif(baseline.title,''),baseline.title_en,legacy->>'name'),
+                      coalesce(nullif(baseline.title_en,''),baseline.title,legacy->>'name')) THEN 'title' END,
+   CASE WHEN (coalesce(nullif(draft.uk,''),draft.en),coalesce(nullif(draft.en,''),draft.uk))
+    IS DISTINCT FROM (coalesce(nullif(baseline.description,''),baseline.description_en,legacy->>'uk'),
+                      coalesce(nullif(baseline.description_en,''),baseline.description,legacy->>'en')) THEN 'description' END,
+   CASE WHEN coalesce(p.genre,legacy->>'genre') IS DISTINCT FROM coalesce(baseline.genre,legacy->>'genre') THEN 'genre' END,
+   CASE WHEN p.assets->>'cover' IS DISTINCT FROM baseline.assets->>'cover'
+    OR NOT (p.assets ? 'cover') AND ('cover'=ANY(p.listing_removed_assets)) <>
+       coalesce('cover'=ANY(baseline.removed_assets),false) THEN 'cover' END,
+   CASE WHEN p.assets->>'icon' IS DISTINCT FROM baseline.assets->>'icon'
+    OR NOT (p.assets ? 'icon') AND ('icon'=ANY(p.listing_removed_assets)) <>
+       coalesce('icon'=ANY(baseline.removed_assets),false) THEN 'icon' END,
+   CASE WHEN p.assets-'cover'-'icon'<>'{}'::jsonb AND
+     p.assets-'cover'-'icon' IS DISTINCT FROM baseline.assets-'cover'-'icon' THEN 'screenshots' END
+ ],NULL) AS changes
+) diff `
+
+const listingHasChanges = `(baseline.id IS NOT NULL OR jsonb_typeof(legacy)='object') AND cardinality(diff.changes)>0`
 
 // These two bundled releases originally shipped without a Network submission
 // or uploaded media. Once either goes through review we use its DB snapshot.
 func legacyListingBaseline(game string) string {
 	switch game {
 	case "ardubreakout":
-		return `{"name":"ArduBreakout","genre":"arcade","en":"Break every brick with the ball and the paddle. High scores are kept.","uk":"Розбий усі цеглинки м'ячем і ракеткою. Рекорди зберігаються.","cover":true,"icon":true}`
+		return `{"name":"ArduBreakout","genre":"arcade","en":"Break every brick with the ball and the paddle. High scores are kept.","uk":"Розбий усі цеглинки м'ячем і ракеткою. Рекорди зберігаються."}`
 	case "arduventure":
-		return `{"name":"Arduventure","genre":"rpg","en":"Free, unofficial native Arclet port of the complete Arduventure 1.0.1 action RPG by TEAM a.r.g. Explore the world, talk to its people, fight monsters, find items and level up.","uk":"Безкоштовний неофіційний порт повної рольової пригоди Arduventure 1.0.1 від TEAM a.r.g. для Arclet. Досліджуй світ, спілкуйся з його мешканцями, бийся з монстрами, знаходь предмети й підвищуй рівень.","cover":false,"icon":true}`
+		return `{"name":"Arduventure","genre":"rpg","en":"Free, unofficial native Arclet port of the complete Arduventure 1.0.1 action RPG by TEAM a.r.g. Explore the world, talk to its people, fight monsters, find items and level up.","uk":"Безкоштовний неофіційний порт повної рольової пригоди Arduventure 1.0.1 від TEAM a.r.g. для Arclet. Досліджуй світ, спілкуйся з його мешканцями, бийся з монстрами, знаходь предмети й підвищуй рівень."}`
 	default:
 		return "null"
 	}
@@ -93,6 +111,8 @@ func developerProject(ctx context.Context, tx *sql.Tx, uid int64, in request, ou
 		   SELECT FROM developer_submissions released WHERE released.project=p.game
 		   AND NOT released.listing_only AND released.status='published')),
 		 'listing_has_changes',owner_id=$2 AND (`+listingHasChanges+`),
+		 'listing_changes',CASE WHEN owner_id=$2 AND (baseline.id IS NOT NULL OR $3::integer>0) THEN diff.changes END,'legacy_version',$3::integer,
+		 'cover_removed',owner_id=$2 AND 'cover'=ANY(p.listing_removed_assets) AND NOT (p.assets ? 'cover'),
 		 'listing_revision',p.services_revision,'icon_removed',owner_id=$2 AND 'icon'=ANY(p.listing_removed_assets),
 		 'testers',CASE WHEN owner_id=$2 THEN COALESCE((SELECT json_agg(a.nick ORDER BY a.nick)
 		   FROM developer_testers t JOIN accounts a ON a.id=t.account_id WHERE t.project=p.game),'[]') ELSE '[]' END,
@@ -104,7 +124,7 @@ func developerProject(ctx context.Context, tx *sql.Tx, uid int64, in request, ou
 		    EXISTS(SELECT FROM match_modules WHERE game=s.project AND version=b.version) END AS wasm_registered
 		    FROM developer_submissions s LEFT JOIN developer_builds b ON b.project=s.project AND b.sha512=s.sha512
 		    WHERE s.project=$1) s),'[]') ELSE '[]' END)
-		 FROM developer_projects p `+listingBaselineJoin+` CROSS JOIN (SELECT $4::jsonb AS legacy) initial
+		 FROM developer_projects p `+listingBaselineJoin+` CROSS JOIN (SELECT $4::jsonb AS legacy) initial `+listingDiffJoin+`
 		 WHERE game=$1 AND (owner_id=$2 OR
 		   EXISTS(SELECT FROM developer_testers WHERE project=p.game AND account_id=$2))`, in.Game, uid, legacyVersion(in.Game), legacyListingBaseline(in.Game)).Scan(&data)
 	case "create":
@@ -224,8 +244,8 @@ func developerProject(ctx context.Context, tx *sql.Tx, uid int64, in request, ou
 		// Freeze the saved draft, not a local form or a later SDK edit.
 		var id int64
 		err = tx.QueryRowContext(ctx, `INSERT INTO developer_submissions(project,listing_only,title,description,title_en,description_en,assets,removed_assets,genre)
-		 SELECT p.game,true,p.title,p.description,p.title_en,p.description_en,p.assets,p.listing_removed_assets,p.genre
-		  FROM developer_projects p `+listingBaselineJoin+` CROSS JOIN (SELECT $5::jsonb AS legacy) initial
+		 SELECT p.game,true,p.title,draft.uk,p.title_en,draft.en,p.assets,p.listing_removed_assets,p.genre
+		  FROM developer_projects p `+listingBaselineJoin+` CROSS JOIN (SELECT $5::jsonb AS legacy) initial `+listingDiffJoin+`
 		  WHERE p.game=$1 AND p.owner_id=$2 AND p.services_revision=$3 AND p.genre IS NOT NULL
 		   AND ($4::integer>0 OR EXISTS(SELECT FROM developer_submissions released
 		    WHERE released.project=p.game AND NOT released.listing_only AND released.status='published'))

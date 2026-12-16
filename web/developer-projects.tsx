@@ -1,5 +1,5 @@
 import {GameIcon} from './cover'
-import {iconPaths,storeBase} from './store-media'
+import {iconPaths,mediaURL,storeBase} from './store-media'
 import {Dropdown} from './dropdown'
 import {genreLabel,isStoreGenre,storeGenres} from './store-genres'
 import {Capabilities} from './project-settings'
@@ -15,7 +15,11 @@ type Project = {game:string; title:string; description:string; owned:boolean}
 type Build = {policy:number; sha512:string; version:number; bytes:number; architectures:string; original_release?:boolean}
 type Submission = {id:number; sha512:string|null; listing_only:boolean; status:'review'|'changes'|'approved'|'published'; comment:string; dispatch_at:string|null; wasm_registered:boolean|null; workflow_run:number|null; workflow_failed:boolean}
 type Listing = {genre?:string|null; title_en:string; description_en:string; assets:Record<string,string>}
-type ProjectDetail = Project & Listing & {icon_removed?:boolean; listing_review_allowed:boolean; listing_has_changes:boolean; listing_revision:number; builds:Build[]; submissions:Submission[]; testers:string[]}
+const changeLabels = {
+  title:t('Title','Назва'),description:t('Description','Опис'),genre:t('Category','Категорія'),
+  cover:t('Cover','Обкладинка'),icon:t('Game icon','Іконка гри'),screenshots:t('Screenshots','Скріншоти')
+}
+type ProjectDetail = Project & Listing & {legacy_version?:number; listing_changes?:(keyof typeof changeLabels)[]; cover_removed?:boolean; icon_removed?:boolean; listing_review_allowed:boolean; listing_has_changes:boolean; listing_revision:number; builds:Build[]; submissions:Submission[]; testers:string[]}
 type Review = (Build & {listing_only:false}|{listing_only:true;removed_assets?:('cover'|'icon')[]}) & Listing & {id:number; project:string; title:string; description:string; nick:string; status:'review'|'approved'; dispatch_at:string|null; workflow_run:number|null; workflow_failed:boolean}
 type Fields = Record<string, string | number>
 
@@ -49,7 +53,7 @@ async function project<T>(action:string, fields:Fields={}, signal?:AbortSignal):
 export function DeveloperProjects({game,analytics}:{game:string;analytics:ReactNode}) {
   const [dev,setDev]=useState(false)
   const [detail,setDetail]=useState<ProjectDetail>()
-  const [publishedIcon,setPublishedIcon]=useState<{game:string;icon:string}>()
+  const [published,setPublished]=useState<{game:string;icon?:string;cover?:string}>()
   const [projects,setProjects]=useState<Project[]>([])
   const [queue,setQueue]=useState<Review[]>([])
   const [reviewer,setReviewer]=useState(false)
@@ -86,15 +90,21 @@ export function DeveloperProjects({game,analytics}:{game:string;analytics:ReactN
   const publishedBuilds=new Set(detail?.submissions.filter(s=>!s.listing_only&&s.status==='published').map(s=>s.sha512))
   const reviewOpen=detail?.submissions.some(s=>s.status==='review'||(s.status==='approved'&&(!s.listing_only||!!s.dispatch_at)))
   const lastListingReview=detail?.submissions.find(s=>s.listing_only)
-  const catalogIcon=publishedIcon?.game===game&&!detail?.icon_removed?publishedIcon.icon:undefined
+  const catalogIcon=published?.game===game&&!detail?.icon_removed?published.icon:undefined
+  const publicCover=published?.game===game?published.cover:undefined
+  const draftCover=detail?.assets.cover?assetURL(game,detail.assets.cover):undefined
+  const coverChanged=detail?.listing_changes?.includes('cover')??!!draftCover
+  const coverURL=detail?.cover_removed?undefined:coverChanged?draftCover:publicCover||draftCover
   useEffect(()=>{
     if(!game||!detail?.owned||!detail.listing_review_allowed)return
     const ctrl=new AbortController()
-    fetch(storeBase+'catalog.json',{credentials:'omit',signal:ctrl.signal})
+    fetch(storeBase+'catalog.json',{credentials:'omit',cache:'no-cache',signal:ctrl.signal})
       .then(r=>r.ok?r.json():undefined)
       .then(data=>{
-        const icon=data?.games?.find((entry:{id:string;kind?:string;icon_base64?:string})=>entry.id===game&&entry.kind!=='system')?.icon_base64
-        if(!ctrl.signal.aborted&&typeof icon==='string'&&iconPaths(icon))setPublishedIcon({game,icon})
+        const entry=data?.games?.find((entry:{id:string;kind?:string})=>entry.id===game&&entry.kind!=='system')
+        const icon=entry?.icon_base64
+        if(!ctrl.signal.aborted)setPublished({game,icon:typeof icon==='string'&&iconPaths(icon)?icon:undefined,
+          cover:typeof entry?.cover==='string'?mediaURL(entry.cover):undefined})
       }).catch(()=>{})
     return()=>ctrl.abort()
   },[game,detail?.owned,detail?.listing_review_allowed])
@@ -103,8 +113,8 @@ export function DeveloperProjects({game,analytics}:{game:string;analytics:ReactN
       :t('Approved · not published','Схвалено · не опубліковано')
     :submissionStatus[s.status]
   const publishedVersion=detail?.builds.reduce((latest,build)=>
-    build.original_release||publishedBuilds.has(build.sha512)?Math.max(latest,build.version):latest,0)??0
-  const canSubmit=(build:Build)=>!build.original_release&&build.version>publishedVersion
+    build.original_release||publishedBuilds.has(build.sha512)?Math.max(latest,build.version):latest,detail.legacy_version??0)??0
+  const canSubmit=(build:Build)=>!reviewOpen&&!build.original_release&&build.version>publishedVersion
 
   useEffect(()=>{
     const ctrl=new AbortController()
@@ -289,7 +299,7 @@ export function DeveloperProjects({game,analytics}:{game:string;analytics:ReactN
           event.dataTransfer.effectAllowed='move'
           event.dataTransfer.setData('application/x-arclet-screenshot',slot)
         }} onDragEnd={finishDrag}>
-        <img src={assetURL(game,detail!.assets[slot])} alt={label} draggable={false}/>
+        <img src={cover?coverURL:assetURL(game,detail!.assets[slot])} alt={label} draggable={false}/>
       </div>
       <div className="media-actions">
         <Dropzone busy={busy} title={replaceLabel} onFiles={files=>uploadImages(files,[slot])}
@@ -418,13 +428,14 @@ export function DeveloperProjects({game,analytics}:{game:string;analytics:ReactN
             :reviewOpen?<p>{t('Another review is already open for this game.','Для цієї гри вже триває перевірка.')}</p>
             :!isStoreGenre(savedGenre)?<p>{t('Choose and save a category before submitting.','Перед поданням виберіть і збережіть категорію.')}</p>
             :detail.listing_revision===listingRevision&&<p>{detail.listing_has_changes
-              ?t('Saved listing changes can be reviewed without a new build.','Збережені зміни можна подати без нової збірки.')
+              ?t('Saved changes: ','Збережені зміни: ')+(detail.listing_changes||[]).map(field=>changeLabels[field]).join(', ')
               :t('No saved changes to submit.','Немає збережених змін для подання.')}</p>}
            {lastListingReview&&<p>{t('Listing review','Перевірка лістингу')} #{lastListingReview.id}: {listingStatus(lastListingReview)}
              {lastListingReview.comment&&` · ${lastListingReview.comment}`}</p>}
          </div>
          {detail.listing_review_allowed&&detail.listing_has_changes&&detail.listing_revision===listingRevision&&!reviewOpen&&isStoreGenre(savedGenre)&&
-           <button type="button" disabled={busy||editingText!==undefined||!sdk.config||(filled.length>0&&(screenshotCount<2||screenshotCount!==filled.length))}
+           (filled.length===0||(screenshotCount>=2&&screenshotCount===filled.length))&&
+           <button type="button" disabled={busy||editingText!==undefined||!sdk.config}
              onClick={()=>void perform(async()=>{await project('submitListing',{game,cursor:sdk.config!.revision})},t('Listing submitted for review.','Лістинг подано на перевірку.'))}>
              {t('Submit listing for review','Подати лістинг на перевірку')}
            </button>}
@@ -452,7 +463,12 @@ export function DeveloperProjects({game,analytics}:{game:string;analytics:ReactN
       </div>
       <div className="media-manager">
         <section className="media-cover"><h4>{assetSlots.cover}</h4>
-          {detail.assets.cover?tile('cover',0):<Dropzone busy={busy} title={t('Drop cover here','Перетягніть обкладинку')}
+          {coverChanged&&publicCover&&<figure className="media-tile media-banner">
+            <figcaption>{t('Published in Store','Опубліковано в магазині')}</figcaption>
+            <img src={publicCover} alt={t('Published cover','Опублікована обкладинка')}/>
+          </figure>}
+          {coverChanged&&detail.listing_review_allowed&&<p>{detail.cover_removed?t('Draft · cover removed','Чернетка · обкладинку видалено'):t('Draft','Чернетка')}</p>}
+          {coverURL?tile('cover',0):<Dropzone busy={busy} title={t('Drop cover here','Перетягніть обкладинку')}
             hint={t('One image','Одне зображення')} onFiles={files=>uploadImages(files,['cover'])}/>}
         </section>
         <section><h4>{t('Screenshots','Скріншоти')} · {filled.length}/6</h4>
