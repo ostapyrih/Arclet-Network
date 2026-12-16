@@ -158,7 +158,7 @@ with sync_playwright() as pw:
             assert page.evaluate('document.documentElement.scrollWidth <= document.documentElement.clientWidth')
             for path, container in (('/developer/', '.projects-heading'),
                                     ('/developer/games/demo/', '.dev-release-header'),
-                                    ('/developer/analytics/', '.profile-heading'),
+                                    ('/developer/analytics/', '.analytics-overview'),
                                     ('/developer/review/', '.profile-heading'),
                                     ('/developer/cli/', '.profile-heading')):
                 page.goto(base+path)

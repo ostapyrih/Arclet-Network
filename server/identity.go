@@ -33,6 +33,7 @@ var errDenied = errors.New("invalid credentials")
 var errConflict = errors.New("profile conflict")
 
 type request struct {
+	Period                                     int
 	Limit                                      int
 	Public, Late                               bool
 	verifiedInvite                             bool
@@ -68,6 +69,7 @@ type result struct {
 	Reviewer       bool            `json:"reviewer,omitempty"`
 	Usage          []gameUsage     `json:"usage,omitempty"`
 	StoreAnalytics []storeMetrics  `json:"storeAnalytics,omitempty"`
+	Overview       json.RawMessage `json:"overview,omitempty"`
 	Capacity       int             `json:"capacity,omitempty"`
 	CanCreate      bool            `json:"canCreate,omitempty"`
 	world, player  int64
@@ -234,7 +236,7 @@ func action(ctx context.Context, tx *sql.Tx, op string, in request, out *result)
 			return errDenied
 		}
 		return issue(ctx, tx, in, uid, out)
-	case "developer", "usage", "store-analytics", "me", "approve", "logout", "devices", "console-name", "enqueue", "accept", "reject", "cancel", "sync", "pending", "import", "package", "social", "links", "detach", "lobby":
+	case "developer", "usage", "store-analytics", "store-analytics-overview", "me", "approve", "logout", "devices", "console-name", "enqueue", "accept", "reject", "cancel", "sync", "pending", "import", "package", "social", "links", "detach", "lobby":
 		if op == "links" && in.Device != "" {
 			var linked bool
 			if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT FROM profile_links WHERE device=$1 AND slot=$2)", digest(in.Device), in.Slot).Scan(&linked); err != nil || !linked {
@@ -263,9 +265,12 @@ func action(ctx context.Context, tx *sql.Tx, op string, in request, out *result)
 		if op == "usage" {
 			return usageReport(ctx, tx, uid, in, out)
 		}
-		if op == "store-analytics" {
+		if op == "store-analytics" || op == "store-analytics-overview" {
 			if slot.Valid {
 				return errDenied
+			}
+			if op == "store-analytics-overview" {
+				return storeAnalyticsOverview(ctx, tx, uid, in.Period, out)
 			}
 			return storeAnalytics(ctx, tx, uid, in, out)
 		}

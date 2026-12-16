@@ -47,11 +47,8 @@ function StoreAnalytics({game}:{game:string}){
     <div className="usage-tools"><h2>{t('Store analytics','Аналітика магазину')}</h2>
       <button className="link" onClick={()=>refresh(n=>n+1)}>{t('Refresh','Оновити')}</button></div>
     {error?<p role="alert">{t('Could not load analytics. Check your Arclet ID session and try again.','Не вдалося завантажити аналітику. Перевірте сеанс Arclet ID і спробуйте знову.')}</p>:
-     !data?<p>{t('Loading…','Завантаження…')}</p>:!data.length?<p>{game?t('This game is unavailable to your Arclet ID.','Ця гра недоступна для вашого Arclet ID.'):t('No games are linked to your Arclet ID yet.','До вашого Arclet ID ще не прив’язано жодної гри.')}</p>:
-     game?<Metrics game={data[0]}/>:data.map(g=>
-       <a className="usage-game" href={'/developer/games/'+encodeURIComponent(g.game)+'/?view=analytics'} key={g.game}>
-         <strong>{g.game}</strong><span>{t('Installs · 30 days','Встановлення · 30 днів')}: {format(g.installs)}</span>
-         <span>{t('Active players · 30 days','Активні гравці · 30 днів')}: {format(g.active30)}</span><span>{t('Details','Докладніше')} →</span></a>)}
+     !data?<p>{t('Loading…','Завантаження…')}</p>:!data.length?<p>{t('This game is unavailable to your Arclet ID.','Ця гра недоступна для вашого Arclet ID.')}</p>:
+     <Metrics game={data[0]}/>}
     {!!data?.length&&<>
       <p>{t('Web and console downloads are reported separately. Only compatible console firmware reports the downloaded game version.','Вебмагазин і консоль звітують про завантаження окремо. Версію завантаженої гри повідомляють лише сумісні прошивки консолі.')}</p>
       <p>{t('Active players are unique Arclet IDs with a reported game launch. Offline and hidden activity is not counted. In a version breakdown, each player is counted under their latest launch in that 7-day window. Periods include today and use UTC.','Активні гравці — унікальні Arclet ID, для яких отримано подію запуску гри. Офлайн-запуски й прихована активність не враховуються. У розбивці за версіями гравця зараховуємо за останнім запуском у 7-денному вікні. Періоди включають поточний день і рахуються за UTC.')}</p>

@@ -1,5 +1,5 @@
 import {Dropdown} from './dropdown'
-import {useState,type KeyboardEvent} from 'react'
+import {useId,useState,type KeyboardEvent} from 'react'
 import {language,t} from './language'
 
 export type AnalyticsDay = {
@@ -32,14 +32,19 @@ function versions(rows:Record<string,number>[]):Series[]{
   ]
 }
 
-function Chart({days,series,mode,label}:{days:AnalyticsDay[];series:Series[];mode:'bars'|'area';label:string}){
+export function Chart({days,series,mode,label,overview=false}:{
+  days:{day:string}[];series:Series[];mode:'bars'|'area';label:string;overview?:boolean
+}){
+  const areaId=useId()
+  const colors=overview?['#bdfb73','#8cc9ef']:palette
   const [offset,setOffset]=useState(0)
   const n=days.length, index=Math.max(0,n-1-offset)
   if(!n)return null
   const totals=days.map((_,i)=>series.reduce((sum,s)=>sum+s.values[i],0))
   const peak=Math.max(0,...totals)
   const scale=10**Math.floor(Math.log10(Math.max(1,peak/4)))
-  const step=Math.max(1,([1,2,5,10].find(v=>v*scale>=peak/4)||10)*scale)
+  const intervals=overview?[1,2,3,4,5,6,8,10]:[1,2,5,10]
+  const step=Math.max(1,(intervals.find(v=>v*scale>=peak/4)||10)*scale)
   const maxY=Math.max(step,Math.ceil(peak/step)*step)
   const W=600,H=160, left=mode==='bars'?.5:0
   const x=(i:number)=>(i+left)*W/Math.max(1,n-1+left*2)
@@ -49,7 +54,7 @@ function Chart({days,series,mode,label}:{days:AnalyticsDay[];series:Series[];mod
   const layers=series.map((s,i)=>{
     const from=[...lower]
     s.values.forEach((v,j)=>lower[j]+=v)
-    return {from,to:[...lower],color:palette[i%palette.length],key:s.key}
+    return {from,to:[...lower],color:colors[i%colors.length],key:s.key}
   })
   const select=(next:number)=>setOffset(n-1-Math.max(0,Math.min(n-1,next)))
   const key=(e:KeyboardEvent)=>{
@@ -65,34 +70,38 @@ function Chart({days,series,mode,label}:{days:AnalyticsDay[];series:Series[];mod
       </div>
       <div className="analytics-plot" role="slider" aria-label={label} aria-valuemin={1} aria-valuemax={n}
         aria-valuenow={index+1} aria-valuetext={ariaText} tabIndex={0} onKeyDown={key} onPointerMove={e=>{
-          if(e.pointerType==='touch')return
+          if(e.pointerType==='touch'&&!overview)return
           const box=e.currentTarget.getBoundingClientRect()
           select(Math.round((e.clientX-box.left)/box.width*(n-1+left*2)-left))
         }} onPointerDown={e=>{
+          if(overview&&e.pointerType==='touch')e.currentTarget.focus({preventScroll:true})
           const box=e.currentTarget.getBoundingClientRect()
           select(Math.round((e.clientX-box.left)/box.width*(n-1+left*2)-left))
         }} onPointerLeave={e=>{if(e.pointerType!=='touch'&&document.activeElement!==e.currentTarget)setOffset(0)}}>
         <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" aria-hidden="true">
+          {overview&&mode==='area'&&<defs><linearGradient id={areaId} x1="0" x2="0" y1="0" y2="1">
+            <stop stopColor={colors[0]} stopOpacity=".22"/><stop offset="1" stopColor={colors[0]} stopOpacity=".02"/>
+          </linearGradient></defs>}
           {ticks.map(v=><line key={v} x1={0} x2={W} y1={y(v)} y2={y(v)} stroke="#3b4658" vectorEffect="non-scaling-stroke"/>)}
           {layers.map(({key,color,from,to})=>mode==='bars'
             ?<g key={key} fill={color}>{to.map((v,i)=>v>from[i]&&<rect key={i} x={x(i)-W/n*.36} width={W/n*.72}
-              y={y(v)} height={y(from[i])-y(v)} opacity={index===i?1:.75}/>)}</g>
+              y={y(v)} height={y(from[i])-y(v)} opacity={overview||index===i?1:.75}/>)}</g>
             :<g key={key}>
               <polygon points={[...to.map((v,i)=>`${x(i)},${y(v)}`),...from.map((v,i)=>`${x(i)},${y(v)}`).reverse()].join(' ')}
-                fill={color} fillOpacity={.5}/>
+                fill={overview?'url(#'+areaId+')':color} fillOpacity={overview?1:.5}/>
               <polyline points={to.map((v,i)=>`${x(i)},${y(v)}`).join(' ')}
                 fill="none" stroke={color} strokeWidth={2} vectorEffect="non-scaling-stroke"/>
             </g>
           )}
-          <line x1={x(index)} x2={x(index)} y1={0} y2={H} stroke="#e8effa" strokeOpacity={.65} vectorEffect="non-scaling-stroke"/>
+          <line className="analytics-marker" x1={x(index)} x2={x(index)} y1={0} y2={H} stroke="#e8effa" strokeOpacity={.65} vectorEffect="non-scaling-stroke"/>
         </svg>
         {!peak&&<span className="analytics-no-data">{t('No activity in this period','За цей період немає активності')}</span>}
       </div>
-      <div className="analytics-dates" aria-hidden="true">{[0,Math.round((n-1)/2),n-1].map(i=><span key={i}>{dateLabel(days[i].day)}</span>)}</div>
+      <div className="analytics-dates" aria-hidden="true">{(overview&&n===30?[0,7,14,21,29]:[0,Math.round((n-1)/2),n-1]).map(i=><span key={i}>{dateLabel(days[i].day)}</span>)}</div>
     </div>
     <div className="analytics-readout">
       <div><time dateTime={picked}>{dateLabel(picked,true)}</time><strong>{number(totals[index])}</strong></div>
-      <ul>{series.map((s,i)=><li key={s.key}><span className="analytics-dot" style={{background:palette[i%palette.length]}}/>
+      <ul>{series.map((s,i)=><li key={s.key}><span className="analytics-dot" style={{background:colors[i%colors.length]}}/>
         {s.label}<b>{number(s.values[index])}</b></li>)}</ul>
     </div>
   </>

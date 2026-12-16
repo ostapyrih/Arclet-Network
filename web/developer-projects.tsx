@@ -1,3 +1,4 @@
+import {AnalyticsOverview} from './analytics-overview'
 import {BuildCompatibilityFacts} from './build-compatibility'
 import {utf8Bytes} from './utf8-limit'
 import {GameTitle} from './game-title'
@@ -372,7 +373,7 @@ export function DeveloperProjects({game,analytics}:{game:string;analytics:ReactN
       ...(reviewer?[{id:'review',label:t('Review queue','Черга перевірки'),href:'/developer/review/'}]:[]),
       {id:'cli',label:t('CLI access','Доступ CLI'),href:'/developer/cli/'}
     ]}/>
-  if(analyticsPage)return <>{toolbar}{analytics}</>
+  if(analyticsPage)return <AnalyticsOverview navigation={toolbar}/>
   if(review)return <div className="dev-panel">
     {home}
     <header className="dev-heading">

@@ -17,6 +17,11 @@ type storeMetrics struct {
 	Active30 int64           `json:"active30"`
 }
 
+// Metrics access is account-scoped, not implied by tester or reviewer access.
+// UNION counts an owner with a separate publisher grant only once.
+const storeAnalyticsGames = `SELECT game FROM game_developers WHERE account_id=$1
+ UNION SELECT game FROM developer_projects WHERE owner_id=$1`
+
 func storeAnalytics(ctx context.Context, tx *sql.Tx, uid int64, in request, out *result) error {
 	if in.Game != "" && !gameID.MatchString(in.Game) {
 		return errConflict
@@ -24,8 +29,7 @@ func storeAnalytics(ctx context.Context, tx *sql.Tx, uid int64, in request, out 
 	today := time.Now().UTC().Truncate(24 * time.Hour)
 	start7, start30 := today.AddDate(0, 0, -6), today.AddDate(0, 0, -29)
 	rows, err := tx.QueryContext(ctx, `SELECT allowed.game,downloads.installs,downloads.updates,players.active7,players.active30
- FROM (SELECT game FROM game_developers WHERE account_id=$1
-       UNION SELECT game FROM developer_projects WHERE owner_id=$1) allowed
+ FROM (`+storeAnalyticsGames+`) allowed
  CROSS JOIN LATERAL (
    SELECT coalesce(sum(installs),0) AS installs,coalesce(sum(updates),0) AS updates
    FROM store_downloads_daily WHERE game=allowed.game AND day >= $3::text::date

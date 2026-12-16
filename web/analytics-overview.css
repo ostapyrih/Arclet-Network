@@ -1,0 +1,101 @@
+main:has(.analytics-overview){width:min(1196px,100%)}
+.profile-page:has(.analytics-overview)>.profile-heading{display:none}
+.analytics-overview{--muted:#a9b5c6;--edge:#313b48;min-width:0;color:#f2f5f8;font-variant-numeric:tabular-nums}
+.analytics-overview h1{margin:0;font-size:clamp(34px,4vw,42px);line-height:1.04;letter-spacing:-.05em}
+.analytics-overview p{color:var(--muted);margin:5px 0 0}
+.analytics-overview .release-card{background:#191f27;border-color:var(--edge);border-radius:14px;padding:15px 16px}
+.analytics-overview .release-card h2{font-size:18px}
+.analytics-overview .release-card p{font-size:12px}
+.overall-controls,.overall-controls [role=group],.overall-legend,.overall-legend span,.overall-name{display:flex;align-items:center}
+.overall-controls{margin:19px 0 12px;gap:5px;justify-content:space-between;color:var(--muted)}
+.overall-controls>span{font:650 12px/1.5 ui-monospace,monospace;text-wrap:balance}
+.overall-controls [role=group]{flex:none;padding:3px;background:#14191f;border:1px solid var(--edge);border-radius:9px}
+.developer .overall-controls button:not(.link){padding:6px 10px;background:none;color:var(--muted);font-size:12px;border-radius:6px;line-height:1.35}
+.developer .overall-controls button[aria-pressed=true]:not(.link){background:#293728;color:#d4f5b5}
+.overall-totals,.overall-charts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:0 0 13px}
+.overall-totals dt{color:#c3ccda;font-weight:700;font-size:14px}
+.overall-totals dd{margin:0;color:var(--muted);font-size:12px}
+.overall-totals dd:first-of-type{font-size:32px;font-weight:750;line-height:1.2;letter-spacing:-.05em;margin:2px 0;color:#f2f5f8}
+.overall-charts{grid-template-columns:minmax(0,1.2fr) minmax(0,1fr)}
+.overall-charts .release-card{position:relative;display:flex;flex-direction:column}
+.overall-legend{gap:12px;margin:11px 0 8px;color:var(--muted);font-size:12px}
+.overall-legend span{gap:6px}
+.overall-legend span::before{content:'';height:8px;width:8px;flex:none;border-radius:2px;background:#bdfb73}
+.overall-legend span+span::before{background:#8cc9ef}
+.overall-charts .analytics-graph{margin-top:auto;grid-template-rows:143px auto;gap:6px 7px}
+.overall-charts :is(.analytics-axis,.analytics-dates){font-size:10px;color:var(--muted)}
+.overall-charts .analytics-plot svg{overflow:visible}
+.overall-charts .analytics-no-data{font-size:12px;background:#191f27;padding:4px}
+.overall-charts .analytics-readout{position:absolute;inset:8px 12px auto auto;max-width:calc(100% - 24px);
+  background:#101319;border:1px solid #465267;border-radius:8px;padding:8px 10px;pointer-events:none;
+  font-size:12px;flex-direction:column;align-items:stretch;gap:4px;box-shadow:0 3px 12px #0004}
+.overall-charts .analytics-readout>div{justify-content:space-between}
+.overall-charts .analytics-readout li{white-space:normal}
+.overall-charts .analytics-dot{flex:none}
+.overall-charts .analytics-graph:not(:has(.analytics-plot:is(:hover,:focus))) .analytics-marker,
+.overall-charts .analytics-graph:not(:has(.analytics-plot:is(:hover,:focus)))+.analytics-readout{display:none}
+.analytics-overview .overall-games{padding-bottom:5px}
+.overall-games header{display:grid;grid-template-columns:1fr auto;align-items:center;gap:0 8px;margin-bottom:8px}
+.overall-games header p{grid-column:1}
+.developer .overall-games button.overall-sort:not(.link){grid-area:1/2/3/3;gap:2px;justify-self:end;
+  padding:0;border:0;background:transparent;font-size:12px;color:var(--muted);font-weight:500}
+.overall-games button.overall-sort svg{display:none}
+.overall-games button.overall-sort:hover span{text-decoration:underline}
+.overall-columns,.analytics-overview .overall-row{display:grid;align-items:center;grid-template-columns:minmax(0,1.8fr) repeat(3,minmax(0,1fr)) 26px;gap:8px;
+  min-height:44px;text-align:right;font-size:14px;color:#f2f5f8;text-decoration:none;border-top:1px solid var(--edge);padding:7px 0}
+.overall-columns{min-height:0;border:none;font-size:11px;color:var(--muted)}
+.overall-columns span:first-child,.overall-name{text-align:left}
+.overall-name{gap:10px;min-width:0}
+.overall-name>div{min-width:0}
+.overall-icon{width:25px;height:25px;flex:none;display:grid;place-items:center;background:#182c3d;color:#b1d9e8;
+  font:700 10px ui-monospace,monospace;border:1px solid #345365;border-radius:6px}
+.overall-icon .game-icon{width:18px;height:18px}
+.overall-row>svg{width:13px;justify-self:end;fill:none;stroke:var(--muted);stroke-width:1.4;stroke-linecap:round;stroke-linejoin:round}
+.overall-row:is(:hover,:focus-visible) strong{color:#bdfb73}
+.overall-row:is(:hover,:focus-visible)>svg{stroke:#bdfb73}
+.overall-number small{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+.overall-help{margin-top:11px;color:var(--muted)}
+.overall-help summary{font-size:12px;font-weight:400;text-decoration:underline;text-underline-offset:3px;width:fit-content;padding:6px 0}
+.overall-help p{font-size:13px}
+@media(min-width:380px) and (max-width:730px){
+ .analytics-overview .projects-tabs .dev-nav.release-tabs{grid-template-columns:repeat(auto-fit,minmax(23%,1fr))}
+ .analytics-overview .projects-tabs .dev-nav.release-tabs a{font-size:10.5px;padding:3px 1px;line-height:1.2}
+}
+@media(max-width:730px){
+ .analytics-overview .release-tabs-shell{margin-top:13px}
+ .analytics-overview>header p{font-size:12px}
+ .overall-controls{margin:12px 0 9px}
+ .overall-controls>span{font-size:10px}
+ .developer .overall-controls button:not(.link){padding:7px;font-size:11px;min-height:36px}
+ .overall-totals{gap:0 6px;margin-bottom:10px}
+ @supports(grid-template-rows:subgrid){
+  .overall-totals>.release-card{display:grid;grid-row:span 3;grid-template-rows:subgrid}
+ }
+ .analytics-overview .release-card{padding:10px;border-radius:11px}
+ .analytics-overview .overall-totals .release-card{padding:8px 7px}
+ .overall-totals dt{font-size:11px}
+ .overall-totals dd{font-size:9.5px;line-height:1.4}
+ .overall-totals dd:first-of-type{font-size:clamp(19px,6vw,24px);margin:3px 0;line-height:1.15}
+ .overall-charts{grid-template-columns:minmax(0,1fr);margin-bottom:10px;gap:10px}
+ .analytics-overview .release-card h2{font-size:17px}
+ .analytics-overview .release-card p{font-size:10.5px}
+ .overall-charts .analytics-graph{grid-template-rows:clamp(104px,25vw,140px) auto}
+ .overall-legend{font-size:10.5px;margin:7px 0}
+ .overall-columns{display:none}
+ .overall-games header{margin-bottom:5px}
+ .overall-games header p{grid-column:1/-1;margin-top:1px}
+ .developer .overall-games button.overall-sort:not(.link){grid-row:1;min-height:30px;font-size:10.5px}
+ .analytics-overview .overall-row{grid-template-columns:repeat(3,minmax(0,1fr)) 15px;gap:5px;text-align:left;font-size:12px}
+ .overall-name{grid-column:1/4;gap:8px}
+ .overall-row>svg{grid-area:1/4/3/5}
+ .overall-icon{width:21px;height:21px}
+ .overall-icon .game-icon{width:15px;height:15px}
+ .overall-number small{position:static;clip-path:none;color:var(--muted);font-size:10px}
+ .overall-help{margin-top:4px}
+ .overall-help summary{min-height:44px;padding-block:12px;font-size:11px}
+}
+@media(max-width:370px){
+ .overall-charts .analytics-dates:has(span:nth-child(5)) span:nth-child(even){display:none}
+ .overall-totals dt{font-size:10px}
+ .overall-number small{font-size:9px}
+}
