@@ -1,4 +1,5 @@
 import {GameIcon} from './cover'
+import {DeveloperTabs} from './developer-tabs'
 import {ProjectsLanding,type Project} from './developer-landing'
 import {openDeveloperPage} from './developer-navigation'
 import {iconPaths,mediaURL,storeBase} from './store-media'
@@ -371,12 +372,13 @@ export function DeveloperProjects({game,analytics}:{game:string;analytics:ReactN
 
   const status=<>{error&&<p className="dev-notice" role="alert">{error}</p>}{info&&<p className="dev-notice" role="status">{info}</p>}</>
   const home=<a className="dev-back" href="/developer/">← {t('Projects','Проєкти')}</a>
-  const toolbar=<nav className="dev-nav release-tabs projects-tabs" aria-label={t('Developer Console','Кабінет розробника')}>
-    <a href="/developer/" aria-current={!analyticsPage?'page':undefined}>{t('Projects','Проєкти')}</a>
-    <a href="/developer/analytics/" aria-current={analyticsPage?'page':undefined}>{t('Analytics','Аналітика')}</a>
-    {reviewer&&<a href="/developer/review/">{t('Review queue','Черга перевірки')}</a>}
-    <a href="/developer/cli/">{t('CLI access','Доступ CLI')}</a>
-  </nav>
+  const toolbar=<DeveloperTabs label={t('Developer Console','Кабінет розробника')} variant="projects"
+    active={analyticsPage?'analytics':'projects'} tabs={[
+      {id:'projects',label:t('Projects','Проєкти'),href:'/developer/'},
+      {id:'analytics',label:t('Analytics','Аналітика'),href:'/developer/analytics/'},
+      ...(reviewer?[{id:'review',label:t('Review queue','Черга перевірки'),href:'/developer/review/'}]:[]),
+      {id:'cli',label:t('CLI access','Доступ CLI'),href:'/developer/cli/'}
+    ]}/>
   if(analyticsPage)return <>{toolbar}{analytics}</>
   if(review)return <div className="dev-panel">
     {home}
@@ -479,10 +481,8 @@ export function DeveloperProjects({game,analytics}:{game:string;analytics:ReactN
           {entry.owned&&<a className="release-action primary" href={(tab==='builds'?'':buildsURL)+'#build-upload'}>{t('↑ Upload build','↑ Завантажити збірку')}</a>}
         </div>}
         </div>
-        {(entry||!detail)&&<nav className="dev-nav release-tabs" aria-label={t('Project sections','Розділи проєкту')}>
-          {tabs.map(([id,label])=><a key={id} href={projectURL(game)+(id==='overview'?'':`?view=${id}`)}
-            aria-current={tab===id?'page':undefined}>{label}</a>)}
-        </nav>}
+        {(entry||!detail)&&<DeveloperTabs label={t('Project sections','Розділи проєкту')} active={tab}
+          tabs={tabs.map(([id,label])=>({id,label,href:projectURL(game)+(id==='overview'?'':`?view=${id}`)}))}/>}
       </header>
       {status}
       {progress&&<p className="dev-notice" role="status">{progress}</p>}

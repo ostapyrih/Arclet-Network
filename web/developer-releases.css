@@ -10,6 +10,8 @@ main:has(.dev-release-header){width:min(1196px,100%)}
 .dev-release-top,.release-card-head,.release-card-foot,.release-focus-copy,.release-actions{display:flex;align-items:center;gap:10px}
 .dev-release-top,.release-card-head,.release-card-foot{justify-content:space-between}
 .release-actions{flex-wrap:wrap;gap:6px}
+.release-tabs-shell{display:contents}
+.release-tabs-more{display:none}
 .developer .dev-nav.release-tabs{display:flex;gap:4px;margin:16px 0 0;padding:4px;width:max-content;max-width:100%;
   border:1px solid #303845;border-radius:11px;background:#12161c}
 .developer .dev-nav.release-tabs a{padding:7px 10px;font-size:12px;color:#a9b5c6;white-space:nowrap;text-align:center}
@@ -60,10 +62,15 @@ main:has(.dev-release-header){width:min(1196px,100%)}
 .release-help summary{cursor:pointer}
 #build-upload{scroll-margin-top:24px}
 @media(max-width:730px){
+  .developer:has(.release-tabs-shell){grid-template-columns:minmax(0,1fr)}
   .dev-release-top{align-items:flex-start;flex-direction:column}
-  .developer .dev-nav.release-tabs{display:grid;grid-template-columns:repeat(3,1fr);width:100%;gap:3px}
-  .developer .dev-nav.projects-tabs{grid-template-columns:repeat(2,minmax(0,1fr))}
-  .developer .dev-nav.release-tabs a{white-space:normal;padding:5px 3px;font-size:11px}
+  .release-tabs-shell{display:flow-root;position:relative;width:100%;min-width:0;padding-inline-end:15px;margin-top:16px}
+  .developer .dev-nav.release-tabs{display:flex;flex-wrap:nowrap;justify-content:flex-start;width:100%;gap:3px;margin:0;
+    overflow-x:auto;overscroll-behavior-inline:contain;scrollbar-width:thin;scrollbar-color:#556473 transparent}
+  .developer .dev-nav.release-tabs a{flex:none;min-height:44px;display:grid;place-items:center;
+    padding:7px 9px;font-size:12px;white-space:nowrap;outline-offset:-2px}
+  .release-tabs-more{display:grid;place-items:center;position:absolute;inset:1px 0 5px auto;width:15px;
+    color:#d4f5b5;font-size:20px;pointer-events:none}
   .release-board{grid-template-columns:1fr}
   .release-card{padding:13px}
   .release-focus .release-card-head{flex-wrap:wrap}

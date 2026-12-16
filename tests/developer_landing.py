@@ -21,7 +21,7 @@ catalog = [
 ]
 with sync_playwright() as pw:
     browser = pw.chromium.launch(executable_path=os.getenv('CHROMIUM', '/usr/bin/chromium'),
-        args=['--no-sandbox','--disable-gpu','--no-zygote','--single-process'])
+        ignore_default_args=['--hide-scrollbars'],args=['--no-sandbox','--disable-gpu','--no-zygote','--single-process'])
     page = browser.new_page(viewport=dict(width=1120,height=740))
     page.set_default_timeout(5000)
     page.add_init_script("if (!localStorage.getItem('arclet-language'))localStorage.setItem('arclet-language','en')")
@@ -102,12 +102,49 @@ with sync_playwright() as pw:
     expect(page.get_by_text('Збірка на перевірці')).to_be_visible()
     mobile_nav=page.get_by_role('navigation',name='Кабінет розробника')
     assert tab_style(mobile_nav)==style
-    assert mobile_nav.evaluate("el => getComputedStyle(el).gridTemplateColumns.split(' ').length") == 2
+    assert mobile_nav.evaluate("el => getComputedStyle(el).flexWrap") == 'nowrap'
     assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), page.evaluate("""[...document.querySelectorAll("body *")].filter(e=>e.getBoundingClientRect().right>innerWidth).map(e=>[e.className,e.getBoundingClientRect().right])""")
     if os.getenv('ARCLET_PROJECTS_SCREENSHOTS'):
         page.screenshot(path='/tmp/arclet-projects-landing-mobile.png',full_page=True)
+    for locale,toolbar_label,project_label,last in (
+        ('en','Developer Console','Project sections','Services'),
+        ('uk','Кабінет розробника','Розділи проєкту','Сервіси'),
+    ):
+        page.evaluate("locale=>localStorage.setItem('arclet-language',locale)",locale)
+        for width in (320,360,390):
+            page.set_viewport_size(dict(width=width,height=820))
+            page.goto(base+'/developer/',wait_until='domcontentloaded')
+            toolbar=page.get_by_role('navigation',name=toolbar_label)
+            expect(toolbar).to_be_visible()
+            assert toolbar.evaluate("""nav => [...nav.querySelectorAll('a')].every(a =>
+              a.offsetHeight >= 44 && a.offsetTop===nav.firstElementChild.offsetTop)""")
+            expect(page.locator('.projects-version').first).to_contain_text('v0.1.1')
+            assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'),(locale,width,'landing')
+            page.goto(base+'/developer/games/ardubreakout/?view=services',wait_until='domcontentloaded')
+            nav=page.get_by_role('navigation',name=project_label)
+            expect(nav.get_by_role('link',name=last)).to_have_attribute('aria-current','page')
+            page.wait_for_function("""() => {
+              const nav=document.querySelector('.dev-release-header .release-tabs')
+              const active=nav?.querySelector('[aria-current="page"]')
+              if(!active)return false
+              const box=nav.getBoundingClientRect(), a=active.getBoundingClientRect()
+              return a.left>=box.left-1 && a.right<=box.right+1
+            }""",timeout=6000)
+            assert nav.evaluate("nav => nav.scrollWidth <= nav.clientWidth || nav.scrollLeft > 0"), (locale,width)
+            nav.get_by_role('link').first.focus()
+            for _ in range(5):page.keyboard.press('Tab')
+            expect(nav.get_by_role('link',name=last)).to_be_focused()
+            page.keyboard.press('Shift+Tab')
+            focused=nav.get_by_role('link').nth(4)
+            expect(focused).to_be_focused()
+            page.keyboard.press('Enter')
+            expect(focused).to_have_attribute('aria-current','page')
+            page.go_back()
+            expect(nav.get_by_role('link',name=last)).to_have_attribute('aria-current','page')
+            assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'),(locale,width,'project',page.evaluate("""[...document.querySelectorAll('body *')].filter(e=>e.getBoundingClientRect().right>innerWidth).map(e=>[e.className,e.getBoundingClientRect().right])"""))
+    page.set_viewport_size(dict(width=360,height=800))
     mode.update(projects=[projects[1]],reviewer=False,catalog=False)
-    page.reload()
+    page.goto(base+'/developer/')
     expect(page.get_by_role('link',name='Черга перевірки')).to_have_count(0)
     expect(page.get_by_text('Магазин недоступний')).to_be_visible()
     expect(page.get_by_text('arduventure · Тестувальник')).to_be_visible()

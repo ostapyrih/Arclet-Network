@@ -84,9 +84,9 @@ export function ProjectsLanding({projects,loaded,error,notice,navigation}:{
               <div><a className="projects-title-link" href={href}>{p.title}</a>
                 <small className="projects-meta">{p.game} · {p.owned?t('Owner','Власник'):t('Tester','Тестувальник')}</small></div>
             </div></td>
-            <td className="projects-version" role="cell">{published?.version?'v'+published.version:'—'}</td>
+            <td className="projects-version" role="cell"><span className="projects-version-label">{t('Store','Магазин')} · </span>{published?.version?'v'+published.version:'—'}</td>
             <td role="cell"><ReleaseChip state={state}/></td>
-            <td role="cell" className="projects-open"><a className="release-action" aria-label={t("Open ","Відкрити ")+p.title} href={href}>{t('Open','Відкрити')} →</a></td>
+            <td role="cell" className="projects-open"><a className="release-action" aria-label={t("Open ","Відкрити ")+p.title} href={href}><span>{t('Open','Відкрити')} </span>→</a></td>
           </tr>
         })}</tbody>
       </table>}
