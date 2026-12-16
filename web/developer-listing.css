@@ -8,6 +8,9 @@
 .listing-board .listing-language{display:flex;gap:4px;padding:3px;border:1px solid #303845;background:#12161c;border-radius:10px;width:max-content;margin-bottom:9px}
 .listing-board .listing-language button{padding:6px 9px;font-size:12px}
 .listing-field-head{display:flex;justify-content:space-between;align-items:center;min-height:27px;font-size:12px;font-weight:650;margin:0 0 2px}
+.listing-edit-actions,.listing-cover-state{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.listing-cover-state{justify-content:space-between}
+.listing-board button.link{width:auto;margin:0;padding:4px 0;font-size:12px}
 .listing-field-head label{display:inline;margin:0;font:inherit}
 .developer button.listing-pencil:not(.link){display:grid;place-items:center;width:28px;height:26px;border-radius:6px;color:#c6d7e9;
   background:#202730;border:1px solid #303845;padding:3px;margin:0}

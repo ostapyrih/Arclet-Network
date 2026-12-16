@@ -45,9 +45,12 @@ export function Dropzone({title,hint,busy,build,accept,actionLabel,className,mul
 type ListingLanguage='en'|'uk'
 type ListingText={title:string;description:string}
 
-export function ListingFields({en,uk,locale,select,category}:{en:ListingText;uk:ListingText;locale:ListingLanguage;
+export function ListingFields({en,uk,locale,select,category,disabled,onDirty}:{en:ListingText;uk:ListingText;locale:ListingLanguage;
+  disabled:boolean;onDirty:(changed:boolean)=>void;
   select:(locale:ListingLanguage)=>void;category:ReactNode}){
-  const [draft,setDraft]=useState({en,uk})
+  // The keyed editor keeps its own baseline while SDK polling refreshes other fields.
+  const [original]=useState({en,uk})
+  const [draft,setDraft]=useState(original)
   const [open,setOpen]=useState<Partial<Record<`${ListingLanguage}:${keyof ListingText}`,boolean>>>({})
   const translated=locale==='uk'
   function field(key:keyof ListingText){
@@ -58,20 +61,33 @@ export function ListingFields({en,uk,locale,select,category}:{en:ListingText;uk:
     const bytes=new TextEncoder().encode(value.trim()).length
     const limit=key==='title'?(translated?47:31):4000
     function edit(value:string){
-      setDraft(current=>({...current,[locale]:{...current[locale],[key]:value}}))
+      const next={...draft,[locale]:{...draft[locale],[key]:value}}
+      setDraft(next)
+      onDirty((['en','uk'] as const).some(lang=>
+        next[lang].title.trim()!==original[lang].title.trim()||
+        next[lang].description.trim()!==original[lang].description.trim()))
     }
-    return <div className="listing-value-group">
+    function cancel(){
+      edit(original[locale][key])
+      setOpen(old=>({...old,[`${locale}:${key}`]:false}))
+    }
+    return <div className="listing-value-group" onKeyDown={event=>{
+      if(editing&&!disabled&&event.key==='Escape'){event.preventDefault();cancel()}
+    }}>
       <div className="listing-field-head">
         {editing?<label htmlFor={id}>{label}</label>:<span>{label}</span>}
-        {editing?<small className={bytes>limit?'excess':''}>{bytes} / {limit} {t('bytes','Б')}</small>:
-          <button type="button" className="listing-pencil" aria-label={t('Edit: ','Редагувати: ')+label}
+        {editing?<span className="listing-edit-actions">
+          <small className={bytes>limit?'excess':''}>{bytes} / {limit} {t('bytes','Б')}</small>
+          <button type="button" className="link" disabled={disabled} onClick={cancel}>{t('Cancel','Скасувати')}</button>
+        </span>:
+          <button type="button" className="listing-pencil" disabled={disabled} aria-label={t('Edit: ','Редагувати: ')+label}
             onClick={()=>setOpen(old=>({...old,[`${locale}:${key}`]:true}))}>
             <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 19h8M5 19l4-1L19 8l-3-3L6 15zM14 7l3 3"/></svg>
           </button>}
       </div>
       {editing?key==='title'
-        ?<input autoFocus id={id} lang={locale} value={value} onChange={e=>edit(e.currentTarget.value)} required={!translated} maxLength={96}/>
-        :<textarea autoFocus id={id} lang={locale} value={value} onChange={e=>edit(e.currentTarget.value)} maxLength={4000}/>
+        ?<input autoFocus disabled={disabled} id={id} lang={locale} value={value} onChange={e=>edit(e.currentTarget.value)} required={!translated} maxLength={96}/>
+        :<textarea autoFocus disabled={disabled} id={id} lang={locale} value={value} onChange={e=>edit(e.currentTarget.value)} maxLength={4000}/>
         :<p className="listing-value" lang={locale}>{value||t('Not set','Не вказано')}</p>}
     </div>
   }

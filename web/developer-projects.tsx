@@ -1,4 +1,5 @@
 import {GameIcon} from './cover'
+import {openDeveloperPage} from './developer-navigation'
 import {iconPaths,mediaURL,storeBase} from './store-media'
 import {Dropdown} from './dropdown'
 import {genreLabel,isStoreGenre,storeGenres} from './store-genres'
@@ -74,7 +75,14 @@ export function DeveloperProjects({game,analytics}:{game:string;analytics:ReactN
   const view=requestedView==='usage'?'analytics':requestedView
   const sdk=useSettings(game,!!detail?.owned&&(view==='listing'||!view||view==='builds'))
   const [editingText,editText]=useState<string>()
+  const [textDirty,setTextDirty]=useState(false)
   const [editedGenre,editGenre]=useState<string>()
+  function resetEditor(){
+    editText(undefined)
+    setTextDirty(false)
+    editGenre(undefined)
+  }
+  useEffect(resetEditor,[game,view])
   const [listingLanguage,selectListingLanguage]=useState<'en'|'uk'>('en')
   const listingRevision=view==='listing'?sdk.config?.revision:undefined
   const latest=sdk.config?.listing
@@ -82,13 +90,21 @@ export function DeveloperProjects({game,analytics}:{game:string;analytics:ReactN
   const genre=editedGenre??savedGenre
   const listingKey=latest?JSON.stringify([latest.name,latest.description,latest.genre]):''
   const staleText=editingText!==undefined&&editingText!==listingKey
+  function markText(changed:boolean){
+    setTextDirty(changed)
+    editText(changed||editedGenre!==undefined?editingText??listingKey:undefined)
+  }
+  function chooseGenre(value:string){
+    const changed=value!==savedGenre
+    editGenre(changed?value:undefined)
+    editText(changed||textDirty?editingText??listingKey:undefined)
+  }
   useEffect(()=>{
     if(!latest||busy||view!=='listing')return
     setDetail(d=>d&&({...d,title:latest.name.uk,title_en:latest.name.en,description:latest.description.uk,description_en:latest.description.en,assets:latest.assets,genre:latest.genre}))
   },[latest,view])
   const screenshotCount=new Set(Object.entries(detail?.assets||{})
     .filter(([slot])=>/^screen[1-6]$/.test(slot)).map(([,image])=>image)).size
-  const publishedBuilds=new Set(detail?.submissions.filter(s=>!s.listing_only&&s.status==='published').map(s=>s.sha512))
   const reviewOpen=detail?.submissions.some(inReview)
   const lastListingReview=detail?.submissions.find(s=>s.listing_only)
   const overviewListingReview=lastListingReview&&lastListingReview.status!=='published'&&
@@ -113,12 +129,12 @@ export function DeveloperProjects({game,analytics}:{game:string;analytics:ReactN
     return()=>ctrl.abort()
   },[game,!!detail,revision])
   const recordedVersion=detail?.builds.reduce<number|undefined>((latest,build)=>
-    build.original_release||publishedBuilds.has(build.sha512)?Math.max(latest??0,build.version):latest,
+    build.published?Math.max(latest??0,build.version):latest,
     detail.legacy_version||undefined)
   const publicVersion=published?.game===game?published.version:undefined
   const publishedVersion=publicVersion??recordedVersion
   const listingPublished=publishedVersion!==undefined||detail?.listing_review_allowed===true
-  const canSubmit=(build:Build)=>!!detail?.owned&&!reviewOpen&&!build.original_release&&build.version>Math.max(recordedVersion??0,publicVersion??0)
+  const canSubmit=(build:Build)=>!!detail?.owned&&!reviewOpen&&!build.published&&build.version>Math.max(recordedVersion??0,publicVersion??0)
   const buildReviews=detail?.owned?detail.submissions.filter(s=>!s.listing_only):[]
   const overviewBuildReview=buildReviews.find(inReview)??buildReviews.find(s=>s.status==='changes'&&
     detail?.builds.some(b=>b.sha512===s.sha512&&b.version>(publishedVersion??-1)&&
@@ -179,6 +195,7 @@ export function DeveloperProjects({game,analytics}:{game:string;analytics:ReactN
 
   function save(event:FormEvent<HTMLFormElement>, editing:boolean){
     event.preventDefault()
+    if(editing&&editingText===undefined)return
     const fields=new FormData(event.currentTarget)
     const id=editing?game:String(fields.get('game'))
     void perform(async()=>{
@@ -203,11 +220,10 @@ export function DeveloperProjects({game,analytics}:{game:string;analytics:ReactN
           name:{en:values.titleEN.trim(),uk:values.text.trim()},
           description:{en:values.descriptionEN.trim(),uk:values.detail.trim()},assets:sdk.config.listing.assets,genre
         }))throw Error(t('Draft changed. Review before retrying.','Чернетка змінилася. Перевірте перед повторною спробою.'))
-        editText(undefined)
-        editGenre(undefined)
+        resetEditor()
       }else{
         await project('create',{game:id,...values})
-        location.assign(projectURL(id))
+        if(location.pathname===path)openDeveloperPage(projectURL(id))
       }
     })
   }
@@ -294,11 +310,18 @@ export function DeveloperProjects({game,analytics}:{game:string;analytics:ReactN
     return <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 15V4m-4 4 4-4 4 4M5 14v5h14v-5"/></svg>
   }
 
+  function discardCover(){
+    if(!detail)return
+    changeImages(async()=>{await project('discardCover',{game,cursor:detail.listing_revision})})
+  }
+
   function tile(slot:string,index:number){
     const cover=slot==='cover', fixed=cover
     const label=cover?assetSlots.cover:t('Screenshot ','Скріншот ')+(index+1)
     const replaceLabel=t('Replace','Замінити')+' · '+label
-    const removeLabel=t('Remove','Видалити')+' · '+label
+    const discard=cover&&coverChanged
+    const removeLabel=discard?t('Discard draft cover','Відкинути чернетку обкладинки')
+      :t('Remove','Видалити')+' · '+label
     return <figure className={'media-tile'+(cover?' media-banner':'')+(dropTarget===slot?' media-over':'')} key={slot}
       onDragOver={event=>allowImageDrop(event,slot)}
       onDragLeave={event=>{
@@ -337,7 +360,10 @@ export function DeveloperProjects({game,analytics}:{game:string;analytics:ReactN
       </div>
       <div className="media-actions">
         <button type="button" disabled={busy} aria-label={removeLabel} title={removeLabel} onClick={()=>{
-          if(confirm(t('Remove this image?','Видалити це зображення?')))changeImages(async()=>{await project('removeAsset',{game,code:slot})})
+          if(discard){discardCover();return}
+          const question=cover?t('Remove the Store cover in the next listing review?','Видалити обкладинку з магазину під час наступного рев’ю лістингу?')
+            :t('Remove this image?','Видалити це зображення?')
+          if(confirm(question))changeImages(async()=>{await project('removeAsset',{game,code:slot})})
         }}><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></svg></button>
       </div>
     </figure>
@@ -425,9 +451,9 @@ export function DeveloperProjects({game,analytics}:{game:string;analytics:ReactN
       ...(!entry||entry.owned?[['analytics',t('Analytics','Аналітика')],['services',t('Services','Сервіси')]]:[])
     ]
     return <>
-      <header className={'dev-project-heading'+(releaseTab?' dev-release-header':' dev-panel')}>
-        {releaseTab?<a className="dev-back" href="/developer/">← {t('All projects','Усі проєкти')}</a>:home}
-        <div className={releaseTab?'dev-release-top':undefined}>
+      <header className="dev-project-heading dev-release-header">
+        <a className="dev-back" href="/developer/">← {t('All projects','Усі проєкти')}</a>
+        <div className="dev-release-top">
         <div className="dev-project-identity">
           {entry?.owned&&detail&&<div className="dev-game-icon">
             <Dropzone busy={busy} title={detail.assets.icon||catalogIcon
@@ -443,18 +469,17 @@ export function DeveloperProjects({game,analytics}:{game:string;analytics:ReactN
               }}><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></svg></button>}
           </div>}
           <div className="dev-project-name">
-            {releaseTab?<><div className="release-workspace">{t('Developer Console','Кабінет розробника')}</div>
-              <h1>{latest?.name.en||latest?.name.uk||entry?.title||game}</h1></>
-              :<h2>{latest?.name.en||latest?.name.uk||entry?.title||game}</h2>}
+            <div className="release-workspace">{t('Developer Console','Кабінет розробника')}</div>
+            <h1>{latest?.name.en||latest?.name.uk||entry?.title||game}</h1>
             {entry&&<p className="dev-id">{game} · {entry.owned?t('Project owner','Власник проєкту'):t('Tester','Тестувальник')}</p>}
           </div>
         </div>
-        {releaseTab&&entry&&<div className="release-actions">
+        {entry&&<div className="release-actions">
           {listingPublished&&<a className="release-action" href={storeURL}>{t('Open in Store','Відкрити в магазині')} →</a>}
           {entry.owned&&<a className="release-action primary" href={(tab==='builds'?'':buildsURL)+'#build-upload'}>{t('↑ Upload build','↑ Завантажити збірку')}</a>}
         </div>}
         </div>
-        {(entry||!detail)&&<nav className={'dev-nav'+(releaseTab?' release-tabs':'')} aria-label={t('Project sections','Розділи проєкту')}>
+        {(entry||!detail)&&<nav className="dev-nav release-tabs" aria-label={t('Project sections','Розділи проєкту')}>
           {tabs.map(([id,label])=><a key={id} href={projectURL(game)+(id==='overview'?'':`?view=${id}`)}
             aria-current={tab===id?'page':undefined}>{label}</a>)}
         </nav>}
@@ -499,16 +524,18 @@ export function DeveloperProjects({game,analytics}:{game:string;analytics:ReactN
             <p className="release-info">{t('English required. Ukrainian optional.','Англійська обов’язкова. Українська додаткова.')}</p>
             {staleText&&<p role="alert">{t('SDK text changed. Copy your edits before reloading.','SDK змінив текст. Скопіюйте свої правки перед оновленням.')}</p>}
             {sdk.error&&<p role="alert">{sdk.error}</p>}
-            <form key={editingText??listingKey} onChange={()=>editText(editingText??listingKey)} className="listing-editor" onSubmit={event=>save(event,true)}>
-              <ListingFields locale={listingLanguage} select={selectListingLanguage}
+            <form key={editingText??listingKey} className="listing-editor" onSubmit={event=>save(event,true)}>
+              <ListingFields disabled={busy||!sdk.config} onDirty={markText} locale={listingLanguage} select={selectListingLanguage}
                 en={{title:latest?latest.name.en||latest.name.uk:detail.title_en||detail.title,description:latest?.description.en??detail.description_en??''}}
                 uk={{title:latest?.name.uk??detail.title??'',description:latest?.description.uk??detail.description??''}}
                 category={<div className="listing-category">
                   <label>{t('Store category','Категорія в магазині')}
                     <Dropdown required label={t('Store category','Категорія в магазині')} value={genre} options={storeGenres}
-                      disabled={busy||!sdk.config} onChange={value=>{editGenre(value);editText(editingText??listingKey)}}/>
+                      disabled={busy||!sdk.config} onChange={chooseGenre}/>
                   </label>
-                  <small>{t('Required for publication.','Обов’язково для публікації.')}</small>
+                  {editedGenre!==undefined?<button type="button" className="link" disabled={busy} onClick={()=>chooseGenre(savedGenre)}>
+                    {t('Undo category change','Скасувати зміну категорії')}
+                  </button>:<small>{t('Required for publication.','Обов’язково для публікації.')}</small>}
                 </div>}/>
               {editingText!==undefined&&<button type="submit" className="release-action primary" disabled={busy||staleText||!sdk.config||!isStoreGenre(genre)}>{t('Save listing','Зберегти лістинг')}</button>}
             </form>
@@ -520,7 +547,12 @@ export function DeveloperProjects({game,analytics}:{game:string;analytics:ReactN
                 <figcaption>{t('Published in Store','Опубліковано в магазині')}</figcaption>
                 <img src={publicCover} alt={t('Published cover','Опублікована обкладинка')}/>
               </figure>}
-              {coverChanged&&detail.listing_review_allowed&&<p className="release-info">{detail.cover_removed?t('Draft · cover removed','Чернетка · обкладинку видалено'):t('Draft','Чернетка')}</p>}
+              {coverChanged&&detail.listing_review_allowed&&<div className="listing-cover-state">
+                <p className="release-info">{detail.cover_removed?t('Draft · cover removed','Чернетка · обкладинку видалено'):t('Draft','Чернетка')}</p>
+                {!coverURL&&<button type="button" className="link" disabled={busy} onClick={discardCover}>
+                  {t('Undo cover removal','Скасувати видалення обкладинки')}
+                </button>}
+              </div>}
               {coverURL?tile('cover',0):<Dropzone busy={busy} title={t('Drop cover here','Перетягніть обкладинку')}
                 className="listing-add-cover" icon={<span className="listing-drop-hint"><UploadGlyph/>{t('Drop a cover or choose a file','Перетягніть кавер або натисніть')}</span>}
                 onFiles={files=>uploadImages(files,['cover'])}/>}
@@ -565,7 +597,7 @@ export function DeveloperProjects({game,analytics}:{game:string;analytics:ReactN
             </div>
             {detail.builds.map(build=>{
               const submissions=buildReviews.filter(s=>s.sha512===build.sha512)
-              const published=build.original_release||publishedBuilds.has(build.sha512)
+              const published=build.published
               const state:State=published
                 ?{text:build.version===publishedVersion?t('In Store','У магазині'):t('Previous release','Попередній реліз'),tone:'live'}
                 :submissions[0]?reviewState(submissions[0])
@@ -593,7 +625,7 @@ export function DeveloperProjects({game,analytics}:{game:string;analytics:ReactN
                     {s.comment&&<p>{s.comment}</p>}
                     {s.status==='published'&&s.wasm_registered!=null&&<p>WASM: {s.wasm_registered?t('registered','зареєстровано'):t('registration pending','очікує реєстрації')}</p>}
                   </li>)}</ul>}
-                  <TestBuild game={game} build={build} development={dev&&detail.owned}/>
+                  {!published&&<TestBuild game={game} build={build} development={dev&&detail.owned}/>}
                 </div>
               </details>})}
           </>}

@@ -1,7 +1,7 @@
 import {t} from './language'
 
 export type Build = {
-  policy:number; sha512:string; version:number; bytes:number; architectures:string; original_release?:boolean
+  policy:number; sha512:string; version:number; bytes:number; architectures:string; published:boolean
 }
 export type Submission = {
   id:number; sha512:string|null; listing_only:boolean; status:'review'|'changes'|'approved'|'published';

@@ -15,10 +15,13 @@ owner_cookie = send('register', dict(nick=nick, password=secrets.token_hex(12)))
 tester_cookie = send('register', dict(nick=tester, password=secrets.token_hex(12)))['cookie']
 send('developer', dict(action='create', game=game, titleEN='Orbital Garden'), cookie=owner_cookie)
 send('developer', dict(action='invite', game=game, text=tester), cookie=owner_cookie)
+original = '0' * 128
 older, newer, future = (char * 128 for char in 'abc')
 shot1, shot2 = (char * 128 + '.png' for char in 'de')
 sql(f"""UPDATE developer_projects SET genre='simulation',assets='{{"screen1":"{shot1}","screen2":"{shot2}"}}' WHERE game='{game}';
         INSERT INTO developer_reviewers SELECT id FROM accounts WHERE nick='{nick}';
+        INSERT INTO developer_builds(project,sha512,version,bytes,architectures,original_release)
+          VALUES('{game}','{original}',256,62000,'ESP32 / S3',true);
         INSERT INTO developer_builds(project,sha512,version,bytes,architectures) VALUES
             ('{game}','{older}',257,64000,'ESP32 / S3'),
             ('{game}','{newer}',258,68000,'ESP32 / S3'),
@@ -51,6 +54,16 @@ with sync_playwright() as pw:
         page.context.clear_cookies()
         page.context.add_cookies([dict(name=name,value=value,domain='127.0.0.1',path='/',secure=True)])
 
+    def check_build_actions():
+        # Testers see published flags but never the owner's private review history.
+        for digest, label in ((original,'Previous release'),(older,'In Store')):
+            release=page.locator('#build-'+digest)
+            expect(release.locator('.release-chip')).to_have_text(label)
+            expect(release.locator('.dev-test')).to_have_count(0)
+            expect(release.locator('a[href^="/api/v1/developer/builds/"]')).to_have_count(1)
+        for digest in (newer,future):
+            expect(page.locator('#build-'+digest+' .dev-test')).to_have_count(1)
+
     login(owner_cookie)
     page.goto(base+'/developer/')
     expect(page.get_by_role('link',name='Review queue')).to_be_visible()
@@ -73,6 +86,7 @@ with sync_playwright() as pw:
 
     page.goto(project)
     page.get_by_role('link',name='View submission',exact=False).click()
+    check_build_actions()
     waiting=page.locator('#build-'+newer)
     expect(waiting).to_have_attribute('open','')
     expect(waiting.locator('.release-chip')).to_have_text('In review')
@@ -117,22 +131,73 @@ with sync_playwright() as pw:
             assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
             page.screenshot(path=str(Path(screenshots)/f'arclet-dev-listing-verified-{width}.png'),full_page=True)
     editor=page.locator('.listing-editor')
+    def saved():
+        return send('developer',dict(action='get',game=game),cookie=owner_cookie)['developer']
+
+    initial=saved()
+    edit_description=editor.get_by_role('button',name='Edit: Description')
+    save_listing=editor.get_by_role('button',name='Save listing')
+    submit_listing=page.get_by_role('button',name='Submit listing for review')
+    edit_description.click()
+    expect(save_listing).to_have_count(0)
+    expect(submit_listing).to_have_count(0)
+    body=editor.get_by_role('textbox',name='Description')
+    body.fill('Tentative')
+    expect(save_listing).to_be_enabled()
+    body.fill('   ')
+    expect(save_listing).to_have_count(0)
+    body.fill('Discard me')
+    editor.get_by_role('button',name='Cancel',exact=True).click()
+    expect(body).to_have_count(0)
+    expect(save_listing).to_have_count(0)
+    edit_description.click()
+    expect(body).to_have_value('')
+    body.press('Escape')
+    expect(body).to_have_count(0)
+    page.reload()
+    expect(page.locator('.listing-review-bar .release-chip')).to_have_text('No changes')
+    current=saved()
+    assert current['listing_revision']==initial['listing_revision']
+    assert current['description_en']==initial['description_en']
+
+    # Seed a private replacement, then discard it without touching other media.
+    draft='f'*128+'.png'
+    sql(f"""UPDATE developer_projects SET assets=assets||jsonb_build_object('cover','{draft}'),
+             services_revision=services_revision+1 WHERE game='{game}'""")
+    page.reload()
+    expect(public).to_have_count(2)
+    expect(public.first).to_have_attribute('src',cover)
+    expect(public.last).to_have_attribute('src',f'/api/v1/developer/assets/{game}/{draft}')
+    expect(submit_listing).to_be_enabled()
+    page.get_by_role('button',name='Discard draft cover').click()
+    expect(page.locator('.listing-review-bar .release-chip')).to_have_text('No changes')
+    expect(submit_listing).to_have_count(0)
+    expect(public).to_have_count(1)
+    expect(public).to_have_attribute('src',cover)
+    current=saved()
+    assert current['assets']==initial['assets'] and not current['cover_removed']
+
+    # An explicit removal is different. It must remain reversible after reload.
+    page.once('dialog',lambda dialog:dialog.accept())
+    page.get_by_role('button',name='Remove · Cover').click()
+    expect(page.locator('.media-cover')).to_contain_text('Draft · cover removed')
+    expect(submit_listing).to_be_enabled()
+    assert saved()['listing_changes']==['cover']
+    page.reload()
+    page.get_by_role('button',name='Undo cover removal').click()
+    expect(page.locator('.listing-review-bar .release-chip')).to_have_text('No changes')
+    page.reload()
+    expect(public).to_have_attribute('src',cover)
+    expect(page.locator('.listing-review-bar .release-chip')).to_have_text('No changes')
+    expect(submit_listing).to_have_count(0)
+    current=saved()
+    assert current['assets']==initial['assets'] and not current['cover_removed']
     editor.get_by_role('button',name='Edit: Game title').click()
     editor.get_by_role('textbox',name='Game title').fill('Orbital Garden Deluxe')
     expect(page.get_by_role('button',name='Submit listing for review')).to_have_count(0)
     editor.get_by_role('button',name='Save listing').click()
     expect(page.get_by_role('button',name='Submit listing for review')).to_be_enabled()
-    sql(f"UPDATE developer_projects SET assets=assets||'{{\"cover\":\"{'f'*128}.png\"}}' WHERE game='{game}'")
-    page.reload()
-    expect(public).to_have_count(2)
-    expect(public.first).to_have_attribute('src',cover)
-    expect(public.last).to_have_attribute('src',f'/api/v1/developer/assets/{game}/{'f'*128}.png')
-    page.once('dialog',lambda dialog:dialog.accept())
-    page.get_by_role('button',name='Remove · Cover').click()
-    expect(public).to_have_count(1)
-    expect(public.first).to_have_attribute('src',cover)
-    expect(page.locator('.media-cover')).to_contain_text('Draft · cover removed')
-    expect(page.get_by_role('button',name='Submit listing for review')).to_be_enabled()
+    assert saved()['listing_changes']==['title']
     page.goto(project+'?view=access')
     expect(page.get_by_role('button',name='Remove access')).to_be_visible()
     page.goto(project+'?view=analytics')
@@ -148,6 +213,7 @@ with sync_playwright() as pw:
     page.goto(project+'?view=listing')
     expect(page.locator('.listing-editor')).to_have_count(0)
     page.get_by_role('link',name='Builds',exact=True).click()
+    check_build_actions()
     page.locator('#build-'+future+' > summary').click()
     expect(page.get_by_role('link',name='Download')).to_be_visible()
     expect(page.get_by_role('button',name='Submit for review')).to_have_count(0)

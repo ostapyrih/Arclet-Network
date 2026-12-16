@@ -111,6 +111,31 @@ func TestDeveloperListingReview(t *testing.T) {
 		legacy, owner, legacyListingBaseline(legacy))
 	hasChanges(legacy, false)
 	call(owner, request{Action: "submitListing", Game: legacy}, errConflict)
+	// The bundled gallery keeps its original order, even with holes in the
+	// private slot names. Only real reorders/replacements need a review.
+	exec(`UPDATE developer_projects SET assets=jsonb_build_object(
+	    'screen1',$2::jsonb->'screenshots'->0,'screen4',$2::jsonb->'screenshots'->1) WHERE game=$1`,
+		legacy, legacyListingBaseline(legacy))
+	hasChanges(legacy, false)
+	call(owner, request{Action: "submitListing", Game: legacy}, errConflict)
+	call(owner, request{Action: "swapScreens", Game: legacy, Code: "screen1", Text: "screen4"}, nil)
+	hasChanges(legacy, true)
+	call(owner, request{Action: "swapScreens", Game: legacy, Code: "screen1", Text: "screen4"}, nil)
+	hasChanges(legacy, false)
+	call(owner, request{Action: "removeAsset", Game: legacy, Code: "cover"}, nil)
+	hasChanges(legacy, true)
+	discard := request{Action: "discardCover", Game: legacy, Cursor: 3}
+	call(other, discard, errConflict)
+	call(owner, request{Action: "discardCover", Game: legacy, Cursor: 2}, errConflict)
+	hasChanges(legacy, true)
+	call(owner, discard, nil)
+	hasChanges(legacy, false)
+	call(owner, discard, errConflict)
+	var preserved bool
+	if err := tx.QueryRowContext(ctx, `SELECT assets ? 'screen4' AND assets ? 'screen1' AND NOT (assets ? 'cover')
+	  AND listing_removed_assets='{}' AND services_revision=4 FROM developer_projects WHERE game=$1`, legacy).Scan(&preserved); err != nil || !preserved {
+		t.Fatalf("discard did not preserve the gallery and inherited cover: %v", err)
+	}
 	exec(`UPDATE developer_projects SET assets=jsonb_build_object('icon',$2::text) WHERE game=$1`, legacy, icon)
 	hasChanges(legacy, true)
 	exec(`UPDATE developer_projects SET assets='{}' WHERE game=$1`, legacy)
@@ -229,6 +254,27 @@ func TestDeveloperListingReview(t *testing.T) {
 	hasChanges(game, true)
 	call(owner, request{Action: "submitListing", Game: game, Cursor: 7}, nil)
 
+	// Discarding a private replacement must restore the reviewed filename, not
+	// remove it. Later text-only submissions inherit the last actual gallery.
+	const covers = "listing-cover"
+	exec(`INSERT INTO developer_projects(game,owner_id,title,title_en,genre,assets,listing_removed_assets)
+	  VALUES($1,$2,'','Cover','arcade','{"cover":"new.png","screen1":"one","screen3":"two"}','{icon}')`, covers, owner)
+	exec(`INSERT INTO developer_builds(project,sha512,version,bytes,architectures) VALUES($1,$2,256,99,'ESP32')`, covers, digest)
+	exec(`INSERT INTO developer_submissions(project,sha512,title,description,title_en,description_en,assets,status,genre)
+	  VALUES ($1,$2,'','','Cover','','{"cover":"old.png","screen1":"one","screen2":"two"}','published','arcade')`, covers, digest)
+	exec(`INSERT INTO developer_submissions(project,listing_only,title,description,title_en,description_en,assets,status,genre,removed_assets)
+	  VALUES ($1,true,'','','Cover','','{"cover":"old.png"}','published','arcade','{icon}')`, covers)
+	hasChanges(covers, true)
+	call(owner, request{Action: "discardCover", Game: covers}, nil)
+	hasChanges(covers, false)
+	if err := tx.QueryRowContext(ctx, `SELECT assets->>'cover'='old.png' AND assets->>'screen3'='two'
+	  AND listing_removed_assets='{icon}' FROM developer_projects WHERE game=$1`, covers).Scan(&preserved); err != nil || !preserved {
+		t.Fatalf("discard failed to restore only the original cover: %v", err)
+	}
+	exec(`UPDATE developer_projects SET assets=assets-'screen1'-'screen3' WHERE game=$1`, covers)
+	hasChanges(covers, false)
+	exec(`UPDATE developer_projects SET assets=assets||'{"screen1":"one","screen2":"replaced"}' WHERE game=$1`, covers)
+	hasChanges(covers, true)
 	first := "first-release-genre"
 	exec(`INSERT INTO developer_projects(game,owner_id,title_en,title,assets)
 	 VALUES($1,$2,'First','','{"screen1":"one","screen2":"two"}')`, first, owner)

@@ -1,6 +1,7 @@
 import {Actions} from './actions'
 import {Dropdown} from './dropdown'
 import {Developer} from './developer'
+import {followDeveloperLink,useDeveloperRoute} from './developer-navigation'
 import {DeveloperCLI} from './developer-cli'
 import {MyProfile,Social} from './social'
 import {Companion} from "./companion"
@@ -13,9 +14,11 @@ import './consoles.css'
 type Account = {nick: string; recovery?: string}
 const labels = {login:t('Sign in','Увійти'), register:t('Create an Arclet ID','Створити Arclet ID'), recover:t('Recover account','Відновити обліковий запис'), approve:t('Confirm code','Підтвердити код'), logout:t('Sign out','Вийти')}
 type Mode = keyof typeof labels
+class SignedOut extends Error {}
 async function request(op:Mode|'me', body:Record<string,string>={}):Promise<Account> {
   const res = await fetch('/api/v1/id/'+op, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)})
   if (!res.ok) {
+    if(op==='me'&&res.status===401)throw new SignedOut()
     if(res.status===409) throw Error(t('That username is already taken.','Це ім’я користувача вже зайняте.'))
     if(res.status===429) throw Error(t('Too many attempts. Try again in a minute.','Забагато спроб. Спробуйте за хвилину.'))
     if(res.status===401) throw Error(op==='approve'?t('The code is invalid or the session has expired.','Код недійсний або сеанс завершився.'):t('Check your username, password, and recovery code.','Перевірте ім’я користувача, пароль і код відновлення.'))
@@ -25,7 +28,6 @@ async function request(op:Mode|'me', body:Record<string,string>={}):Promise<Acco
 }
 
 const developer=location.pathname.startsWith('/developer/')
-const cli=location.pathname==='/developer/cli/'
 const profile=location.pathname==='/profile/'
 const social=location.pathname==='/social/'
 const shop=location.pathname==='/'
@@ -38,10 +40,14 @@ const consolesTitle=t('Consoles','Консолі')
 document.documentElement.lang=language
 document.title=shop?'Arclet Store':`${developer?developerTitle:profile?profileTitle:social?communityTitle:consolesTitle} · Arclet`
 function App(){
+  const route=useDeveloperRoute()
+  const path=route.split('?')[0]
+  const cli=path==='/developer/cli/'
   const dialog=useRef<HTMLDialogElement>(null)
   const [mode,setMode]=useState<Mode>('login')
   const [user,setUser]=useState<Account>()
-  const [busy,setBusy]=useState(true)
+  const [busy,setBusy]=useState(false)
+  const [session,setSession]=useState<'checking'|'ready'|'failed'>('checking')
   const [message,setMessage]=useState('')
   const [done,setDone]=useState(false)
   const signedIn=user&&!user.recovery
@@ -51,9 +57,17 @@ function App(){
     dialog.current?.querySelector('form')?.reset()
     dialog.current?.showModal()
   }
-  useEffect(()=>{
-    request('me').then(account=>{setUser(account);change('approve')}).catch(()=>{}).finally(()=>setBusy(false))
-  },[])
+  async function checkSession(){
+    setSession('checking')
+    try{
+      setUser(await request('me'))
+      change('approve')
+      setSession('ready')
+    }catch(error){
+      setSession(error instanceof SignedOut?'ready':'failed')
+    }
+  }
+  useEffect(()=>{void checkSession()},[])
   useEffect(()=>{
     if(!developer&&!shop&&!social&&!profile&&game&&user&&!user.recovery)location.replace(back)
   },[user])
@@ -87,13 +101,18 @@ function App(){
         <a href="/developer/" aria-current={developer?'page':undefined}>{developerTitle}</a>
         <Dropdown label={t('Website language','Мова сайту')} align="end" value={language} onChange={setLanguage}
          options={[{value:'en',label:'English',lang:'en'},{value:'uk',label:'Українська',lang:'uk'}]}/>
-        {user?<button className="link" disabled={busy} onClick={()=>submit('logout')}>{labels.logout}</button>:<a href="/id/">{labels.login}</a>}
+        {user?<button className="link" disabled={busy} onClick={()=>submit('logout')}>{labels.logout}</button>:session==='ready'&&<a href="/id/">{labels.login}</a>}
        </Actions>
     </header>
-    {(developer||social||profile)&&user&&!user.recovery?<div className="profile-page">
+    {!shop&&session==='checking'?<p role="status">{t('Loading…','Завантаження…')}</p>:
+     !shop&&session==='failed'?<div className="identity"><section>
+       <p role="alert">{t('Could not check your session.','Не вдалося перевірити сеанс.')}</p>
+       <button onClick={()=>void checkSession()}>{t('Retry','Повторити')}</button>
+     </section></div>:
+     (developer||social||profile)&&user&&!user.recovery?<div className="profile-page" onClick={developer?followDeveloperLink:undefined}>
        {developer&&<div className="profile-heading"><h1>{developerTitle}</h1></div>}
       {message&&<p role="alert">{message}</p>}
-      {cli?<DeveloperCLI key={user.nick} nick={user.nick}/>:developer?<Developer key={user.nick}/>:profile?<MyProfile key={user.nick} me={user.nick}/>:<Social key={user.nick} me={user.nick}/>}
+      {cli?<DeveloperCLI key={user.nick} nick={user.nick}/>:developer?<Developer key={user.nick+":"+path}/>:profile?<MyProfile key={user.nick} me={user.nick}/>:<Social key={user.nick} me={user.nick}/>}
     </div>:shop?<>{message&&<p role="alert">{message}</p>}<Companion key={user?.nick} nick={user?.nick} shop/></>:signedIn?<>
       {message&&<p className="console-error" role="alert">{message}</p>}
       <Companion key={user.nick} nick={user.nick} link={openLinkDialog}/>

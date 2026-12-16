@@ -24,10 +24,23 @@ const listingBaselineJoin = ` LEFT JOIN LATERAL (
  ORDER BY s.id DESC LIMIT 1
 ) baseline ON true `
 
+// A listing may omit the gallery to inherit it. A full build resets the
+// inheritance chain. Compare the ordered images, not gaps in slot numbers.
+const listingGalleryJoin = ` LEFT JOIN LATERAL (
+ SELECT s.assets FROM developer_submissions s WHERE s.project=p.game
+  AND (s.status='published' OR s.listing_only AND s.status='approved')
+  AND (NOT s.listing_only OR s.assets ?| ARRAY['screen1','screen2','screen3','screen4','screen5','screen6'])
+ ORDER BY s.id DESC LIMIT 1
+) gallery ON true CROSS JOIN LATERAL (
+ SELECT (SELECT jsonb_agg(value ORDER BY key) FROM jsonb_each(p.assets) WHERE key ~ '^screen[1-6]$') AS saved,
+   coalesce((SELECT jsonb_agg(value ORDER BY key) FROM jsonb_each(gallery.assets) WHERE key ~ '^screen[1-6]$'),
+     CASE WHEN gallery.assets IS NULL THEN legacy->'screenshots' END) AS accepted
+) shots `
+
 // Resolve the same language fallbacks as Store, not raw database columns.
 // Operator-imported projects can have just a title. Keep their inherited
 // descriptions on the first media-only submission instead of publishing blanks.
-const listingDiffJoin = ` CROSS JOIN LATERAL (
+const listingDiffJoin = listingGalleryJoin + ` CROSS JOIN LATERAL (
  SELECT p.description='' AND p.description_en='' AND
    (baseline.id IS NULL OR (baseline.description,baseline.description_en)=(legacy->>'uk',legacy->>'en'))
    AND jsonb_typeof(legacy)='object' AS inherit_copy
@@ -49,21 +62,41 @@ const listingDiffJoin = ` CROSS JOIN LATERAL (
    CASE WHEN p.assets->>'icon' IS DISTINCT FROM baseline.assets->>'icon'
     OR NOT (p.assets ? 'icon') AND ('icon'=ANY(p.listing_removed_assets)) <>
        coalesce('icon'=ANY(baseline.removed_assets),false) THEN 'icon' END,
-   CASE WHEN p.assets-'cover'-'icon'<>'{}'::jsonb AND
-     p.assets-'cover'-'icon' IS DISTINCT FROM baseline.assets-'cover'-'icon' THEN 'screenshots' END
+   CASE WHEN shots.saved IS NOT NULL AND shots.saved IS DISTINCT FROM shots.accepted THEN 'screenshots' END
  ],NULL) AS changes
 ) diff `
 
 const listingHasChanges = `(baseline.id IS NOT NULL OR jsonb_typeof(legacy)='object') AND cardinality(diff.changes)>0`
 
 // These two bundled releases originally shipped without a Network submission
-// or uploaded media. Once either goes through review we use its DB snapshot.
+// or uploaded media. The ordered filenames below are SHA-512s of the original
+// Arclet-Store/screenshots/<game>/screen*.png, copied verbatim by publish.py.
+// Only use them until an accepted gallery or a full build supersedes them.
 func legacyListingBaseline(game string) string {
 	switch game {
 	case "ardubreakout":
-		return `{"name":"ArduBreakout","genre":"arcade","en":"Break every brick with the ball and the paddle. High scores are kept.","uk":"Розбий усі цеглинки м'ячем і ракеткою. Рекорди зберігаються."}`
+		return `{
+  "name": "ArduBreakout",
+  "genre": "arcade",
+  "en": "Break every brick with the ball and the paddle. High scores are kept.",
+  "uk": "Розбий усі цеглинки м'ячем і ракеткою. Рекорди зберігаються.",
+  "screenshots": [
+    "8bc08340ae40ed30c06027ad8c6689b0318a4c640403fef90519ea6fa244c2f412b364cd3cad693a80eae1c67d217ff3a73e2121f28dcdb7171402f9d7c162a1.png",
+    "395d6f0f46f36361dc92c6f094daef5d2703090907ce4a3850270a86ab548cddf67d5fc2c66664d8bbdc734911f6445ea2a49c00cde43c637d1fdc9c623bf1bb.png"
+  ]
+}`
 	case "arduventure":
-		return `{"name":"Arduventure","genre":"rpg","en":"Free, unofficial native Arclet port of the complete Arduventure 1.0.1 action RPG by TEAM a.r.g. Explore the world, talk to its people, fight monsters, find items and level up.","uk":"Безкоштовний неофіційний порт повної рольової пригоди Arduventure 1.0.1 від TEAM a.r.g. для Arclet. Досліджуй світ, спілкуйся з його мешканцями, бийся з монстрами, знаходь предмети й підвищуй рівень."}`
+		return `{
+  "name": "Arduventure",
+  "genre": "rpg",
+  "en": "Free, unofficial native Arclet port of the complete Arduventure 1.0.1 action RPG by TEAM a.r.g. Explore the world, talk to its people, fight monsters, find items and level up.",
+  "uk": "Безкоштовний неофіційний порт повної рольової пригоди Arduventure 1.0.1 від TEAM a.r.g. для Arclet. Досліджуй світ, спілкуйся з його мешканцями, бийся з монстрами, знаходь предмети й підвищуй рівень.",
+  "screenshots": [
+    "847c6e822d3d74503dd3ac4cff0649f004b34137ec9b0264005f0327f1985cd988aa4a40e2f8283883011175d30bb93d84880fa87c9d863f9f91df72d8d8ad3c.png",
+    "011d6c35b074668cd4983f59c850fa9ca72befd6f5bb3feb356ae1dbc3cf72ee8f4f326abb770c09fbe8380f5e4bf2ef61e9f43df92bd394f38213af4ed56602.png",
+    "1ffbcc16fdbbaca612278dff944a5d26ade41ca88e10aeb9ab98cc8fcedab3ba8890f669843a3adc3c177d73f8d48b192beae8f4d627abff12fd38615709bc09.png"
+  ]
+}`
 	default:
 		return "null"
 	}
@@ -117,8 +150,11 @@ func developerProject(ctx context.Context, tx *sql.Tx, uid int64, in request, ou
 		 'testers',CASE WHEN owner_id=$2 THEN COALESCE((SELECT json_agg(a.nick ORDER BY a.nick)
 		   FROM developer_testers t JOIN accounts a ON a.id=t.account_id WHERE t.project=p.game),'[]') ELSE '[]' END,
 		 'builds',COALESCE((SELECT json_agg(b ORDER BY b.created_at DESC) FROM
-		   (SELECT sha512,version,bytes,architectures,policy,created_at,original_release
-		    FROM developer_builds WHERE project=$1) b),'[]'),
+		   (SELECT sha512,version,bytes,architectures,policy,created_at,original_release,
+		      original_release OR EXISTS(SELECT FROM developer_submissions released
+		        WHERE released.project=build.project AND released.sha512=build.sha512
+		        AND NOT released.listing_only AND released.status='published') AS published
+		    FROM developer_builds build WHERE project=$1) b),'[]'),
 		 'submissions',CASE WHEN owner_id=$2 THEN COALESCE((SELECT json_agg(s ORDER BY s.id DESC) FROM
 		   (SELECT s.id,s.sha512,s.listing_only,s.status,s.comment,s.dispatch_at,s.workflow_run,s.workflow_failed,CASE WHEN strpos(b.architectures,'WASM')>0 THEN
 		    EXISTS(SELECT FROM match_modules WHERE game=s.project AND version=b.version) END AS wasm_registered
@@ -209,6 +245,29 @@ func developerProject(ctx context.Context, tx *sql.Tx, uid int64, in request, ou
 		}
 		_, err = tx.ExecContext(ctx, `UPDATE developer_projects SET services_revision=services_revision+1,assets=assets || $2::jsonb,updated_at=now() WHERE game=$1`, in.Game, reordered)
 		return err
+	case "discardCover":
+		// Restore only the cover from the accepted snapshot, never the entire
+		// listing. A missing cover on a bundled game inherits the Store art.
+		// An accepted removal is different: preserve its explicit marker.
+		var game string
+		err = tx.QueryRowContext(ctx, `WITH accepted AS (
+		  SELECT p.game,baseline.assets->'cover' AS cover,
+		    coalesce('cover'=ANY(baseline.removed_assets),false) AS removed
+		  FROM developer_projects p `+listingBaselineJoin+` WHERE p.game=$1 AND p.owner_id=$2
+		)
+		UPDATE developer_projects p SET services_revision=p.services_revision+1,updated_at=now(),
+		 assets=CASE WHEN a.cover IS NULL THEN p.assets-'cover'
+		              ELSE jsonb_set(p.assets,'{cover}',a.cover) END,
+		 listing_removed_assets=CASE WHEN a.cover IS NULL AND a.removed
+		   THEN array_append(array_remove(p.listing_removed_assets,'cover'),'cover')
+		   ELSE array_remove(p.listing_removed_assets,'cover') END
+		FROM accepted a WHERE p.game=a.game AND p.owner_id=$2 AND p.services_revision=$3
+		 AND (p.assets->'cover' IS DISTINCT FROM a.cover OR
+		     ('cover'=ANY(p.listing_removed_assets)) <> (a.cover IS NULL AND a.removed))
+		RETURNING p.game`, in.Game, uid, in.Cursor).Scan(&game)
+		if err == sql.ErrNoRows {
+			return errConflict
+		}
 	case "removeAsset":
 		if !assetSlot.MatchString(in.Code) {
 			return errConflict

@@ -111,7 +111,10 @@ In **Store listing**, use the pencils to edit the title and description in
 each language. Click or drop a file onto the cover or a screenshot to replace
 it. Drag the screenshot handles, or focus a screenshot and press Alt + Left
 or Alt + Right, to change the order. A pending cover change shows the published
-cover separately until the new listing goes live.
+cover separately until the new listing goes live. The × on a draft cover discards
+only that replacement. Removing the published cover requires confirmation and
+can be undone before review, including after reloading. Cancel or Escape reverts
+an individual text field; opening the pencil editor never saves a change.
 
 Choose and save one Store category in the listing before submitting either a
 build review or a listing-only review. Category is part of the frozen review
