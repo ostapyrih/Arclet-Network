@@ -1,6 +1,6 @@
 # Arclet Network
 
-[Web Store](https://arclet.ostapyrih.com/store/) · [My consoles](https://arclet.ostapyrih.com/id/) · [Developer Console](https://arclet.ostapyrih.com/developer/) · [Arclet OS & SDK](https://github.com/ostapyrih/Arclet) · [Catalog publisher](https://github.com/ostapyrih/Arclet-Store)
+[Website](https://arclet.ostapyrih.com/) · [Web Store](https://arclet.ostapyrih.com/store/) · [My consoles](https://arclet.ostapyrih.com/id/) · [Developer Console](https://arclet.ostapyrih.com/developer/) · [Arclet OS](https://github.com/ostapyrih/Arclet) · [Developer docs](https://ostapyrih.github.io/Arclet-Docs/) · [Catalog publisher](https://github.com/ostapyrih/Arclet-Store)
 
 Arclet Network is the **Go API and React web app** for Arclet ESP32 handhelds.
 Players can pair a console, queue a game from the browser and play online.
@@ -33,7 +33,8 @@ MATCH_BIND=127.0.0.1 ./deploy.sh
 curl -fsS http://127.0.0.1:8787/api/v1/status
 ```
 
-Look for `{"protocol":1,"ready":true}`, then open [the local Store](http://127.0.0.1:8787/).
+Look for `{"protocol":1,"ready":true}`, then open [the local homepage](http://127.0.0.1:8787/)
+or [the local Store](http://127.0.0.1:8787/store/).
 The [deployment script](deploy.sh) creates `.env` only if absent, builds the
 web app, runs the Go tests, starts PostgreSQL, applies migrations and checks
 API readiness. The [Compose stack](compose.yaml) defaults to production mode.
@@ -72,7 +73,7 @@ request bodies and cookies, but never log them or authorization data. Keep
 the database and API ports private. For public matches, expose UDP 8788
 separately and configure [MATCH_HOST](docs/matches.md) if needed.
 
-Verify that `/` serves the Store, `/id/` manages consoles, `/profile/` opens the account profile and `/social/` opens
+Verify that `/` serves the homepage, `/store/` the Store, `/id/` manages consoles, `/profile/` opens the account profile and `/social/` opens
 friends, `/developer/` loads and the proxy forwards POST requests under
 `/api/v1/id/`. Check readiness on your domain, for example:
 
