@@ -1,5 +1,7 @@
 """After web/npm run build: offline Chromium test using the real /id/ SPA and fixture API."""
+import base64
 import os
+from catalog_browser_fixture import base as store_base, fulfill_v1, v1_documents
 from pathlib import Path
 from urllib.parse import urlparse
 from playwright.sync_api import sync_playwright, expect
@@ -18,12 +20,20 @@ devices = [owner, player]
 writes = []
 failed = False
 signed_in = True
+catalog_status = 200
+catalog_reads = []
+icon = base64.b64encode(bytes([3])*256).decode()
+catalog = v1_documents(dict(games=[dict(id='microcity', version='1.1.0', icon_base64=icon),
+                                   dict(id='arduventure', version='1.0.2', icon_base64=icon)]))
 
 
 def handle(route):
     req = route.request
     url = urlparse(req.url)
     path = url.path
+    if req.url.startswith(store_base):
+        catalog_reads.append(path)
+        return fulfill_v1(route, catalog, catalog_status)
     if url.hostname != 'arclet.test':
         return route.abort()
     if path in ('/id/', '/', '/store/'):
@@ -69,6 +79,11 @@ with sync_playwright() as pw:
     expect(p.locator('.hero h2')).to_have_text(owner['name'])
     expect(p.locator('.queueRow').first).to_contain_text('Tiny Dungeon')
     expect(p.locator('.game .gdesc')).to_have_text(['Версія 1.1.0','Версія 0.1.1','Версія 1.0.2'])
+    expect(p.locator('.library .gameIcon svg.game-icon')).to_have_count(2)
+    expect(p.locator('.library .game').filter(has_text='ArduBreakout').locator('.gameIcon')).to_have_text('AB')
+    assert len(catalog_reads)==2 and not any('/games/' in path for path in catalog_reads), catalog_reads
+    for glyph in p.locator('.library .game-icon').all():
+        assert glyph.evaluate("svg=>svg.clientWidth===30 && svg.clientHeight===30 && getComputedStyle(svg.parentElement).overflow==='hidden'")
     expect(p.locator('.game-upload')).not_to_be_visible()
     fit(1240)
     snapshot('desktop')
@@ -173,6 +188,12 @@ with sync_playwright() as pw:
     expect(p.locator('.hero h2')).to_have_text(owner['name'])
     expect(serial_copy).to_have_count(0)
     owner['serial']=real_serial
+    catalog_status = 503
+    catalog_reads.clear()
+    p.reload()
+    expect(p.locator('.library .game')).to_have_count(3)
+    expect(p.locator('.library .game').filter(has_text='MicroCity').locator('.gameIcon')).to_have_text('MC')
+    expect(p.locator('.library .game-icon')).to_have_count(0)
     failed = True
     p.reload()
     expect(button('Спробувати знову')).to_be_visible()
