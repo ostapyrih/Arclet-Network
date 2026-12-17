@@ -164,7 +164,7 @@ func inspectNewBuildUploadContext(ctx context.Context, game string, blob []byte)
 	if pkg.compatibility == nil {
 		return pkg, missingCompatibility
 	}
-	if pkg.compatibility.SDKVersion != currentGameSDK {
+	if !acceptedGameSDK(pkg.compatibility.SDKVersion) {
 		return pkg, currentGameSDKRequired
 	}
 	if pkg.version == 0 {

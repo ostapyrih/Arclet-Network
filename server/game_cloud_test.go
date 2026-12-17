@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/sha512"
 	"database/sql"
 	"encoding/hex"
@@ -85,6 +86,11 @@ func verifyPrimaryGameCloud(t *testing.T, db *sql.DB) {
 		t.Fatal("migration provisioned the optional schema")
 	}
 	// Exercise upgrade of the already deployed two-realm schema.
+	fresh, e := db.Begin()
+	must(e)
+	_, e = fresh.Exec(string(schema))
+	must(e)
+	must(fresh.Rollback())
 	legacy := strings.ReplaceAll(string(schema), "environment IN ('development','testers','production')", "environment IN ('testers','production')")
 	legacy = strings.ReplaceAll(legacy, "\n OR (environment='development' AND review IS NULL AND job IS NULL AND sha512=private_sha512)", "")
 	legacy = strings.ReplaceAll(legacy, " owner_id bigint REFERENCES", " owner_id bigint NOT NULL REFERENCES")
@@ -98,6 +104,20 @@ func verifyPrimaryGameCloud(t *testing.T, db *sql.DB) {
 		}
 	}
 	legacy = strings.Join(lines, "\n")
+	blockStart, blockEnd := strings.Index(legacy, "CREATE TABLE arclet_game_cloud.cd_local_blocks"), strings.Index(legacy, "CREATE TABLE arclet_game_cloud.game_leases")
+	legacy = legacy[:blockStart] + legacy[blockEnd:]
+	legacy = strings.ReplaceAll(legacy, " files_enabled boolean NOT NULL DEFAULT false,\n files_epoch bigint NOT NULL DEFAULT 0 CHECK(files_epoch>=0),\n", "")
+	legacy = strings.ReplaceAll(legacy, "session bytea NOT NULL REFERENCES public.sessions(digest) ON DELETE CASCADE,\n kind text NOT NULL DEFAULT 'database' CHECK(kind IN ('database','files')),\n PRIMARY KEY(session,kind),", "session bytea PRIMARY KEY REFERENCES public.sessions(digest) ON DELETE CASCADE,")
+	legacy = strings.ReplaceAll(legacy, "kind text NOT NULL CHECK(kind IN ('database','files'))", "kind text NOT NULL CHECK(kind='database')")
+	legacy = strings.ReplaceAll(legacy, " CONSTRAINT cd_files_need_rules CHECK (kind<>'files' OR access_rules IS NOT NULL),\n", "")
+	legacy = strings.ReplaceAll(legacy, "CHECK((kind='database' AND byte_limit=65536) OR (kind='files' AND byte_limit=4194304))", "CHECK(byte_limit=65536)")
+	payload, scope := strings.Index(legacy, " bytes integer NOT NULL,"), strings.Index(legacy, " CONSTRAINT cd_object_scope_key")
+	// The legacy fixture's primary key has no constraint name.
+	if scope < 0 {
+		scope = strings.Index(legacy, " PRIMARY KEY (environment,game,name,kind,owner_id,key)")
+	}
+	legacy = legacy[:payload] + " bytes integer NOT NULL CHECK(bytes BETWEEN 1 AND 4096),\n document jsonb NOT NULL CHECK(jsonb_typeof(document)='object'),\n sha256 bytea CHECK(sha256 IS NULL),\n" + legacy[scope:]
+
 	rulesMigration, e := os.ReadFile("../migrations/046_game_cloud_rules.sql")
 	must(e)
 	moduleMigration, e := os.ReadFile("../migrations/047_game_cloud_module_rpc.sql")
@@ -113,6 +133,12 @@ func verifyPrimaryGameCloud(t *testing.T, db *sql.DB) {
 	must(e)
 	_, e = tx.Exec(string(moduleMigration))
 	must(e)
+	for _, filename := range []string{"048_game_cloud_files_storage.sql", "049_game_cloud_files_leases.sql"} {
+		patch, e := os.ReadFile("../migrations/" + filename)
+		must(e)
+		_, e = tx.Exec(string(patch))
+		must(e)
+	}
 	must(tx.Commit())
 	t.Setenv("ARCLET_ENV", "production")
 	t.Setenv("ARCLET_ENABLE_GAME_CLOUD_DATA", "")
@@ -275,6 +301,7 @@ func verifyPrimaryGameCloud(t *testing.T, db *sql.DB) {
 		return modulePkg, nil
 	}
 
+	cfg.filesInspect = func(_ context.Context, r io.Reader) error { _, e := io.Copy(io.Discard, r); return e }
 	cfg.catalog = func(ctx context.Context, id string) (catalogGame, error) {
 		return verifiedAchievementCatalog(ctx, id, storeRoot, func(ctx context.Context, name string, limit int) ([]byte, error) {
 			raw, ok := docs[strings.TrimSuffix(name, ".sig")]
@@ -306,12 +333,17 @@ func verifyPrimaryGameCloud(t *testing.T, db *sql.DB) {
 		mux.Handle("POST /api/v1/developer/services/{game}", serviceSettings(db))
 	}
 
-	call := func(method, path, bearer, cookie string, body []byte, rev string, want int) ([]byte, http.Header) {
+	call := func(method, path, bearer, cookie string, body []byte, rev string, want int, binary ...bool) ([]byte, http.Header) {
 		t.Helper()
 		r, e := http.NewRequestWithContext(t.Context(), method, srv.URL+path, bytes.NewReader(body))
 		must(e)
 		if body != nil || rev != "" {
 			r.Header.Set("Content-Type", "application/json")
+		}
+		if len(binary) != 0 && method == http.MethodPut {
+			sum := sha256.Sum256(body)
+			r.Header.Set("Content-Type", "application/octet-stream")
+			r.Header.Set("Arclet-Sha256", hex.EncodeToString(sum[:]))
 		}
 		if bearer != "" {
 			r.Header.Set("Authorization", "Bearer "+bearer)
@@ -459,7 +491,7 @@ func verifyPrimaryGameCloud(t *testing.T, db *sql.DB) {
 	if !bytes.Contains(quota, []byte("quota_owner")) {
 		t.Fatal("wrong quota")
 	}
-	call("GET", "/api/v1/cloud-data/files/inventory/slot1", testLease, "", nil, "", 404)
+	call("GET", "/api/v1/cloud-data/files/inventory/slot1", testLease, "", nil, "", 403)
 	if data := control(ownerCookie, "testers", "status", "", 200); !bytes.Contains(data, []byte(`"items":8`)) || bytes.Contains(data, []byte("slot1")) {
 		t.Fatal("owner usage leaked raw state or missing")
 	}
@@ -543,6 +575,67 @@ func verifyPrimaryGameCloud(t *testing.T, db *sql.DB) {
 	if string(got) != `{"d": 3}` {
 		t.Fatal("Development readback mismatch")
 	}
+	t.Run("files-launch", func(t *testing.T) {
+		fileControl := func(cookie, realm, action, name string, rules json.RawMessage, want int) {
+			t.Helper()
+			in := gameCloudOwnerAction{Environment: realm, Kind: "files", Action: action, Name: name, Rules: rules}
+			if rules != nil {
+				shared, rev := false, int64(0)
+				in.Shared, in.RulesRevision = &shared, &rev
+			}
+			raw, e := json.Marshal(in)
+			must(e)
+			call("POST", "/api/v1/developer/cloud-data/"+game, "", cookie, raw, "", want)
+		}
+		fileV := v + 3
+		filePkg := compatibilityFixture(true, func(b []byte) {
+			clear(b[76:108])
+			copy(b[76:108], game)
+			le.PutUint32(b[36:], uint32(fileV))
+			le.PutUint32(b[56:], le.Uint32(b[56:])|cloudFilesFeatureBit)
+			le.PutUint16(b[332:], 7)
+			le.PutUint16(b[338:], 48)
+			le.PutUint16(b[344:], 48)
+			le.PutUint16(b[346:], 0)
+		})
+		fileInfo, e := inspectNewBuildUpload(game, filePkg)
+		must(e)
+		fileMeta, e := json.Marshal(fileInfo.compatibility)
+		must(e)
+		fileHash := fmt.Sprintf("%x", sha512.Sum512(filePkg))
+		exec(`INSERT INTO developer_builds(project,sha512,version,bytes,architectures,policy,original_release,compatibility)
+ VALUES($1,$2,$3,$4,'ESP32',0,false,$5)`, game, fileHash, fileV, len(filePkg), string(fileMeta))
+		fileLaunch := local
+		fileLaunch.Kind, fileLaunch.SHA512, fileLaunch.Version = "files", fileHash, &fileV
+		launch(fileLaunch, ownerSession, 403)
+		fileControl(testCookie, "development", "enable", "", nil, 403)
+		fileControl(ownerCookie, "development", "enable", "", nil, 200)
+		invalid := fileLaunch
+		invalid.SHA512, invalid.Version = local.SHA512, local.Version
+		launch(invalid, ownerSession, 403)
+		invalid.Kind = "blob"
+		launch(invalid, ownerSession, 400)
+		fileRules := json.RawMessage(`{"version":1,"read":"isOwner","create":"isOwner","update":"isOwner","delete":"isOwner","validate":{"file":{"maxBytes":16,"contentTypes":["text/plain"]}}}`)
+		fileControl(ownerCookie, "development", "apply-rules", "uploads", fileRules, 200)
+		path := gameCloudFilesPath + "uploads/primary"
+		fileLease := launch(fileLaunch, ownerSession, 200)
+		call("GET", key, devLease, "", nil, "", 200)
+		call("GET", key, fileLease, "", nil, "", 403)
+		call("GET", path, devLease, "", nil, "", 403)
+		call("PUT", path, fileLease, "", []byte("hello"), "0", 204, true)
+		v, _ := call("GET", path, fileLease, "", nil, "", 200)
+		if string(v) != "hello" {
+			t.Fatalf("Files readback = %q", v)
+		}
+		fileControl(ownerCookie, "testers", "enable", "", nil, 200)
+		fileControl(ownerCookie, "development", "disable", "", nil, 200)
+		call("GET", path, fileLease, "", nil, "", 403)
+		fileControl(ownerCookie, "development", "enable", "", nil, 200)
+		call("GET", path, fileLease, "", nil, "", 403)
+		call("GET", path, launch(fileLaunch, ownerSession, 200), "", nil, "", 200)
+		call("GET", key, devLease, "", nil, "", 200)
+	})
+
 	badLocal := local
 	badLocal.Device = device
 	launch(badLocal, session, 403)
@@ -615,6 +708,7 @@ func verifyPrimaryGameCloud(t *testing.T, db *sql.DB) {
 	if snapshot() != persisted {
 		t.Fatal("generic service modified canary data")
 	}
+	t.Run("files-storage", func(t *testing.T) { verifyPrimaryFilesStorage(t, db, game) })
 	t.Log("same primary: owner config, actual Testers queue + device claim, signed Store catalog/variant launch, owner Development grants, readbacks and three-realm isolation, CAS, expired/removed permissions")
 }
 

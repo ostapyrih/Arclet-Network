@@ -25,7 +25,7 @@ type buildCompatibility struct {
 }
 
 var compatButtons = []string{"up", "down", "left", "right", "a", "b", "x", "y", "l1", "r1", "l2", "r2", "start", "select", "l3", "r3"}
-var compatFeatures = []string{"audio", "net", "sd", "rumble", "local", "match", "server", "world", "sessions", "cloud-database"}
+var compatFeatures = []string{"audio", "net", "sd", "rumble", "local", "match", "server", "world", "sessions", "cloud-database", "cloud-files"}
 var compatDisplays = []string{"mono", "color"}
 
 func maskNames(mask uint32, names []string) []string {
@@ -52,9 +52,14 @@ func (e buildCompatibilityError) Error() string {
 }
 
 const currentGameSDK = "0.1.6"
+const cloudFilesSDK = "0.1.7"
+const cloudFilesFeatureBit = uint32(1 << 10)
+const cloudFilesOSFloor = uint64(1<<16 | 48)
 const cloudDatabaseFeatureBit = uint32(1 << 9)
 const cloudDatabaseOSFloor = uint64(1<<16 | 43)
-const currentGameSDKRequired buildCompatibilityError = "New uploads and build releases require Arclet SDK " + currentGameSDK + "."
+const currentGameSDKRequired buildCompatibilityError = "New uploads and build releases require Arclet SDK " + currentGameSDK + " or " + cloudFilesSDK + "."
+
+func acceptedGameSDK(sdk string) bool { return sdk == currentGameSDK || sdk == cloudFilesSDK }
 
 const missingCompatibility buildCompatibilityError = "Missing build compatibility metadata (minimum OS, SDK version, and capabilities)."
 
@@ -67,6 +72,7 @@ var supportedBuildSDK = map[string]struct {
 	"0.1.2":        {1<<16 | 36, 1 << 16}, // Read-only validation of retained, digest-addressed packages.
 	"0.1.3":        {1<<16 | 36, 1 << 16}, // Already-published artifacts remain readable, not uploadable.
 	currentGameSDK: {1<<16 | 36, 1 << 16},
+	cloudFilesSDK:  {1<<16 | 36, 1 << 16},
 }
 
 func readBuildCompatibility(blob []byte, end int, manifest []byte, abi uint32) (*buildCompatibility, error) {
@@ -106,13 +112,16 @@ func readBuildCompatibility(blob []byte, end int, manifest []byte, abi uint32) (
 	aReq, aUse := manifest[14], manifest[15]
 	bReq, bUse := le.Uint32(manifest[16:]), le.Uint32(manifest[20:])
 	fReq, fUse := le.Uint32(manifest[24:]), le.Uint32(manifest[28:])
-	if fUse&cloudDatabaseFeatureBit != 0 && (sdk != currentGameSDK || floorInt < cloudDatabaseOSFloor) {
+	if fUse&cloudDatabaseFeatureBit != 0 && ((sdk != currentGameSDK && sdk != cloudFilesSDK) || floorInt < cloudDatabaseOSFloor) {
 		return nil, buildCompatibilityError("Cloud Data Database requires SDK 0.1.6 and an Arclet OS compatibility floor of at least 0.1.43.")
 	}
-	if mode == 0 || mode&^3 != 0 || aReq != 0 && aReq != 2 && aReq != 4 || bReq&^0xffff != 0 || fReq&^0x3ff != 0 {
+	if fUse&cloudFilesFeatureBit != 0 && (sdk != cloudFilesSDK || floorInt < cloudFilesOSFloor) {
+		return nil, buildCompatibilityError("Cloud Data Files requires SDK 0.1.7 and an Arclet OS compatibility floor of at least 0.1.48.")
+	}
+	if mode == 0 || mode&^3 != 0 || aReq != 0 && aReq != 2 && aReq != 4 || bReq&^0xffff != 0 || fReq&^0x7ff != 0 {
 		return nil, buildCompatibilityError("Invalid required capabilities (display, axes, buttons or features).")
 	}
-	if aUse < aReq || aUse != 0 && aUse != 2 && aUse != 4 || bUse&^0xffff != 0 || fUse&^0x3ff != 0 || bReq&^bUse != 0 || fReq&^fUse != 0 {
+	if aUse < aReq || aUse != 0 && aUse != 2 && aUse != 4 || bUse&^0xffff != 0 || fUse&^0x7ff != 0 || bReq&^bUse != 0 || fReq&^fUse != 0 {
 		return nil, buildCompatibilityError("Invalid optional capabilities (axes, buttons or features).")
 	}
 	sum := sha256.Sum256(blob[:end+28])

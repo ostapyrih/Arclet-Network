@@ -48,10 +48,14 @@ func NewLocalAPI(db *sql.DB, env string, verify VerifyLaunch, inspect Inspect) (
 // NewGameDatabaseAPI accepts only the three first-party game realms. A single
 // validated lease selects one realm; a request cannot select or override it.
 func NewGameDatabaseAPI(db *sql.DB, verify VerifyLaunch) (http.Handler, error) {
+	return NewGameCloudAPI(db, verify, nil)
+}
+
+func NewGameCloudAPI(db *sql.DB, verify VerifyLaunch, inspect Inspect) (http.Handler, error) {
 	if db == nil || verify == nil {
 		return nil, ErrDenied
 	}
-	return &localAPI{db: db, verify: verify, gameDatabase: true, requests: make(chan struct{}, 16)}, nil
+	return &localAPI{db: db, verify: verify, gameDatabase: true, inspect: inspect, requests: make(chan struct{}, 16), uploads: make(chan struct{}, 4)}, nil
 }
 
 // Per-request binding: shared limits, but no shared mutable user identity.
@@ -64,7 +68,7 @@ func (api *localAPI) bind(ctx context.Context, token string, kind Kind) (*Store,
 		return nil, Scope{}, ErrDenied
 	}
 	if api.gameDatabase {
-		if kind != Database || lease.CanFiles ||
+		if !(kind == Database && lease.CanDatabase || kind == Files && lease.CanFiles) ||
 			!((lease.Environment == "development" && lease.Channel == "developer") || (lease.Environment == "testers" && lease.Channel == "test") || (lease.Environment == "production" && lease.Channel == "store")) {
 			return nil, Scope{}, ErrDenied
 		}

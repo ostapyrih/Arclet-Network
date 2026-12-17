@@ -1,4 +1,4 @@
--- Opt-in same-server game Database only; not an automatic migration.
+-- Opt-in same-server game Database and Files; not an automatic migration.
 -- Apply once to the Arclet primary in one transaction after verified backup.
 DO $guard$
 BEGIN
@@ -17,12 +17,14 @@ CREATE TABLE arclet_game_cloud.game_access (
  game text NOT NULL REFERENCES public.developer_projects(game),
  enabled boolean NOT NULL DEFAULT false,
  epoch bigint NOT NULL DEFAULT 0 CHECK(epoch>=0),
+ files_enabled boolean NOT NULL DEFAULT false,
+ files_epoch bigint NOT NULL DEFAULT 0 CHECK(files_epoch>=0),
  PRIMARY KEY(environment,game)
 );
 CREATE TABLE arclet_game_cloud.cd_collections (
  environment text NOT NULL, game text NOT NULL,
  name text NOT NULL CHECK(name ~ '^[A-Za-z0-9_-]{1,48}$'),
- kind text NOT NULL CHECK(kind='database'),
+ kind text NOT NULL CHECK(kind IN ('database','files')),
  schema_version integer NOT NULL CHECK(schema_version=1),
  read_acl text NOT NULL DEFAULT 'owner' CHECK(read_acl='owner'),
  write_acl text NOT NULL DEFAULT 'owner' CHECK(write_acl='owner'),
@@ -30,9 +32,10 @@ CREATE TABLE arclet_game_cloud.cd_collections (
  access_rules jsonb,
  rules_revision bigint NOT NULL DEFAULT 0 CHECK (rules_revision >= 0),
  CONSTRAINT cd_rules_shape CHECK (access_rules IS NULL OR (jsonb_typeof(access_rules)='object' AND octet_length(access_rules::text)<=8192)),
+ CONSTRAINT cd_files_need_rules CHECK (kind<>'files' OR access_rules IS NOT NULL),
  CONSTRAINT cd_shared_needs_rules CHECK (NOT shared OR access_rules IS NOT NULL),
  owner_limit integer NOT NULL CHECK(owner_limit=8),
- byte_limit bigint NOT NULL CHECK(byte_limit=65536),
+ byte_limit bigint NOT NULL CHECK((kind='database' AND byte_limit=65536) OR (kind='files' AND byte_limit=4194304)),
  item_limit integer NOT NULL CHECK(item_limit=64),
  FOREIGN KEY(environment,game) REFERENCES arclet_game_cloud.game_access,
  PRIMARY KEY(environment,game,name,kind)
@@ -43,15 +46,28 @@ CREATE TABLE arclet_game_cloud.cd_objects (
  key text NOT NULL CHECK(key ~ '^[A-Za-z0-9_-]{1,48}$'),
  schema_version integer NOT NULL CHECK(schema_version=1),
  revision bigint GENERATED ALWAYS AS IDENTITY UNIQUE,
- bytes integer NOT NULL CHECK(bytes BETWEEN 1 AND 4096),
- document jsonb NOT NULL CHECK(jsonb_typeof(document)='object'),
- sha256 bytea CHECK(sha256 IS NULL),
+ bytes integer NOT NULL,
+ document jsonb,
+ sha256 bytea,
+ CONSTRAINT cd_objects_kind_payload CHECK
+    ((kind='database' AND bytes BETWEEN 1 AND 4096 AND document IS NOT NULL
+      AND jsonb_typeof(document)='object' AND sha256 IS NULL)
+    OR (kind='files' AND bytes BETWEEN 1 AND 1048576 AND document IS NULL
+      AND sha256 IS NOT NULL AND octet_length(sha256)=32)),
  CONSTRAINT cd_object_scope_key UNIQUE NULLS NOT DISTINCT (environment,game,name,kind,owner_id,key),
  FOREIGN KEY(environment,game,name,kind) REFERENCES arclet_game_cloud.cd_collections
 );
+CREATE TABLE arclet_game_cloud.cd_local_blocks (
+ revision bigint NOT NULL REFERENCES arclet_game_cloud.cd_objects(revision) ON DELETE CASCADE,
+ ordinal smallint NOT NULL CHECK(ordinal BETWEEN 0 AND 63),
+ payload bytea NOT NULL CHECK(octet_length(payload) BETWEEN 1 AND 16384),
+ PRIMARY KEY(revision,ordinal)
+);
 CREATE TABLE arclet_game_cloud.game_leases (
  lease bytea NOT NULL UNIQUE CHECK(length(lease)=32),
- session bytea PRIMARY KEY REFERENCES public.sessions(digest) ON DELETE CASCADE,
+ session bytea NOT NULL REFERENCES public.sessions(digest) ON DELETE CASCADE,
+ kind text NOT NULL DEFAULT 'database' CHECK(kind IN ('database','files')),
+ PRIMARY KEY(session,kind),
  environment text NOT NULL, game text NOT NULL,
  epoch bigint NOT NULL CHECK(epoch>=0),
  version integer NOT NULL CHECK(version BETWEEN 1 AND 16777215),

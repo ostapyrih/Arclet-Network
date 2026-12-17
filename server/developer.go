@@ -112,7 +112,7 @@ func requireCurrentBuildSDK(ctx context.Context, tx *sql.Tx, query string, args 
 	if err != nil {
 		return err
 	}
-	if !pin.Valid || pin.String != currentGameSDK {
+	if !pin.Valid || !acceptedGameSDK(pin.String) {
 		return currentGameSDKRequired
 	}
 	return nil

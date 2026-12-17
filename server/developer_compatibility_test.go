@@ -148,7 +148,7 @@ func TestGameSDK013UploadCompatibility(t *testing.T) {
 		{"latest payload", "", 6, 1, 36},
 		{"mismatched ABI", "ABI does not match", 6, 2, 36},
 		{"unverified floor", "compatibility floor is too low", 6, 1, 35},
-		{"unknown game SDK", "Unsupported pinned SDK version", 7, 1, 36},
+		{"unknown game SDK", "Unsupported pinned SDK version", 8, 1, 36},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			b := compatibilityFixture(true, func(b []byte) {

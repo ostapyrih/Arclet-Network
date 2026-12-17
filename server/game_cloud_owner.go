@@ -17,6 +17,7 @@ var gameCloudCollectionQuota = errors.New("Game Cloud Data collection quota")
 var gameCloudRulesInvalid = errors.New("invalid or oversized Cloud Data rules")
 
 type gameCloudOwnerAction struct {
+	Kind          string          `json:"kind,omitempty"`
 	Environment   string          `json:"environment"`
 	Action        string          `json:"action"`
 	Name          string          `json:"name,omitempty"`
@@ -26,10 +27,12 @@ type gameCloudOwnerAction struct {
 	cli           bool
 }
 type gameCloudOwnerView struct {
+	Kind            string          `json:"kind,omitempty"`
 	Game            string          `json:"game"`
 	Environment     string          `json:"environment"`
 	Enabled         bool            `json:"enabled"`
 	CollectionLimit int             `json:"collectionLimit"`
+	FilesAvailable  bool            `json:"filesAvailable,omitempty"`
 	Collections     json.RawMessage `json:"collections"`
 }
 
@@ -67,16 +70,21 @@ func (cfg gameCloudConfig) ownerHTTP(w http.ResponseWriter, r *http.Request) {
 		gameCloudError(w, 400, "invalid")
 		return
 	}
+	in.Kind = gameCloudKind(in.Kind)
+	if in.Kind != "database" && (in.Kind != "files" || cfg.filesInspect == nil) {
+		gameCloudError(w, 403, "denied")
+		return
+	}
 	in.cli = cli
 	valid := false
 	switch in.Action {
 	case "status", "enable", "disable":
 		valid = in.Name == "" && len(in.Rules) == 0 && in.Shared == nil && in.RulesRevision == nil && (!cli || in.Action == "status")
 	case "create":
-		valid = !cli && cloudCollectionName.MatchString(in.Name) && len(in.Rules) == 0 && in.Shared == nil && in.RulesRevision == nil
+		valid = in.Kind == "database" && !cli && cloudCollectionName.MatchString(in.Name) && len(in.Rules) == 0 && in.Shared == nil && in.RulesRevision == nil
 	case "validate-rules", "apply-rules":
 		rules, err := clouddata.CompileRules(in.Rules)
-		valid = err == nil && rules.Supports(clouddata.Database) && cloudCollectionName.MatchString(in.Name) && in.Shared != nil &&
+		valid = err == nil && rules.Supports(clouddata.Kind(in.Kind)) && cloudCollectionName.MatchString(in.Name) && in.Shared != nil &&
 			in.RulesRevision != nil && *in.RulesRevision >= 0
 	}
 	if !valid {
@@ -85,7 +93,10 @@ func (cfg gameCloudConfig) ownerHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
-	out := gameCloudOwnerView{Game: game, Environment: in.Environment, CollectionLimit: gameCloudCollections}
+	out := gameCloudOwnerView{Game: game, Environment: in.Environment, CollectionLimit: gameCloudCollections, FilesAvailable: cfg.filesInspect != nil}
+	if in.Kind == "files" {
+		out.Kind = in.Kind
+	}
 	tx, e := cfg.db.BeginTx(ctx, nil)
 	if e != nil {
 		cloudLaunchFailure(w, e)
@@ -109,6 +120,10 @@ func (cfg gameCloudConfig) ownerHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 func gameCloudOwnerRun(ctx context.Context, tx *sql.Tx, session []byte, in gameCloudOwnerAction, out *gameCloudOwnerView) error {
+	kind := gameCloudKind(in.Kind)
+	if kind != "database" && kind != "files" {
+		return errDenied
+	}
 	var owner int64
 	auth := `SELECT p.owner_id FROM public.developer_projects p
  JOIN public.sessions s ON s.account_id=p.owner_id WHERE p.game=$1 AND s.digest=$2
@@ -130,8 +145,11 @@ func gameCloudOwnerRun(ctx context.Context, tx *sql.Tx, session []byte, in gameC
 	}
 	switch in.Action {
 	case "enable", "disable":
-		res, e := tx.ExecContext(ctx, `UPDATE arclet_game_cloud.game_access SET enabled=$3,epoch=epoch+1
- WHERE environment=$1 AND game=$2 AND enabled<>$3`, in.Environment, out.Game, in.Action == "enable")
+		res, e := tx.ExecContext(ctx, `UPDATE arclet_game_cloud.game_access SET enabled=CASE WHEN $4='database' THEN $3 ELSE enabled END,
+ epoch=epoch+CASE WHEN $4='database' THEN 1 ELSE 0 END,
+ files_enabled=CASE WHEN $4='files' THEN $3 ELSE files_enabled END,
+ files_epoch=files_epoch+CASE WHEN $4='files' THEN 1 ELSE 0 END
+ WHERE environment=$1 AND game=$2 AND CASE WHEN $4='files' THEN files_enabled ELSE enabled END<>$3`, in.Environment, out.Game, in.Action == "enable", kind)
 		if e != nil {
 			return e
 		}
@@ -148,7 +166,7 @@ func gameCloudOwnerRun(ctx context.Context, tx *sql.Tx, session []byte, in gameC
 		var currentRevision int64
 		var shared bool
 		e := tx.QueryRowContext(ctx, `SELECT shared,rules_revision FROM arclet_game_cloud.cd_collections
- WHERE environment=$1 AND game=$2 AND kind='database' AND name=$3 FOR UPDATE`, in.Environment, out.Game, in.Name).Scan(&shared, &currentRevision)
+ WHERE environment=$1 AND game=$2 AND kind=$4 AND name=$3 FOR UPDATE`, in.Environment, out.Game, in.Name, kind).Scan(&shared, &currentRevision)
 		if e != nil && !errors.Is(e, sql.ErrNoRows) {
 			return e
 		}
@@ -158,7 +176,7 @@ func gameCloudOwnerRun(ctx context.Context, tx *sql.Tx, session []byte, in gameC
 		}
 		if exists && shared != *in.Shared {
 			var hasObjects bool
-			if e = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM arclet_game_cloud.cd_objects WHERE environment=$1 AND game=$2 AND kind='database' AND name=$3)`, in.Environment, out.Game, in.Name).Scan(&hasObjects); e != nil {
+			if e = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM arclet_game_cloud.cd_objects WHERE environment=$1 AND game=$2 AND kind=$4 AND name=$3)`, in.Environment, out.Game, in.Name, kind).Scan(&hasObjects); e != nil {
 				return e
 			}
 			if hasObjects {
@@ -167,7 +185,7 @@ func gameCloudOwnerRun(ctx context.Context, tx *sql.Tx, session []byte, in gameC
 		}
 		if !exists {
 			var n int
-			if e = tx.QueryRowContext(ctx, `SELECT count(*) FROM arclet_game_cloud.cd_collections WHERE environment=$1 AND game=$2 AND kind='database'`, in.Environment, out.Game).Scan(&n); e != nil {
+			if e = tx.QueryRowContext(ctx, `SELECT count(*) FROM arclet_game_cloud.cd_collections WHERE environment=$1 AND game=$2 AND kind=$3`, in.Environment, out.Game, kind).Scan(&n); e != nil {
 				return e
 			}
 			if n >= gameCloudCollections {
@@ -178,17 +196,20 @@ func gameCloudOwnerRun(ctx context.Context, tx *sql.Tx, session []byte, in gameC
 			if exists {
 				_, e = tx.ExecContext(ctx, `UPDATE arclet_game_cloud.cd_collections
  SET shared=$4,access_rules=$5::jsonb,rules_revision=rules_revision+1
- WHERE environment=$1 AND game=$2 AND kind='database' AND name=$3`, in.Environment, out.Game, in.Name, *in.Shared, string(in.Rules))
+ WHERE environment=$1 AND game=$2 AND kind=$6 AND name=$3`, in.Environment, out.Game, in.Name, *in.Shared, string(in.Rules), kind)
 			} else {
 				_, e = tx.ExecContext(ctx, `INSERT INTO arclet_game_cloud.cd_collections
  (environment,game,name,kind,schema_version,owner_limit,byte_limit,item_limit,shared,access_rules,rules_revision)
- VALUES($1,$2,$3,'database',1,8,65536,64,$4,$5::jsonb,1)`, in.Environment, out.Game, in.Name, *in.Shared, string(in.Rules))
+ VALUES($1,$2,$3,$6,1,8,CASE WHEN $6='files' THEN 4194304 ELSE 65536 END,64,$4,$5::jsonb,1)`, in.Environment, out.Game, in.Name, *in.Shared, string(in.Rules), kind)
 			}
 			if e != nil {
 				return e
 			}
 		}
 	case "create":
+		if kind != "database" {
+			return errDenied
+		}
 		var n int
 		if e := tx.QueryRowContext(ctx, `SELECT count(*) FROM arclet_game_cloud.cd_collections
  WHERE environment=$1 AND game=$2 AND kind='database'`, in.Environment, out.Game).Scan(&n); e != nil {
@@ -207,12 +228,12 @@ func gameCloudOwnerRun(ctx context.Context, tx *sql.Tx, session []byte, in gameC
 			return errConflict
 		}
 	}
-	return tx.QueryRowContext(ctx, `SELECT coalesce((SELECT enabled FROM arclet_game_cloud.game_access WHERE environment=$1 AND game=$2),false),
+	return tx.QueryRowContext(ctx, `SELECT coalesce((SELECT CASE WHEN $3='files' THEN files_enabled ELSE enabled END FROM arclet_game_cloud.game_access WHERE environment=$1 AND game=$2),false),
  coalesce((SELECT json_agg(entries ORDER BY entries.name) FROM (
  SELECT c.name,c.schema_version AS schema,c.owner_limit AS "ownerLimit",c.byte_limit AS "byteLimit",c.item_limit AS "itemLimit",
  c.shared,c.rules_revision AS "rulesRevision",c.access_rules AS rules,c.access_rules::text AS "rulesSource",
  COALESCE(sum(o.bytes),0) AS bytes,count(o.key) AS items
  FROM arclet_game_cloud.cd_collections c LEFT JOIN arclet_game_cloud.cd_objects o USING(environment,game,name,kind)
- WHERE c.environment=$1 AND c.game=$2 AND c.kind='database' GROUP BY c.environment,c.game,c.name,c.kind
- ) entries),'[]')`, in.Environment, out.Game).Scan(&out.Enabled, &out.Collections)
+ WHERE c.environment=$1 AND c.game=$2 AND c.kind=$3 GROUP BY c.environment,c.game,c.name,c.kind
+ ) entries),'[]')`, in.Environment, out.Game, kind).Scan(&out.Enabled, &out.Collections)
 }

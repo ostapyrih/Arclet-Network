@@ -252,12 +252,13 @@ type Condition struct {
 	Revision int64
 }
 type mutation struct {
-	k      Key
-	cond   Condition
-	size   int // 0 for delete
-	doc    any
-	sha    []byte
-	blocks func(*sql.Tx, int64) error
+	k           Key
+	cond        Condition
+	size        int // 0 for delete
+	contentType string
+	doc         any
+	sha         []byte
+	blocks      func(*sql.Tx, int64) error
 }
 
 // Preflight rejects uploads without holding a connection across untrusted I/O.
@@ -302,6 +303,11 @@ func (s *Store) changeInTx(ctx context.Context, tx *sql.Tx, a Scope, u mutation,
 		}
 		if !p.allows(action, a, u.k) {
 			return 0, ErrDenied
+		}
+		if u.size > 0 && u.k.Kind == Files && !preflight {
+			if u.contentType == "" || p.rules.ValidateFile(u.size, u.contentType) != nil {
+				return 0, ErrInvalid
+			}
 		}
 		if u.size > 0 && u.k.Kind == Database {
 			doc, ok := u.doc.(string)

@@ -7,6 +7,8 @@ import (
 	"database/sql"
 	"errors"
 	"io"
+	"mime"
+	"net/http"
 	"os"
 )
 
@@ -58,6 +60,15 @@ func (s *Store) Upload(ctx context.Context, k Key, c Condition, size int, sum [3
 	if err = s.inspect(ctx, struct{ io.Reader }{io.NewSectionReader(tmp, 0, n)}); err != nil {
 		return 0, ErrQuarantine
 	}
+	// Derive policy metadata from the verified bytes, never wire headers.
+	prefix := buf[:min(512, size)]
+	if _, err = tmp.ReadAt(prefix, 0); err != nil {
+		return 0, ErrQuarantine
+	}
+	u.contentType, _, err = mime.ParseMediaType(http.DetectContentType(prefix))
+	if err != nil {
+		return 0, ErrQuarantine
+	}
 	// Revalidate membership, permit, digest, account, deployment and capability.
 	current, err := s.authorize(ctx, Files)
 	if err != nil || current != a {
@@ -69,7 +80,7 @@ func (s *Store) Upload(ctx context.Context, k Key, c Condition, size int, sum [3
 			if _, err := tmp.ReadAt(part, int64(offset)); err != nil {
 				return err
 			}
-			if _, err := tx.ExecContext(ctx, "INSERT INTO arclet_cloud_data.cd_local_blocks(revision,ordinal,payload) VALUES ($1,$2,$3)", rev, i, part); err != nil {
+			if _, err := tx.ExecContext(ctx, "INSERT INTO "+s.relation("cd_local_blocks")+"(revision,ordinal,payload) VALUES ($1,$2,$3)", rev, i, part); err != nil {
 				return err
 			}
 		}
@@ -86,14 +97,14 @@ func (s *Store) Download(ctx context.Context, k Key, dst io.Writer) (m Meta, err
 	}
 	m.Name = k.Name
 	err = s.read(ctx, k, func(tx *sql.Tx, args []any) error {
-		e := tx.QueryRowContext(ctx, "SELECT schema_version,revision,bytes,sha256 FROM arclet_cloud_data.cd_objects WHERE "+object, args...).Scan(&m.Schema, &m.Revision, &m.Bytes, &m.SHA256)
+		e := tx.QueryRowContext(ctx, "SELECT schema_version,revision,bytes,sha256 FROM "+s.relation("cd_objects")+" WHERE "+object, args...).Scan(&m.Schema, &m.Revision, &m.Bytes, &m.SHA256)
 		if errors.Is(e, sql.ErrNoRows) {
 			return ErrMissing
 		}
 		if e != nil {
 			return e
 		}
-		rows, e := tx.QueryContext(ctx, "SELECT ordinal,payload FROM arclet_cloud_data.cd_local_blocks WHERE revision=$1 ORDER BY ordinal", m.Revision)
+		rows, e := tx.QueryContext(ctx, "SELECT ordinal,payload FROM "+s.relation("cd_local_blocks")+" WHERE revision=$1 ORDER BY ordinal", m.Revision)
 		if e != nil {
 			return e
 		}
