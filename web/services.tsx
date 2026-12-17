@@ -115,7 +115,8 @@ export function Services({nick,game,owner}:{nick:string;game:string;owner:boolea
   const u=last?.data,s=u?.Services,rooms=u?.Rooms||[],collections=s?.collections||[]
   const settings=useServiceDraft(nick,game,owner)
   const tabs=Object.keys(guides) as Key[]
-  const cloud=owner&&page==='cloud-data'
+  const storage=owner&&page==='cloud-storage'
+  const cloud=owner&&(page==='cloud-data'||storage)
   const active=tabs.find(id=>id===page)||'matches'
   // Runtime state only: never mix Cloud Data, platform backups or game records.
   const shared=collections.filter(c=>['shared','world','session'].includes(c.kind))
@@ -134,9 +135,9 @@ export function Services({nick,game,owner}:{nick:string;game:string;owner:boolea
       <nav aria-label={t('Game services','Сервіси гри')}>{tabs.map(id=>
         <a key={id} href={'#'+id} aria-current={!cloud&&active===id?'page':undefined}
           data-pending={owner&&settings.changed.includes(id)||undefined}>{guides[id][0]}</a>)}
-        {owner&&<a href="#cloud-data" aria-current={cloud?'page':undefined}>Cloud Data</a>}
+        {owner&&<><a href="#cloud-data" aria-current={cloud&&!storage?'page':undefined}>Cloud Database</a><a href="#cloud-storage" aria-current={storage?'page':undefined}>Cloud Storage</a></>}
       </nav>
-      {cloud?<CloudData key={game} game={game} environment={u?.Environment} failed={failed} retry={retry}/>:<div className="svc-data">
+      {cloud?<CloudData key={game+':'+page} storage={storage} game={game} environment={u?.Environment} failed={failed} retry={retry}/>:<div className="svc-data">
       <ServiceHeader game={game} owner={owner} id={active} state={settings}/>
       <div className="svc-heading">
         <h3>{t('Usage','Використання')}</h3>

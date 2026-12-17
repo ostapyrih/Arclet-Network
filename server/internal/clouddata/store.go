@@ -58,6 +58,7 @@ type Store struct {
 	db           *sql.DB
 	env          string
 	gameDatabase bool
+	consoleFiles bool
 	resolve      Resolve
 	inspect      Inspect
 	uploads      chan struct{}
@@ -83,6 +84,12 @@ func (s *Store) authorize(ctx context.Context, k Kind) (Scope, error) {
 }
 
 func (s *Store) validateScope(a Scope, k Kind) (Scope, error) {
+	if s.consoleFiles {
+		if k != Files || a.Environment != s.env || !gameID.MatchString(a.Game) || a.AccountID < 1 || !a.Expires.After(time.Now()) {
+			return Scope{}, ErrDenied
+		}
+		return a, nil
+	}
 	if a.Environment != s.env || !gameID.MatchString(a.Game) || a.AccountID <= 0 ||
 		a.Version < 0 || !a.Expires.After(time.Now()) ||
 		(!a.Server && a.Device == "") || (a.Server && a.Device != "") ||
@@ -131,7 +138,7 @@ func (s *Store) relation(name string) string {
 
 func (s *Store) getPolicy(ctx context.Context, tx *sql.Tx, a Scope, k Key, write bool) (policy, error) {
 	var p policy
-	if k.Owner < 1 || !label.MatchString(k.Collection) {
+	if k.Owner < 1 || !label.MatchString(k.Collection) || s.consoleFiles && (k.Owner != a.AccountID || k.Kind != Files) {
 		return p, ErrInvalid
 	}
 	cols := "schema_version,owner_limit,byte_limit,item_limit,read_acl,write_acl"
@@ -157,11 +164,11 @@ func (s *Store) getPolicy(ctx context.Context, tx *sql.Tx, a Scope, k Key, write
 		if err != nil || !p.rules.Supports(k.Kind) {
 			return p, ErrDenied
 		}
-	} else if p.shared || s.gameDatabase && a.Server {
+	} else if p.shared || s.consoleFiles || s.gameDatabase && a.Server {
 		return p, ErrDenied
 	}
 	if p.rules != nil {
-		if !write && !p.allows(RuleRead, a, k) {
+		if !s.consoleFiles && !write && !p.allows(RuleRead, a, k) {
 			return p, ErrDenied
 		}
 		return p, nil
@@ -283,6 +290,9 @@ func (s *Store) changeInTx(ctx context.Context, tx *sql.Tx, a Scope, u mutation,
 	if !label.MatchString(u.k.Name) || u.cond.Revision < 0 || u.cond.Schema <= 0 {
 		return 0, ErrInvalid
 	}
+	if s.consoleFiles && s.checkTx(ctx, tx, a) != nil {
+		return 0, ErrDenied
+	}
 	p, err := s.getPolicy(ctx, tx, a, u.k, true)
 	if err != nil {
 		return 0, err
@@ -301,7 +311,7 @@ func (s *Store) changeInTx(ctx context.Context, tx *sql.Tx, a Scope, u mutation,
 		} else if old == 0 {
 			action = RuleCreate
 		}
-		if !p.allows(action, a, u.k) {
+		if !s.consoleFiles && !p.allows(action, a, u.k) {
 			return 0, ErrDenied
 		}
 		if u.size > 0 && u.k.Kind == Files && !preflight {

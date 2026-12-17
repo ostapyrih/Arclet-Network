@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
+	"github.com/ostapyrih/Arclet-Network/server/internal/clouddata"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -627,6 +628,103 @@ func verifyPrimaryGameCloud(t *testing.T, db *sql.DB) {
 		if string(v) != "hello" {
 			t.Fatalf("Files readback = %q", v)
 		}
+
+		t.Run("owner-file-manager", func(t *testing.T) {
+			request := func(origin, cookie, bearer string, in consoleFileRequest, want int) []byte {
+				t.Helper()
+				raw, e := json.Marshal(in)
+				must(e)
+				r, e := http.NewRequestWithContext(t.Context(), "POST", srv.URL+"/api/v1/developer/cloud-data/"+game, bytes.NewReader(raw))
+				must(e)
+				r.Header.Set("Content-Type", "application/json")
+				r.Header.Set("Arclet-Console-Files", "1")
+				r.Header.Set("Origin", origin)
+				if cookie != "" {
+					r.AddCookie(&http.Cookie{Name: cookieName, Value: cookie})
+				}
+				if bearer != "" {
+					r.Header.Set("Authorization", "Bearer "+bearer)
+				}
+				res, e := srv.Client().Do(r)
+				must(e)
+				defer res.Body.Close()
+				out, e := io.ReadAll(res.Body)
+				must(e)
+				if res.StatusCode != want {
+					t.Fatalf("%s: %d != %d %s", in.Action, res.StatusCode, want, out)
+				}
+				return out
+			}
+			own := func(in consoleFileRequest, want int) []byte { return request(srv.URL, ownerCookie, "", in, want) }
+			list := consoleFileRequest{Environment: "development", Collection: "uploads", Action: "list"}
+			request(srv.URL, testCookie, "", list, 403)
+			request(srv.URL, ownerSession, "", list, 403)
+			request(srv.URL, "", fileLease, list, 403)
+			request("https://separate.invalid", ownerCookie, "", list, 403)
+			var rows struct{ Files []clouddata.ConsoleFile }
+			must(json.Unmarshal(own(list, 200), &rows))
+			if len(rows.Files) != 1 || rows.Files[0].Key != "primary" || rows.Files[0].Type != "text/plain" {
+				t.Fatalf("owner list = %+v", rows.Files)
+			}
+			store := list
+			store.Environment = "production"
+			own(store, 403)
+			read := list
+			read.Action, read.Key = "download", "primary"
+			var downloaded struct {
+				Bytes    []byte
+				Revision string
+			}
+			must(json.Unmarshal(own(read, 200), &downloaded))
+			if string(downloaded.Bytes) != "hello" {
+				t.Fatal("owner download mismatch")
+			}
+			put := list
+			put.Action, put.Key, put.Revision, put.Schema = "upload", "asset", "0", 1
+			put.Bytes = []byte("0123456789ABCDEFG")
+			own(put, 400)
+			put.Bytes = []byte("new asset")
+			var c struct{ Revision string }
+			must(json.Unmarshal(own(put, 200), &c))
+			own(put, 409)
+			put.Revision, put.Bytes = c.Revision, []byte("updated")
+			must(json.Unmarshal(own(put, 200), &c))
+			got, _ := call("GET", gameCloudFilesPath+"uploads/asset", fileLease, "", nil, "", 200)
+			if string(got) != "updated" {
+				t.Fatal("device cannot read same updated file")
+			}
+			remove := put
+			remove.Action, remove.Bytes = "delete", nil
+			own(remove, 409)
+			remove.Revision = c.Revision
+			own(remove, 200)
+			read.Key = "asset"
+			own(read, 404)
+			// A second player's private row remains invisible, even though its
+			// existence counts toward collection quota in the owner summary.
+			exec(`INSERT INTO arclet_game_cloud.cd_objects(environment,game,name,kind,owner_id,key,schema_version,bytes,sha256)
+SELECT environment,game,name,kind,2,'other_player',schema_version,bytes,sha256
+ FROM arclet_game_cloud.cd_objects WHERE environment='development' AND game=$1 AND name='uploads' AND key='primary'`, game)
+			must(json.Unmarshal(own(list, 200), &rows))
+			if len(rows.Files) != 1 || rows.Files[0].Key != "primary" {
+				t.Fatal("other player's private file leaked")
+			}
+			read.Key = "other_player"
+			own(read, 404)
+			// Shared collections are managed independently of game-client CRUD
+			// rules, which are still enforced on the same game path.
+			shared, zeroRevision := true, int64(0)
+			raw, _ := json.Marshal(gameCloudOwnerAction{Environment: "development", Kind: "files", Action: "apply-rules", Name: "public_assets",
+				Shared: &shared, RulesRevision: &zeroRevision, Rules: json.RawMessage(`{"version":1,"read":"signedIn","create":false,"update":false,"delete":false,"validate":{"file":{"maxBytes":16,"contentTypes":["text/plain"]}}}`)})
+			call("POST", strings.Replace(gameCloudOwnerPath, "{game}", game, 1), "", ownerCookie, raw, "", 200)
+			put.Collection, put.Key, put.Revision, put.Bytes = "public_assets", "shared_asset", "0", []byte("owner asset")
+			own(put, 200)
+			call("PUT", gameCloudFilesPath+"public_assets/client_asset", fileLease, "", []byte("client"), "0", 403, true)
+			got, _ = call("GET", gameCloudFilesPath+"public_assets/shared_asset", fileLease, "", nil, "", 200)
+			if string(got) != "owner asset" {
+				t.Fatal("shared owner asset not readable by game")
+			}
+		})
 		fileControl(ownerCookie, "testers", "enable", "", nil, 200)
 		fileControl(ownerCookie, "development", "disable", "", nil, 200)
 		call("GET", path, fileLease, "", nil, "", 403)

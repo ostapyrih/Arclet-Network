@@ -67,7 +67,49 @@ with sync_playwright() as pw:
             assert p.evaluate("document.documentElement.scrollWidth <= innerWidth"),(width,locale)
             if os.getenv('ARCLET_SCREENSHOTS'):
                 p.locator('.services').screenshot(path=Path(os.environ['ARCLET_SCREENSHOTS'])/f'cloud-data-primary-{locale}-{width}.png')
-        expect(root.locator('.cd-files')).to_contain_text('Unavailable' if locale=='en' else 'Недоступно')
+
+    p.evaluate("localStorage.setItem('arclet-language','en')")
+    p.set_viewport_size(dict(width=1280,height=920))
+    p.reload()
+    p.get_by_role('link',name='Cloud Storage',exact=True).click()
+    expect(root.get_by_role('heading',name='Cloud Storage')).to_be_visible()
+    root.get_by_role('button',name='New',exact=True).click()
+    root.get_by_label('Collection name').fill('browser-files')
+    root.get_by_role('button',name='Apply to Testers').click()
+    expect(root.get_by_role('heading',name='browser-files')).to_be_visible()
+    root.get_by_role('button',name='Upload',exact=True).click()
+    modal=p.get_by_role('dialog',name='Manage file')
+    modal.locator('input[type=file]').set_input_files(
+        dict(name='field-notes.txt',mimeType='text/plain',buffer=b'initial notes'))
+    expect(modal.get_by_label('File key')).to_have_value('field-notes')
+    modal.get_by_role('button',name='Save',exact=True).click()
+    row=root.locator('.cd-file-entry').filter(has_text='field-notes')
+    expect(row).to_contain_text('text/plain')
+    row.get_by_role('button',name='Edit',exact=True).click()
+    modal.get_by_label('Text contents').fill('changed notes')
+    modal.get_by_role('button',name='Save',exact=True).click()
+    expect(modal).not_to_be_visible()
+    with p.expect_download() as save:
+        row.get_by_role('button',name='Download',exact=True).click()
+    assert save.value.suggested_filename=='field-notes.txt' and Path(save.value.path()).read_text()=='changed notes'
+    root.get_by_role('button',name='Store',exact=True).click()
+    expect(root.locator('.cd-file-entry')).to_have_count(0)
+    root.get_by_role('button',name='Testers',exact=True).click()
+    expect(row).to_have_count(1)
+    root.get_by_role('button',name='Rules',exact=True).click()
+    expect(root.get_by_label('Rules JSON',exact=False)).to_be_visible()
+    root.get_by_role('button',name='Files',exact=True).click()
+    for width in (320,390,1280):
+        p.set_viewport_size(dict(width=width,height=920))
+        assert p.evaluate("document.documentElement.scrollWidth <= innerWidth"),width
+        if os.getenv('ARCLET_SCREENSHOTS'):
+            p.locator('.services').screenshot(path=Path(os.environ['ARCLET_SCREENSHOTS'])/f'cloud-storage-{width}.png')
+    row.get_by_role('button',name='Delete',exact=True).click()
+    modal.get_by_role('button',name='Cancel',exact=True).click()
+    expect(row).to_have_count(1)
+    row.get_by_role('button',name='Delete',exact=True).click()
+    modal.get_by_role('button',name='Delete file',exact=True).click()
+    expect(row).to_have_count(0)
     assert not errors,errors
     browser.close()
-    print('Real primary owner UI: Development/Testers/Store separation, create/conflict, quota meters, toggle, English/Ukrainian 320/390/1280 and unavailable Files passed.')
+    print('Real primary owner UI: Development/Testers/Store separation, create/conflict, quota meters, toggle, English/Ukrainian 320/390/1280 and live local Console Storage upload/edit/download/delete passed.')

@@ -55,3 +55,21 @@ for staging file bytes.
 Do not mark this integration released until the SDK packager, Store
 verification, OS, Console/CLI and docs agree on the new capability and the
 same signed demo has passed write/read verification on a real device.
+
+## Developer Console file manager
+
+Open **Services → Cloud Storage**, choose Development, Testers or Store,
+then choose a collection. **Files** lists keys, detected type, size and
+revision. Upload a new key, download a file, edit UTF-8 plain text, or
+replace a file with uploaded bytes. Deletion requires selecting the file
+and confirming its current revision. **Rules** is separate and uses the
+same versioned policy as the CLI.
+
+Only the signed-in project owner can manage files. The console sees shared
+files and the owner's own private files, not private files of other players.
+Game-client access rules continue to apply to games; console administration
+uses its own authenticated owner authorization. Content inspection, file
+validation, collection quota and revision checks still apply to console
+writes. Turning off game access does not prevent the owner from maintaining
+stored files. A file's key is 1–48 letters, digits, underscores or hyphens;
+its download extension is derived from detected content.
