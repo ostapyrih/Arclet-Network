@@ -118,22 +118,22 @@ with sync_playwright() as pw:
             })
         }""")
     def project_icons_fit(width):
-        slot, badge, art, gap = (24,21,17,5) if width<=340 else (28,24,20,7) if width<=730 else (42,34,28,9)
+        slot, badge, radius, gap = (24,21,5,5) if width<=340 else (28,24,6,7) if width<=730 else (42,34,8,9)
         expect(page.locator('.projects-icon .game-icon')).to_have_count(3)
-        return page.locator('.projects-name').evaluate_all("""(rows, [slot, badge, art, gap]) => rows.every(row=>{
+        return page.locator('.projects-name').evaluate_all("""(rows, [slot, badge, radius, gap]) => rows.every(row=>{
           const icon=row.querySelector('.projects-icon'), svg=icon.querySelector('.game-icon')
           const box=icon.getBoundingClientRect(), title=row.querySelector('.projects-title-link').getBoundingClientRect()
           if(box.width!==slot || box.height!==slot || Math.abs(title.left-box.right-gap)>.1)return false
           const frame=getComputedStyle(icon,'::before')
           const padding=(slot-2-badge)/2
           if(frame.content==='none' || frame.width!==badge+'px' || frame.height!==badge+'px' ||
-             frame.backgroundColor!=='rgb(27, 41, 47)' || frame.borderTopColor!=='rgb(51, 69, 78)' ||
+             frame.borderRadius!==radius+'px' || frame.borderTopColor!=='rgb(51, 69, 78)' ||
              ![frame.marginLeft,frame.marginRight,frame.marginTop,frame.marginBottom].every(m=>parseFloat(m)===padding))return false
-          if(!svg)return icon.textContent.trim().length===2
-          const r=svg.getBoundingClientRect()
-          return r.width===art && r.height===art && svg.getAttribute('shape-rendering')==='crispEdges' &&
+          if(!svg)return frame.backgroundColor==='rgb(27, 41, 47)' && icon.textContent.trim().length===2
+          const r=svg.getBoundingClientRect(), style=getComputedStyle(svg)
+          return r.width===badge && r.height===badge && style.borderRadius===radius+'px' && style.overflow==='hidden' && svg.getAttribute('shape-rendering')==='crispEdges' &&
             Math.abs(r.x+(r.width-box.width)/2-box.x)<.1 && Math.abs(r.y+(r.height-box.height)/2-box.y)<.1
-        })""",[slot,badge,art,gap])
+        })""",[slot,badge,radius,gap])
 
     def project_controls_fit():
         return page.locator('.projects-table tbody').evaluate("""table => [...table.querySelectorAll('tr')].every(row=>{
