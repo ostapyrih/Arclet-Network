@@ -131,13 +131,13 @@ The File Storage panel remains unavailable.
    entrypoint do **not** prove HTTPS and must never cause the private marker
    to be injected. Keep this feature off until an exact, independently
    verified edge rule rejects or redirects **all public HTTP methods** before
-   forwarding any of the three Cloud Data surfaces (launch, Database prefix,
-   owner), or until a separately verified first-party TLS transport to the API
+   forwarding any of the four Cloud Data surfaces (launch, Database prefix,
+   Files prefix, owner), or until a separately verified first-party TLS transport to the API
    is available. That production prerequisite has not yet been established
    by the isolated fixture. An upstream TLS hop by itself is insufficient if
    the edge also accepted public plaintext.
    With this prerequisite proven, scope the proxy middleware only to those
-   three paths on the verified HTTPS ingress and exact public hostname. It
+   four paths on the verified HTTPS ingress and exact public hostname. It
    must overwrite any external X-Arclet-Cloud-Transport request header with
    a private value. Configure ARCLET_GAME_CLOUD_PROXY_IP to the exact actual
    final private socket peer observed at the API container and

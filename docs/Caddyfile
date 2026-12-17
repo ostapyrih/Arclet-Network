@@ -1,3 +1,15 @@
 arclet.ostapyrih.com {
-    reverse_proxy 127.0.0.1:8787
+    # Cloud Data surfaces get the private transport marker; Caddy redirects
+    # plain HTTP to HTTPS before any of these routes is forwarded.
+    @cloud path /api/v1/id/cloud-data-launch /api/v1/cloud-data/database/* /api/v1/cloud-data/files/* /api/v1/developer/cloud-data/*
+    handle @cloud {
+        reverse_proxy 127.0.0.1:8787 {
+            header_up X-Arclet-Cloud-Transport {env.ARCLET_GAME_CLOUD_PROXY_KEY}
+        }
+    }
+    handle {
+        reverse_proxy 127.0.0.1:8787 {
+            header_up -X-Arclet-Cloud-Transport
+        }
+    }
 }

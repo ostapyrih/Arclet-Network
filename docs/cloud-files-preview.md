@@ -47,7 +47,10 @@ An optional trusted filter executable inside the same container can replace
 the stock content policy via `ARCLET_GAME_CLOUD_FILES_INSPECTOR`; it reads
 file bytes from stdin and exits successfully only if it accepts the input.
 No player-provided path, filename, or arguments are passed to it.
-The primary HTTPS ingress must forward the Files route exactly like Database.
+The primary HTTPS ingress must forward the Files route exactly like Database,
+including the private transport marker (see the [example Caddyfile](Caddyfile));
+without it every Files request answers 403. The API image needs a writable `/tmp`
+for staging file bytes.
 
 Do not mark this integration released until the SDK packager, Store
 verification, OS, Console/CLI and docs agree on the new capability and the
