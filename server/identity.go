@@ -34,6 +34,8 @@ var errDenied = errors.New("invalid credentials")
 var errConflict = errors.New("profile conflict")
 
 type request struct {
+	ServiceBuild                               string `json:"buildSHA512,omitempty"`
+	serviceOp                                  string
 	Play                                       *playReport
 	Period                                     int
 	Limit                                      int
@@ -67,6 +69,7 @@ type request struct {
 	javaIcons           bool
 }
 type result struct {
+	ServiceBuild   string `json:"buildSHA512,omitempty"`
 	private        bool
 	Environment    string `json:"environment,omitempty"`
 	Value          string `json:"value,omitempty"`
@@ -301,6 +304,9 @@ func action(ctx context.Context, tx *sql.Tx, op string, in request, out *result)
 		}
 		if op != "me" && op != "logout" && op != "approve" {
 			if op == "lobby" {
+				if in.serviceOp != "" {
+					return developmentRequest(ctx, tx, uid, in, out)
+				}
 				if err = checkDevelopment(ctx, tx, uid, in); err != nil {
 					return err
 				}
@@ -394,6 +400,14 @@ func identity(db *sql.DB, matches *hub) http.Handler {
 	settings := accountSettingsHTTP(db, &budget, workers)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		op := r.PathValue("op")
+		serviceOp := r.PathValue("service")
+		if serviceOp != "" {
+			if serviceOp != "preflight" && serviceOp != "lobby" {
+				http.NotFound(w, r)
+				return
+			}
+			op = "lobby"
+		}
 		switch op {
 		case "account-settings", "account-profile", "account-password":
 			settings(w, r)
@@ -471,6 +485,11 @@ func identity(db *sql.DB, matches *hub) http.Handler {
 				return
 			}
 		}
+		if (serviceOp != "") != (in.ServiceBuild != "") {
+			fail(400, "invalid service scope")
+			return
+		}
+		in.serviceOp = serviceOp
 		in.java = r.URL.Query().Get("java") == "1"
 		in.javaIcons = r.URL.Query().Get("javaicon") == "1"
 		in.PrivateTests = r.URL.Query().Get("tests") == "1"

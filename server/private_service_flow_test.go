@@ -1,0 +1,305 @@
+package main
+
+// Opt-in local integration fixture. No Arclet server, credentials, or remote
+// DSN. Requires Go 1.25, cached dependencies, initdb and pg_ctl on PATH.
+// ARCLET_ISOLATED_SERVICES=1 go test -count=1 -run '^TestPrivateServiceFlow$' -v ./server
+import (
+	"bytes"
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/sha512"
+	"database/sql"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestPrivateServiceFlow(t *testing.T) {
+	if os.Getenv("ARCLET_ISOLATED_SERVICES") != "1" {
+		t.Skip("requires disposable local PostgreSQL")
+	}
+	for _, v := range os.Environ() {
+		if key, _, _ := strings.Cut(v, "="); strings.HasPrefix(key, "PG") || strings.HasPrefix(key, "DEVELOPER_") || key == "ARCLET_TEST_SIGNING_SEED" {
+			t.Setenv(key, "")
+		}
+	}
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	pw := secret(32)
+	pwFile := filepath.Join(t.TempDir(), "pg-pass")
+	if err := os.WriteFile(pwFile, []byte(pw+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	pg := func(bin string, args ...string) {
+		t.Helper()
+		cmd := exec.Command(bin, args...)
+		if b, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("%s: %v: %s", bin, err, b)
+		}
+	}
+	pg("initdb", "-D", dir, "--no-locale", "-E", "UTF8", "-A", "scram-sha-256", "--pwfile="+pwFile, "-U", "arclet_dev_fixture")
+	pg("pg_ctl", "-D", dir, "-l", filepath.Join(dir, "pg.log"), "-o", "-h 127.0.0.1 -p 58478 -k ''", "-w", "start")
+	defer pg("pg_ctl", "-D", dir, "-w", "-m", "fast", "stop")
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	open := func(name string) *sql.DB {
+		t.Helper()
+		db, err := sql.Open("postgres", "host=127.0.0.1 port=58478 user=arclet_dev_fixture sslmode=disable password="+pw+" dbname="+name)
+		must(err)
+		var actual string
+		must(db.QueryRow("SHOW data_directory").Scan(&actual))
+		if actual != dir {
+			t.Fatal("not our disposable PG cluster")
+		}
+		return db
+	}
+	admin := open("postgres")
+	defer admin.Close()
+	sqlRun := func(db *sql.DB, q string, args ...any) { t.Helper(); _, err := db.Exec(q, args...); must(err) }
+	fresh := func(name string) *sql.DB {
+		t.Helper()
+		sqlRun(admin, "CREATE DATABASE "+name)
+		db := open(name)
+		files, err := filepath.Glob("../migrations/*.sql")
+		must(err)
+		if len(files) == 0 {
+			t.Fatal("No migrations")
+		}
+		for _, f := range files {
+			b, err := os.ReadFile(f)
+			must(err)
+			sqlRun(db, string(b))
+		}
+		sqlRun(db, "INSERT INTO accounts(nick,salt,password_hash,recovery_hash) VALUES ('GardenAuthor','a','b','c'),('GardenTester','d','e','f')")
+		sqlRun(db, "INSERT INTO developer_projects(game,owner_id,title) VALUES('garden',1,'Garden')")
+		return db
+	}
+	dev := fresh("arclet_development")
+	defer dev.Close()
+	control := fresh("scratch_control")
+	defer control.Close()
+	const game = "garden"
+	v := 0x010203
+	sqlRun(control, "INSERT INTO session_policy VALUES('garden',$1,4,true,true,false,false)", v)
+	sqlRun(control, "INSERT INTO game_records(game,owner_id,collection,key,value,public) VALUES('garden',2,'inventory','slot1',decode('ee','hex'),false)")
+	// Structurally valid relay metadata only. Never executed, shared online or
+	// treated as a release. The artifact fetch function reads a local byte slice.
+	blob := make([]byte, 320)
+	copy(blob, "ACL0")
+	le.PutUint16(blob[6:], 28)
+	le.PutUint32(blob[8:], 28)
+	le.PutUint32(blob[12:], 256)
+	le.PutUint32(blob[16:], 284)
+	le.PutUint32(blob[20:], 1)
+	le.PutUint32(blob[24:], 0x53010403)
+	copy(blob[28:], "ARCM")
+	le.PutUint16(blob[34:], 256)
+	le.PutUint32(blob[36:], uint32(v))
+	le.PutUint32(blob[52:], 256)
+	copy(blob[76:], game)
+	blob[284] = 1
+	le.PutUint32(blob[292:], 316)
+	le.PutUint32(blob[296:], 4)
+	pkg, err := inspectDeveloperPackage(game, blob)
+	must(err)
+	hash := fmt.Sprintf("%x", sha512.Sum512(blob))
+	seed := randBytesForServiceFixture()
+	publicKey := hex.EncodeToString(ed25519.NewKeyFromSeed(seed).Public().(ed25519.PublicKey))
+	t.Setenv("ARCLET_DEVELOPMENT_TEST_PUBLIC_KEY", publicKey)
+	permit, start, end, err := issueTestPermit(seed, game, hash, time.Now().Add(-time.Minute))
+	must(err)
+	sqlRun(dev, "INSERT INTO developer_builds(project,version,bytes,architectures,sha512,policy,test_permit,test_signed_at,test_expires_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)", game, pkg.version, len(blob), pkg.arches, hash, pkg.policy, permit, start, end)
+	ownerToken, device, token := secret(32), secret(32), secret(32)
+	sqlRun(dev, "INSERT INTO sessions(digest,account_id,expires) VALUES($1,1,now()+interval '1 hour')", digest(ownerToken))
+	sqlRun(dev, "INSERT INTO consoles(device,owner_id) VALUES($1,2)", digest(device))
+	sqlRun(dev, "INSERT INTO profile_links(device,slot,account_id) VALUES($1,0,2)", digest(device))
+	sqlRun(dev, "INSERT INTO sessions(digest,account_id,device,slot,expires) VALUES($1,2,$2,0,now()+interval '1 hour')", digest(token), digest(device))
+	t.Setenv("ARCLET_ENV", "development")
+	h := &hub{db: dev}
+	mux := http.NewServeMux()
+	id := identity(dev, h)
+	mux.Handle("POST /api/v1/id/{op}", id)
+	mux.Handle("POST /api/v1/services/{service}", id)
+	post := func(op string, q request, want int) result {
+		t.Helper()
+		b, err := json.Marshal(q)
+		must(err)
+		prefix := "/api/v1/id/"
+		if strings.HasPrefix(op, "services/") {
+			prefix = "/api/v1/"
+		}
+		r := httptest.NewRequest(http.MethodPost, prefix+op, bytes.NewReader(b))
+		r.Header.Set("Content-Type", "application/json")
+		if q.Device == "" {
+			r.AddCookie(&http.Cookie{Name: cookieName, Value: ownerToken})
+		}
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, r)
+		if w.Code != want {
+			t.Fatalf("%s %s: got %d want %d", op, q.Action, w.Code, want)
+		}
+		var out result
+		must(json.Unmarshal(w.Body.Bytes(), &out))
+		return out
+	}
+	out := post("developer", request{Action: "invite", Game: game, Text: "GardenTester"}, 200)
+	if out.Environment != "development" {
+		t.Fatal("owner origin is not Development")
+	}
+	post("developer", request{Action: "publishTestBuild", Game: game, Code: hash}, 200)
+	data := request{Game: game, Version: &v, Device: device, Token: token, Text: "inventory", Detail: "slot1", Action: "dataWrite", Operation: "0102"}
+	post("lobby", data, 409)
+	pre := request{Game: game, Version: &v, Device: device, Token: token, ServiceBuild: hash}
+	post("services/preflight", pre, 401)
+	t.Log("group sharing alone did not register the service")
+	ctx := context.Background()
+	fetch := func(_ context.Context, id, code string) ([]byte, error) {
+		if id != game || code != hash {
+			t.Fatal("wrong package requested")
+		}
+		return blob, nil
+	}
+	reg := request{Action: "activateTest", Game: game, Code: hash}
+	t.Setenv("ARCLET_ENV", "production")
+	noReg, err := control.Begin()
+	must(err)
+	blocked := activateTest(ctx, noReg, 1, reg, fetch)
+	must(noReg.Rollback())
+	if blocked != errDenied {
+		t.Fatal("private activation must be rejected in control's production mode")
+	}
+	t.Setenv("ARCLET_ENV", "development")
+	t.Log("production-mode control rejected private activation")
+	tx, err := dev.Begin()
+	must(err)
+	defer tx.Rollback()
+	must(activateTest(ctx, tx, 1, reg, fetch))
+	must(tx.Commit())
+	var registered string
+	must(dev.QueryRow("SELECT sha512 FROM development_modules WHERE game=$1 AND version=$2", game, v).Scan(&registered))
+	if registered != hash {
+		t.Fatal("wrong activated build")
+	}
+	t.Setenv("ARCLET_ENV", "production")
+	post("services/preflight", pre, 401)
+	t.Setenv("ARCLET_ENV", "development")
+	t.Setenv("ARCLET_DEVELOPMENT_TEST_PUBLIC_KEY", "")
+	post("services/preflight", pre, 401)
+	t.Setenv("ARCLET_DEVELOPMENT_TEST_PUBLIC_KEY", publicKey)
+	mismatch := pre
+	mismatch.ServiceBuild = strings.Repeat("3", 128)
+	post("services/preflight", mismatch, 401)
+	scope := post("services/preflight", pre, 200)
+	if scope.Environment != "development" || scope.ServiceBuild != hash || scope.Token != "" || scope.Nick != "" {
+		t.Fatal("bad preflight response")
+	}
+	data.ServiceBuild = hash
+	post("lobby", data, 400)
+	noBackup := data
+	noBackup.Action = "cloudHead"
+	post("services/lobby", noBackup, 401)
+	t.Log("service preflight bound to development and exact signed package; missing key, scopes and OS backups refused")
+	first := post("services/lobby", data, 200).Next
+	if first < 1 {
+		t.Fatal("no record revision")
+	}
+	data.Job = first
+	data.Operation = "010203"
+	second := post("services/lobby", data, 200).Next
+	if second <= first {
+		t.Fatal("revision did not advance")
+	}
+	post("services/lobby", data, 409)
+	read := data
+	read.Action = "dataRead"
+	read.Job = 0
+	read.Operation = ""
+	value := post("services/lobby", read, 200)
+	if value.Value != data.Operation || value.Next != second {
+		t.Fatal("readback mismatch")
+	}
+	t.Log("registered exact Development version; tester wrote, updated, rejected stale revision and read back 3 bytes")
+	must(h.usage.flush(dev))
+	status := post("usage", request{Game: game}, 200)
+	if len(status.Usage) != 1 {
+		t.Fatal("missing Services usage")
+	}
+	g := status.Usage[0]
+	if g.Environment != "Development" || g.Writes != 2 || g.Reads != 1 || g.Stored != 3 {
+		t.Fatalf("incorrect totals: %q, %d writes %d reads %d stored", g.Environment, g.Writes, g.Reads, g.Stored)
+	}
+	raw, err := json.Marshal(g.Services)
+	must(err)
+	var metrics struct {
+		Collections []struct {
+			Kind, Collection string
+			Records, Bytes   int
+		}
+		Versions []struct{ Version int }
+	}
+	must(json.Unmarshal(raw, &metrics))
+	if len(metrics.Collections) != 1 || len(metrics.Versions) != 1 || metrics.Versions[0].Version != v {
+		t.Fatal("missing collection or version")
+	}
+	c := metrics.Collections[0]
+	if c.Kind != "record" || c.Collection != "inventory" || c.Records != 1 || c.Bytes != 3 {
+		t.Fatal("wrong collection usage")
+	}
+	t.Log("owner Services API: Development, inventory 1 record / 3 bytes, 2 writes + 1 read after meter flush")
+	checkPaired, issuePaired := verifyPairedDevCredentials(t, control, dev, game, hash, v)
+	checkPaired(200)
+	checkSQL := verifySQLDevAuthority(t, dev, control, game, hash, v)
+	verifyProdBridge(t, control, dev, blob, seed, v)
+
+	post("developer", request{Action: "uninvite", Game: game, Text: "GardenTester"}, 200)
+	checkPaired(401)
+	checkSQL(401)
+	issuePaired(401)
+	post("services/lobby", read, 401)
+	post("services/preflight", pre, 401)
+	post("developer", request{Action: "invite", Game: game, Text: "GardenTester"}, 200)
+	expired, a, b, err := issueTestPermit(seed, game, hash, time.Now().Add(-29*24*time.Hour))
+	must(err)
+	sqlRun(dev, "UPDATE developer_builds SET test_permit=$1,test_signed_at=$2,test_expires_at=$3 WHERE project=$4", expired, a, b, game)
+	checkPaired(401)
+	checkSQL(401)
+	issuePaired(401)
+	post("services/preflight", pre, 401)
+	post("services/lobby", read, 401)
+	var before string
+	must(control.QueryRow("SELECT encode(value,'hex') FROM game_records WHERE game='garden' AND owner_id=2 AND collection='inventory' AND key='slot1'").Scan(&before))
+	if before != "ee" {
+		t.Fatal("control changed")
+	}
+	for _, db := range []*sql.DB{dev, control} {
+		var rows int
+		must(db.QueryRow("SELECT (SELECT count(*) FROM cloud_saves)+(SELECT count(*) FROM achievements)").Scan(&rows))
+		if rows != 0 {
+			t.Fatal("unexpected backup/achievement")
+		}
+	}
+	t.Log("revocation stopped access; same game/version/key in separate local control database unchanged; no backup or achievement records created")
+}
+func randBytesForServiceFixture() []byte {
+	b := make([]byte, 32)
+	_, err := rand.Read(b)
+	if err != nil {
+		panic(err)
+	}
+	return b
+}

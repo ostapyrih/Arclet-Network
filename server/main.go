@@ -116,6 +116,20 @@ func main() {
 		go watchStore(db)
 		go reconcileDeveloperReleases(db)
 	}
+	devTLS, err := startDevelopmentTLS(db, matches, bindDevelopmentCloudData)
+	if err != nil {
+		log.Fatal(err)
+	}
+	if devTLS != nil {
+		defer devTLS.Close()
+	}
+	bridgeIssuer, err := startTestersBridgeIssuer(db)
+	if err != nil {
+		log.Fatal(err)
+	}
+	for _, listener := range bridgeIssuer {
+		defer listener.Close()
+	}
 	go expirePackages(db)
 	handler := http.NewServeMux()
 	handler.Handle("POST /api/v1/id/{op}", identity(db, matches))
