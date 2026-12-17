@@ -20,7 +20,7 @@ var errPublishUnavailable = errors.New("store publishing unavailable")
 const developerDispatchPath = "https://api.github.com/repos/ostapyrih/Arclet-Store"
 
 func storePublishingConfigured() bool {
-	return os.Getenv("DEVELOPER_STORE_TOKEN") != ""
+	return os.Getenv("ARCLET_ENV") != testersLabIssuerMode && os.Getenv("DEVELOPER_STORE_TOKEN") != ""
 }
 
 func storeWorkflow() githubBuilds {

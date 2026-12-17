@@ -30,3 +30,25 @@ func TestDevelopmentBridgeBootDefaults(t *testing.T) {
 		t.Fatal("missing route trust did not fail closed")
 	}
 }
+
+func TestSyntheticIssuerRoutingDefaults(t *testing.T) {
+	t.Setenv("ARCLET_ENV", testersLabIssuerMode)
+	// Even mistaken inheritance of a configured-looking token cannot enable
+	// Store publisher for this lab-only mode.
+	t.Setenv("DEVELOPER_STORE_TOKEN", "fixture-placeholder-not-a-credential")
+	t.Setenv("ARCLET_ENABLE_TESTERS_BRIDGE_ISSUER", "0")
+	if storePublishingConfigured() || allowPublicStoreWatch(testersLabIssuerMode) {
+		t.Fatal("synthetic issuer would reconcile or dispatch a public Store release")
+	}
+	if !allowPublicStoreWatch("production") || issuerDatabase("production") != "arclet" || issuerDatabase(testersLabIssuerMode) != "arclet_testers_lab" ||
+		issuerDatabase("development") != "" {
+		t.Fatal("incorrect routing between isolated roles")
+	}
+	if listeners, err := startTestersBridgeIssuer(nil); err != nil || len(listeners) != 0 {
+		t.Fatal("lab issuer must still be disabled with no explicit flag")
+	}
+	t.Setenv("ARCLET_ENABLE_TESTERS_BRIDGE_ISSUER", "1")
+	if listeners, err := startTestersBridgeIssuer(nil); err == nil || len(listeners) != 0 {
+		t.Fatal("lab issuer must fail closed without dedicated database and TLS")
+	}
+}

@@ -168,21 +168,50 @@ func (b issuerBoot) handlers() (http.Handler, http.Handler, error) {
 	return public, internal, nil
 }
 
+const testersLabIssuerMode = "testers-lab-issuer"
+
+func issuerDatabase(mode string) string {
+	switch mode {
+	case "production":
+		return "arclet"
+	case testersLabIssuerMode:
+		return "arclet_testers_lab"
+	default:
+		return ""
+	}
+}
+
+func allowPublicStoreWatch(mode string) bool {
+	return mode != "development" && mode != testersLabIssuerMode
+}
+
+func issuerDatabaseReady(ctx context.Context, db *sql.DB, mode string) bool {
+	expected := issuerDatabase(mode)
+	if db == nil || expected == "" {
+		return false
+	}
+	var actual string
+	return db.QueryRowContext(ctx, "SELECT current_database()").Scan(&actual) == nil && actual == expected
+}
+
 func startTestersBridgeIssuer(db *sql.DB) ([]*http.Server, error) {
 	if !flagEnabled("ARCLET_ENABLE_TESTERS_BRIDGE_ISSUER") {
 		return nil, nil
 	}
-	if os.Getenv("ARCLET_ENV") != "production" || db == nil {
-		return nil, errors.New("issuer requires explicit Production environment")
+	mode := os.Getenv("ARCLET_ENV")
+	if issuerDatabase(mode) == "" || db == nil {
+		return nil, errors.New("issuer requires explicit Production or synthetic lab issuer mode")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	var dbName string
-	if err := db.QueryRowContext(ctx, "SELECT current_database()").Scan(&dbName); err != nil || dbName != "arclet" {
-		return nil, errors.New("issuer requires the expected first-party database")
+	if !issuerDatabaseReady(ctx, db, mode) {
+		return nil, errors.New("issuer requires the dedicated database for its configured mode")
 	}
 	origins := issuerBoot{origin: os.Getenv("ARCLET_BRIDGE_ISSUER_ORIGIN"), current: os.Getenv("ARCLET_BRIDGE_CURRENT_ORIGIN"),
 		audience: os.Getenv("ARCLET_BRIDGE_DEV_AUDIENCE"), db: db, kid: os.Getenv("ARCLET_BRIDGE_DELEGATION_KEY_ID")}
+	if mode == testersLabIssuerMode && (origins.origin == arcletProductionOrigin || origins.current == arcletProductionOrigin) {
+		return nil, errors.New("synthetic issuer cannot use a Production Arclet Network origin")
+	}
 	seed, e1 := fixedKey("ARCLET_BRIDGE_DELEGATION_SEED")
 	attestation, e2 := fixedKey("ARCLET_BRIDGE_TEST_PUBLIC_KEY")
 	seal, e3 := fixedKey("ARCLET_BRIDGE_REFERENCE_KEY")

@@ -91,8 +91,13 @@ func TestPrivateServiceFlow(t *testing.T) {
 	}
 	dev := fresh("arclet_development")
 	defer dev.Close()
-	control := fresh("scratch_control")
+	control := fresh("arclet_testers_lab")
 	defer control.Close()
+	if !issuerDatabaseReady(context.Background(), control, testersLabIssuerMode) ||
+		issuerDatabaseReady(context.Background(), control, "production") ||
+		issuerDatabaseReady(context.Background(), dev, testersLabIssuerMode) {
+		t.Fatal("configured issuer modes must not share or point to the wrong database")
+	}
 	const game = "garden"
 	v := 0x010203
 	sqlRun(control, "INSERT INTO session_policy VALUES('garden',$1,4,true,true,false,false)", v)

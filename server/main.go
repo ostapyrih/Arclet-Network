@@ -112,7 +112,7 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	if os.Getenv("ARCLET_ENV") != "development" {
+	if allowPublicStoreWatch(os.Getenv("ARCLET_ENV")) {
 		go watchStore(db)
 		go reconcileDeveloperReleases(db)
 	}
