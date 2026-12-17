@@ -6,7 +6,7 @@ import {Actions} from './actions'
 import {activeJob,consoleLabel,hasJob,labels,size,type Device,type Job} from './console-data'
 import {Dropdown} from './dropdown'
 import {JavaImport} from './java-import'
-import {JavaArtwork} from './java-import-art'
+import {iconPaths} from './store-media'
 import {t} from './language'
 import {GameIcon} from './cover'
 import {useStoreCatalog} from './store-catalog'
@@ -150,14 +150,12 @@ function Library({device:d,busy,send}:{device:Device}&Pick<Controls,'busy'|'send
    const active=hasJob(d,id)
    const imported=importedJavaID.test(id)
    const java=d.owner&&imported
-   const icon=imported?undefined:catalog.games?.get(id)?.icon_base64
-   const art=java?d.java_media?.[id]:undefined
-   const cover=art?.cover?'/api/v1/id/java-cover?'+new URLSearchParams({console:String(d.number),game:id}):undefined
+   const privateIcon=java?d.java_media?.[id]?.icon:undefined
+   const icon=imported?(iconPaths(privateIcon)?privateIcon:undefined):catalog.games?.get(id)?.icon_base64
    const initials=name.match(/[A-ZА-ЯІЇЄҐ]/g)?.slice(0,2).join('')
    return <div className={'game'+(java?' private-java-game':'')} key={id}>
     <div className="rowMain">
-     {!java&&<span className="gameIcon" aria-hidden="true">{icon?<GameIcon icon={icon}/>:initials?.length===2?initials:Array.from(name).slice(0,2).join('').toUpperCase()}</span>}
-     {java&&<JavaArtwork key={cover} title={name} icon={art?.icon} url={cover}/>}
+     <span className="gameIcon" aria-hidden="true">{icon?<GameIcon icon={icon}/>:initials?.length===2?initials:Array.from(name).slice(0,2).join('').toUpperCase()}</span>
      <div><b>{name}</b><p className="gdesc">{t('Version','Версія')} {version(d.games[id])}</p></div>
     </div>
     <Actions label={t('Actions for ','Дії ')+name}>

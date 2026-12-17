@@ -15,7 +15,7 @@ from playwright.sync_api import expect, sync_playwright
 root = Path(__file__).resolve().parents[1]
 base = 'http://127.0.0.1:8787'
 game = 'java-11223344aabbccdd'
-mode = {'owner':True,'have_cover':True}
+mode = {'owner':True,'have_cover':True,'have_icon':True}
 cover_requests, imports, external, errors = [], [], [], []
 
 
@@ -68,7 +68,7 @@ def route(r):
         return r.fulfill(json={'devices':[dict(number=3,name='Dev Console',owner=mode['owner'],
           online=True,firmware='0.1.40',free=2048,games={game:1},titles={game:'Mini Racer'},queue=[],
           # Deliberately return the media for a guest too; the UI must not read or render it.
-          java_media={game:{'cover':True,'icon':base64.b64encode(bytes([3])*256).decode()}})]})
+          java_media={game:{'cover':True,'icon':base64.b64encode(bytes([3])*256).decode() if mode['have_icon'] else None}})]})
     if path=='/api/v1/id/java-cover':
         assert mode['owner'] and r.request.method=='GET'
         cover_requests.append(url)
@@ -97,8 +97,8 @@ with sync_playwright() as pw:
     page.on('pageerror',lambda error:errors.append(str(error)))
     page.route('**/*',route)
     page.goto(base+'/id/')
-    expect(page.locator('.private-java-game img')).to_have_attribute('src',f'/api/v1/id/java-cover?console=3&game={game}')
-    expect(page.locator('.private-java-game img')).to_be_visible()
+    expect(page.locator('.private-java-game .gameIcon .game-icon')).to_be_visible()
+    expect(page.locator('.private-java-game img, .private-java-game .java-artwork')).to_have_count(0)
     page.locator('.tools').click()
     form=page.locator('.game-upload')
     file_picker=form.locator('input[type=file]').first
@@ -162,17 +162,23 @@ with sync_playwright() as pw:
 
     mode.update(have_cover=False)
     page.reload()
-    expect(page.locator('.private-java-game .java-artwork .game-icon')).to_have_count(1)
-    requests=len(cover_requests)
+    expect(page.locator('.private-java-game .gameIcon .game-icon')).to_have_count(1)
+    mode.update(have_icon=False,have_cover=True)
+    page.reload()
+    expect(page.locator('.private-java-game .gameIcon')).to_have_text('MR')
+    expect(page.locator('.private-java-game .game-icon, .private-java-game img')).to_have_count(0)
+    mode.update(have_icon=True)  # Visitor must not render deliberately included private icon.
+    assert not cover_requests
     mode.update(owner=False)
     page.reload()
-    expect(page.locator('.library .game img')).to_have_count(0)
+    expect(page.locator('.library .gameIcon')).to_have_text('MR')
+    expect(page.locator('.library .game img, .library .game-icon')).to_have_count(0)
     page.locator('.tools').click()
     file_picker.set_input_files(dict(name='Private.jar',mimeType='application/java-archive',buffer=archive(manifest)))
     expect(media).to_have_count(0)
     page.get_by_role('button',name='Request installation',exact=True).click()
     expect(form.get_by_role('status')).to_contain_text('Request sent')
-    assert imports[-1]==b'fixture J2P' and len(cover_requests)==requests
+    assert imports[-1]==b'fixture J2P' and not cover_requests
     assert not external and not errors,(external,errors)
     browser.close()
-    print('ok  Java ME: declared MIDlet-1 icon, suite fallback, bounded media, JPEG cover/RGB332 upload, private retrieval, raw/guest, EN/UK mobile & desktop')
+    print('ok  Java ME: declared MIDlet-1 icon, suite fallback, bounded media, JPEG cover/RGB332 upload, private library icon and placeholder, raw/guest, EN/UK mobile & desktop')
