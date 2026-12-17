@@ -280,6 +280,8 @@ func TestDeveloperListingReview(t *testing.T) {
 	 VALUES($1,$2,'First','','{"screen1":"one","screen2":"two"}')`, first, owner)
 	exec(`INSERT INTO developer_builds(project,sha512,version,bytes,architectures) VALUES($1,$2,256,99,'ESP32')`, first, digest)
 	buildReview := request{Action: "submit", Game: first, Code: digest}
+	call(owner, buildReview, currentGameSDKRequired)
+	exec(`UPDATE developer_builds SET compatibility=jsonb_build_object('sdk_version',$2::text) WHERE project=$1`, first, currentGameSDK)
 	call(owner, buildReview, errConflict)
 	exec("UPDATE developer_projects SET genre='strategy' WHERE game=$1", first)
 	call(owner, buildReview, nil)

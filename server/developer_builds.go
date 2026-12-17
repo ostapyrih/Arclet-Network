@@ -211,7 +211,8 @@ func developerBuildsWithStore(db *sql.DB, slots chan struct{}, store githubBuild
 			return
 		}
 		upload := r.Method == http.MethodPost
-		if upload && r.Header.Get("Content-Type") != "application/octet-stream" {
+		achievementUpload := r.Header.Get("Content-Type") == awardBuildContent
+		if upload && !achievementUpload && r.Header.Get("Content-Type") != "application/octet-stream" {
 			http.Error(w, "expected an .arc package", http.StatusUnsupportedMediaType)
 			return
 		}
@@ -254,7 +255,12 @@ func developerBuildsWithStore(db *sql.DB, slots chan struct{}, store githubBuild
 			w.Write(blob)
 			return
 		}
-		blob, err := readBuild(r.Body, r.ContentLength, githubFileLimit)
+		var blob, sidecar []byte
+		if achievementUpload {
+			sidecar, blob, err = readAchievementBuild(r.Body, r.ContentLength)
+		} else {
+			blob, err = readBuild(r.Body, r.ContentLength, githubFileLimit)
+		}
 		var tooLarge *http.MaxBytesError
 		if errors.As(err, &tooLarge) {
 			http.Error(w, "GitHub accepts files up to 100 MiB", http.StatusRequestEntityTooLarge)
@@ -280,6 +286,14 @@ func developerBuildsWithStore(db *sql.DB, slots chan struct{}, store githubBuild
 			return
 		}
 		hash = fmt.Sprintf("%x", sha512.Sum512(blob))
+		var declarations []byte
+		if achievementUpload {
+			declarations, err = validateReleaseDeclaration(sidecar, game, hash, pkg.version)
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusUnprocessableEntity)
+				return
+			}
+		}
 		testSeed, err := testSigningSeed()
 		if err != nil {
 			http.Error(w, "test signing unavailable", http.StatusServiceUnavailable)
@@ -294,10 +308,11 @@ func developerBuildsWithStore(db *sql.DB, slots chan struct{}, store githubBuild
 			http.Error(w, "test signing unavailable", http.StatusServiceUnavailable)
 			return
 		}
-		_, err = db.ExecContext(ctx, `INSERT INTO developer_builds
- (project,sha512,version,bytes,architectures,policy,compatibility,package_inspection,test_permit,test_signed_at,test_expires_at)
- VALUES($1,$2,$3,$4,$5,$6,$7::jsonb,$8::jsonb,$9,$10,$11) ON CONFLICT DO NOTHING`,
-			game, hash, pkg.version, len(blob), pkg.arches, pkg.policy, string(compatibility), string(inspection), permit, signedAt, expiresAt)
+		err = recordDeveloperBuild(ctx, db, uid, []any{game, hash, pkg.version, len(blob), pkg.arches, pkg.policy, string(compatibility), string(inspection), permit, signedAt, expiresAt}, declarations)
+		if errors.Is(err, errAchievementConflict) {
+			http.Error(w, err.Error(), http.StatusConflict)
+			return
+		}
 		if err != nil {
 			http.Error(w, "could not record build; retry shortly", http.StatusServiceUnavailable)
 			return

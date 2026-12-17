@@ -1,0 +1,312 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/sha512"
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"testing"
+)
+
+func TestAchievementBuildDeclarationBindsPackage(t *testing.T) {
+	hash := strings.Repeat("a", 128)
+	makeDoc := func(entries string) []byte {
+		return []byte(fmt.Sprintf(`{"schema":1,"game":"sample","version":257,"sha512":%q,"achievements":%s}`, hash, entries))
+	}
+	good := makeDoc(`[{"id":"open_chests","title":"Open chests","goal":10}]`)
+	blob := []byte("synthetic signed .arc bytes")
+	var prefix [4]byte
+	le.PutUint32(prefix[:], uint32(len(good)))
+	body := append(append(prefix[:], good...), blob...)
+	meta, binary, err := readAchievementBuild(bytes.NewReader(body), int64(len(body)))
+	if err != nil || !bytes.Equal(binary, blob) || !bytes.Equal(meta, good) {
+		t.Fatal(err)
+	}
+	if _, err = validateReleaseDeclaration(meta, "sample", hash, 257); err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range []struct {
+		g, h string
+		v    int
+	}{
+		{"different", hash, 257}, {"sample", strings.Repeat("b", 128), 257}, {"sample", hash, 258},
+	} {
+		if _, err = validateReleaseDeclaration(meta, item.g, item.h, item.v); err == nil {
+			t.Fatal("mismatched declaration accepted")
+		}
+	}
+	if _, _, err = readAchievementBuild(bytes.NewReader(body[:8]), 8); err == nil {
+		t.Fatal("truncated declaration accepted")
+	}
+	for _, bad := range []string{"null", `[{"id":"a","title":"A","goal":1},{"id":"a","title":"A","goal":1}]`,
+		`[{"id":"b","title":"B","goal":1},{"id":"a","title":"A","goal":1}]`, `[{"id":"a","title":"A","goal":0}]`} {
+		if _, err = validateReleaseDeclaration(makeDoc(bad), "sample", hash, 257); err == nil {
+			t.Fatal("invalid entries accepted", bad)
+		}
+	}
+}
+
+func achievementCatalogFixture(t *testing.T, game, digest string, id int64, unsigned bool) achievementCatalogReader {
+	t.Helper()
+	root, signer, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rev := strings.Repeat("a", 64)
+	index := fmt.Sprintf(`{"format":1,"revision":%q,"pages":1,"total":1}`, rev)
+	page := fmt.Sprintf(`{"format":1,"revision":%q,"page":1,"games":[{"id":%q,"version":"0.1.1"}]}`, rev, game)
+	detail := fmt.Sprintf(`{"format":1,"revision":%q,"game":{"id":%q,"version":"0.1.1","build_sha512":%q,"sha512":%q,"review_id":%d}}`, rev, game, digest, strings.Repeat("c", 128), id)
+	docs := map[string]string{"v1/index.json": index, "v1/" + rev + "/pages/1.json": page, "v1/" + rev + "/games/" + game + ".json": detail}
+	return func(ctx context.Context, g string) (catalogGame, error) {
+		return verifiedAchievementCatalog(ctx, g, root, func(_ context.Context, path string, limit int) ([]byte, error) {
+			name := strings.TrimSuffix(path, ".sig")
+			data, ok := docs[name]
+			if !ok {
+				return nil, errStoreNotFound
+			}
+			if name == path {
+				return []byte(data), nil
+			}
+			suffix := ed25519.Sign(signer, []byte(data))
+			if unsigned && strings.Contains(name, "/games/") {
+				suffix[4] ^= 1
+			}
+			return append(append([]byte("ARSG"), root[:4]...), suffix...), nil
+		})
+	}
+}
+
+func TestAchievementReleasePublisherHTTP(t *testing.T) {
+	dsn := os.Getenv("ARCLET_LISTING_TEST_DSN")
+	if dsn == "" {
+		t.Skip("requires disposable migrated PostgreSQL")
+	}
+	t.Setenv("ARCLET_ENV", "production")
+	db, err := sql.Open("postgres", dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(4)
+	do := func(q string, args ...any) {
+		t.Helper()
+		if _, err := db.Exec(q, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	account := func() (id int64, token, nick string) {
+		t.Helper()
+		nick, token = "AP"+secret(6), secret(32)
+		if e := db.QueryRow("INSERT INTO accounts(nick,salt,password_hash,recovery_hash) VALUES($1,'','','') RETURNING id", nick).Scan(&id); e != nil {
+			t.Fatal(e)
+		}
+		do("INSERT INTO sessions(digest,account_id,expires) VALUES($1,$2,now()+interval '1 hour')", digest(token), id)
+		return
+	}
+	owner, ownerToken, _ := account()
+	player, playerToken, nick := account()
+	game := "bind-" + secret(4)
+	packageBytes := compatibilityFixture(true, func(b []byte) {
+		clear(b[76:104])
+		copy(b[76:104], game)
+		le.PutUint32(b[36:], 257)
+	})
+	buildHash := fmt.Sprintf("%x", sha512.Sum512(packageBytes))
+	do("INSERT INTO developer_projects(game,owner_id,title,sdk_manifest) VALUES($1,$2,'Fixture','{}')", game, owner)
+	defer func() {
+		do("DELETE FROM developer_achievement_publications WHERE project=$1", game)
+		do("DELETE FROM developer_submissions WHERE project=$1", game)
+		do("DELETE FROM developer_builds WHERE project=$1", game)
+		do("DELETE FROM developer_projects WHERE game=$1", game)
+		do("DELETE FROM achievements WHERE game=$1", game)
+		do("DELETE FROM sessions WHERE account_id IN ($1,$2)", owner, player)
+		do("DELETE FROM accounts WHERE id IN ($1,$2)", owner, player)
+	}()
+	do("INSERT INTO developer_cli_tokens(digest,account_id) VALUES($1,$2)", digest(ownerToken), owner)
+	defer do("DELETE FROM developer_cli_tokens WHERE account_id=$1", owner)
+	storageCalls := 0
+	store := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		storageCalls++
+		if r.Method == "GET" && r.URL.Path == "/" {
+			w.Write([]byte(`{"private":true}`))
+			return
+		}
+		if r.Method == "PUT" && r.URL.Path == "/contents/builds/"+game+"/"+buildHash+".arc" {
+			var object struct{ Content []byte }
+			if e := json.NewDecoder(r.Body).Decode(&object); e != nil || !bytes.Equal(object.Content, packageBytes) {
+				t.Error("wrong bytes reached storage", e)
+			}
+			w.WriteHeader(http.StatusCreated)
+			return
+		}
+		t.Errorf("unexpected storage request %s %s", r.Method, r.URL.Path)
+	}))
+	defer store.Close()
+	t.Setenv("ARCLET_TEST_SIGNING_SEED", strings.Repeat("32", 32))
+	upload := developerBuildsWithStore(db, make(chan struct{}, 1), githubBuilds{api: store.URL, token: "synthetic", client: store.Client()})
+	send := func(token, hash, decl string, want int) {
+		t.Helper()
+		document := []byte(fmt.Sprintf(`{"schema":1,"game":%q,"version":257,"sha512":%q,"achievements":%s}`, game, hash, decl))
+		var frame [4]byte
+		le.PutUint32(frame[:], uint32(len(document)))
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/developer/builds/"+game, bytes.NewReader(append(append(frame[:], document...), packageBytes...)))
+		req.SetPathValue("game", game)
+		req.Header.Set("Authorization", "Bearer "+token)
+		req.Header.Set("Content-Type", awardBuildContent)
+		w := httptest.NewRecorder()
+		upload.ServeHTTP(w, req)
+		if w.Code != want {
+			t.Fatalf("upload wanted %d: %d %s", want, w.Code, w.Body.String())
+		}
+	}
+	const decl = `[{"id":"first","goal":1,"title":"First launch"},{"id":"surprise","goal":8,"title":"Surprise"}]`
+	send(playerToken, buildHash, decl, 401)
+	send(ownerToken, strings.Repeat("f", 128), decl, 422)
+	if storageCalls != 0 {
+		t.Fatal("unbound sidecar reached storage")
+	}
+	send(ownerToken, buildHash, decl, 200)
+	send(ownerToken, buildHash, decl, 200)
+	send(ownerToken, buildHash, "[]", 409)
+	var inspected bool
+	if err := db.QueryRow("SELECT package_inspection IS NOT NULL AND compatibility->>'sdk_version'=$3 FROM developer_builds WHERE project=$1 AND sha512=$2", game, buildHash, currentGameSDK).Scan(&inspected); err != nil || !inspected {
+		t.Fatal("package inspection lost on framed upload", err)
+	}
+	var id int64
+	if err = db.QueryRow(`INSERT INTO developer_submissions(project,sha512,title,description,title_en,description_en,assets,status)
+  VALUES($1,$2,'','','','','{}','published') RETURNING id`, game, buildHash).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	do("UPDATE developer_projects SET sdk_manifest='{\"achievements\":[{\"id\":\"other\",\"title\":\"Changed\",\"goal\":1}]}' WHERE game=$1", game)
+	do(`INSERT INTO developer_achievement_drafts(project,code,name_en,name_uk,description_en,description_uk,secret,goal,icon,revision)
+  VALUES($1,'surprise','Hidden cave','Схована печера','Spoiler','Спойлер',true,8,$2,2)`, game, pngFixture(t, 12, 12))
+	do(`INSERT INTO achievements(account_id,game,code,title,goal,progress) VALUES
+  ($1,$2,'surprise','Old spoiler',8,7),($1,$2,'first','First',1,1),($1,$2,'retired','Retired badge',1,1)`, player, game)
+
+	route := http.NewServeMux()
+	catalogOK := achievementCatalogFixture(t, game, buildHash, id, false)
+	fetch := catalogOK
+	base := "/api/v1/developer/achievement-publication/"
+	publish := achievementPublication(db, func(ctx context.Context, game string) (catalogGame, error) { return fetch(ctx, game) })
+	route.HandleFunc("GET "+base+"{game}", publish)
+	route.HandleFunc("POST "+base+"{game}", publish)
+	view := "/api/v1/id/game-achievements/"
+	route.HandleFunc("GET "+view+"{game}", playerAchievementPresentation(db))
+	route.HandleFunc("GET "+view+"{game}/{code}/icon", playerAchievementPresentation(db))
+	call := func(method, path, token string, body any, code int) *httptest.ResponseRecorder {
+		t.Helper()
+		var b []byte
+		if body != nil {
+			b, _ = json.Marshal(body)
+		}
+		r := httptest.NewRequest(method, path, bytes.NewReader(b))
+		r.Header.Set("Content-Type", "application/json")
+		r.AddCookie(&http.Cookie{Name: cookieName, Value: token})
+		w := httptest.NewRecorder()
+		route.ServeHTTP(w, r)
+		if w.Code != code {
+			t.Fatalf("%s %s got %d want %d: %s", method, path, w.Code, code, w.Body.String())
+		}
+		return w
+	}
+	path := base + game
+	r := call("GET", path, ownerToken, nil, 200)
+	if !strings.Contains(r.Body.String(), "First launch") || strings.Contains(r.Body.String(), "Changed") {
+		t.Fatal("SDK draft replaced review snapshot")
+	}
+	intent := achievementPublishIntent{Digest: buildHash, ReviewID: id, DraftRevisions: map[string]int64{"surprise": 2}}
+	call("POST", path, playerToken, intent, 404)
+	t.Setenv("ARCLET_ENV", "development")
+	call("POST", path, ownerToken, intent, 409)
+	t.Setenv("ARCLET_ENV", "production")
+	fetch = achievementCatalogFixture(t, game, strings.Repeat("b", 128), id, false)
+	call("POST", path, ownerToken, intent, 409)
+	fetch = achievementCatalogFixture(t, game, buildHash, id+1, false)
+	call("POST", path, ownerToken, intent, 409)
+	fetch = achievementCatalogFixture(t, game, buildHash, id, true)
+	call("POST", path, ownerToken, intent, 503)
+	fetch = catalogOK
+	do("UPDATE developer_achievement_drafts SET goal=9 WHERE project=$1 AND code='surprise'", game)
+	stale := achievementPublishIntent{Digest: buildHash, ReviewID: id, DraftRevisions: map[string]int64{}}
+	if !strings.Contains(call("POST", path, ownerToken, stale, 409).Body.String(), "different goal") {
+		t.Fatal("mismatched secret draft must not become public")
+	}
+	do("UPDATE developer_achievement_drafts SET goal=8 WHERE project=$1 AND code='surprise'", game)
+	intent.DraftRevisions["surprise"] = 1
+	call("POST", path, ownerToken, intent, 409)
+	intent.DraftRevisions["surprise"] = 2
+	call("POST", path, ownerToken, intent, 200)
+	call("POST", path, ownerToken, intent, 409)
+	r = call("GET", view+game, playerToken, nil, 200)
+	for _, s := range []string{"surprise", "Hidden cave", "Spoiler", "progress\": 7", "has_icon\": true"} {
+		if strings.Contains(r.Body.String(), s) {
+			t.Fatal("locked secret leaked", r.Body.String())
+		}
+	}
+	if !strings.Contains(r.Body.String(), `"earned":1`) || !strings.Contains(r.Body.String(), `"total":2`) || !strings.Contains(r.Body.String(), "secret") || !strings.Contains(r.Body.String(), "Retired badge") {
+		t.Fatal("wrong progress view", r.Body.String())
+	}
+	call("GET", view+game+"/surprise/icon", playerToken, nil, 404)
+	profile := func(want bool) {
+		t.Helper()
+		var raw []byte
+		var older bool
+		if err := db.QueryRow(profileActivitySQL, player).Scan(&raw, &older); err != nil {
+			t.Fatal(err)
+		}
+		var rows []struct {
+			Total  int `json:"declared_count"`
+			Earned int `json:"declared_earned"`
+		}
+		if err := json.Unmarshal(raw, &rows); err != nil || len(rows) != 1 || rows[0].Total != 2 || (rows[0].Earned == 2) != want || strings.Contains(string(raw), "Old spoiler") != want {
+			t.Fatal("wrong private activity", string(raw), err)
+		}
+		tx, err := db.Begin()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback()
+		var out result
+		if err := listAwards(context.Background(), tx, player, 0, true, &out); err != nil {
+			t.Fatal(err)
+		}
+		js, _ := json.Marshal(out)
+		if strings.Contains(string(js), "Old spoiler") != want {
+			t.Fatal("archive visibility", string(js))
+		}
+	}
+	profile(false)
+	do("UPDATE achievements SET goal=7 WHERE account_id=$1 AND game=$2 AND code='surprise'", player, game)
+	profile(false)
+	if strings.Contains(call("GET", view+game, playerToken, nil, 200).Body.String(), "Old spoiler") {
+		t.Fatal("different goal disclosed a locked secret")
+	}
+	do("UPDATE achievements SET goal=8,progress=8 WHERE account_id=$1 AND game=$2 AND code='surprise'", player, game)
+	profile(true)
+	r = call("GET", view+game, playerToken, nil, 200)
+	if !strings.Contains(r.Body.String(), "Hidden cave") {
+		t.Fatal(r.Body.String())
+	}
+	if !strings.Contains(call("GET", view+game+"/surprise/icon", playerToken, nil, 200).Header().Get("Cache-Control"), "no-store") {
+		t.Fatal("private icon may be cached")
+	}
+	do("SELECT profile_apply_history_baseline($1,$2,$3,'surprise')", player, nick, game)
+	r = call("GET", view+game, playerToken, nil, 200)
+	if strings.Contains(r.Body.String(), "Hidden cave") {
+		t.Fatal("baseline-hidden award leaked", r.Body.String())
+	}
+	call("GET", view+game+"/surprise/icon", playerToken, nil, 404)
+	profile(false)
+	// A listing-only review must not retire the same released binary.
+	do(`INSERT INTO developer_submissions(project,listing_only,title,description,title_en,description_en,assets,status)
+  VALUES($1,true,'','','','','{}','published')`, game)
+	call("GET", view+game, playerToken, nil, 200)
+}

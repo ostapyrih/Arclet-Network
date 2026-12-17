@@ -21,7 +21,7 @@ def row(game, title, days=None, minutes=None, **extra):
 
 
 recent = [row('microcity','MicroCity',0,522,unlocked_count=1),
-          row('tinydungeon','Tiny Dungeon',1,205), row('ardubreakout','ArduBreakout',6,0),
+          row('tinydungeon','Tiny Dungeon',1,205,declared_count=2,declared_earned=1), row('ardubreakout','ArduBreakout',6,0),
           row('arduventure','Arduventure',8),row('older','Legacy Game')]
 recent[0]['achievements']=[dict(code='town',title='Found a town',goal=1,progress=1)]
 recent[-1]['achievements']=[dict(code='gold',title='Golden key',goal=2,progress=2)]
@@ -47,6 +47,12 @@ def route(r):
         return r.fulfill(path=root/'web/dist'/path.rsplit('/',1)[1])
     if path=='/api/v1/id/me':
         return r.fulfill(status=200 if mode['signed_in'] else 401,json={'nick':mode['nick'],'avatar':'1'})
+    if path=='/api/v1/id/game-achievements/tinydungeon':
+        if mode.get('award_error'):
+            return r.fulfill(status=503)
+        return r.fulfill(json=dict(earned=1,total=2,achievements=[
+            dict(state='earned',code='first',goal=1,progress=1,name={'en':'First steps','uk':'Перші кроки'},description={},has_icon=False),
+            dict(state='secret')], previously_earned=[dict(code='old',title='Old badge',goal=1)]))
     if path=='/api/v1/id/profile-activity':
         activity_reads.append(r.request.post_data_json)
         return r.fulfill(status=mode['status'],json=dict(recent=[] if mode['empty'] else recent,
@@ -103,6 +109,17 @@ with sync_playwright() as pw:
         page.evaluate("locale=>localStorage.setItem('arclet-language',locale)",locale)
         page.reload()
         expect(rows).to_have_count(5)
+        detail=rows.nth(1)
+        expect(detail.locator('summary')).to_contain_text('1 / 2')
+        mode.update(award_error=True)
+        detail.locator('summary').click()
+        expect(detail.get_by_role('alert')).to_contain_text('Could not load achievements' if locale=='en' else 'Не вдалося завантажити досягнення')
+        detail.locator('summary').click()
+        mode.update(award_error=False)
+        detail.locator('summary').click()
+        expect(detail).to_contain_text('Secret achievement' if locale=='en' else 'Секретне досягнення')
+        expect(detail).to_contain_text('First steps' if locale=='en' else 'Перші кроки')
+        expect(detail).to_contain_text('Old badge')
         for width in (320,390,430,1280):
             page.set_viewport_size(dict(width=width,height=900))
             assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'),(locale,width)

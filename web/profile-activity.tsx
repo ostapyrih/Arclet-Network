@@ -1,3 +1,4 @@
+import {PlayerAchievementPresentation,useAchievementPresentation} from './player-achievement-presentation'
 import {storeGamePath} from './site-route'
 import {useEffect,useState,type ReactNode} from 'react'
 import {AsyncState} from './async-state'
@@ -10,7 +11,7 @@ import './profile-activity.css'
 type Achievement={code:string;title:string;goal:number;progress:number}
 type Game={
  game:string;title?:string;last_played:string|null;play_minutes:number|null;
- achievements:Achievement[];unlocked_count?:number
+ achievements:Achievement[];unlocked_count?:number;declared_count?:number;declared_earned?:number
 }
 type Result={recent:Game[];has_older_achievements?:boolean}
 type Response={data:Result}|{unavailable:true}|{error:true}
@@ -41,17 +42,22 @@ function CoverArt({title,published}:{title:string;published?:CatalogGame}){
 
 const marks=['✦','◆','◈']
 function Achievements({game}:{game:Game}){
+ const [open,setOpen]=useState(false)
+ const {data:presentation,error}=useAchievementPresentation(game.game,open&&!!game.declared_count)
+ const total=presentation?.total??game.declared_count
  const earned=game.achievements.filter(a=>a.progress>=a.goal&&a.goal>0)
  const unlocked=game.unlocked_count??earned.length
- if(game.unlocked_count===undefined&&!game.achievements.length)return null
+ if(game.unlocked_count===undefined&&!game.achievements.length&&!total)return null
  const label=t('Achievements','Досягнення')
- return <details className="activity-awards">
+ return <details className="activity-awards" onToggle={e=>setOpen(e.currentTarget.open)}>
   <summary>
-   <span>{label} · <strong>{count(unlocked)} {t('unlocked','здобуто')}</strong></span>
+   <span>{label}{total?<> · <strong>{count(presentation?.earned??game.declared_earned??0)} / {count(total)}</strong></>:game.unlocked_count!==undefined?<> · <strong>{count(unlocked)} {t('unlocked','здобуто')}</strong></>:null}</span>
    {earned.length>0&&<span className="activity-badges" aria-hidden="true">{earned.slice(0,3).map((a,i)=>
     <span key={a.code} title={a.title}>{marks[i]}</span>)}</span>}
   </summary>
-  {game.achievements.length>0?<ul>
+  {error?<p role="alert">{t('Could not load achievements. Reopen to retry.','Не вдалося завантажити досягнення. Відкрийте ще раз.')}</p>:
+    total&&!presentation?<p>{t('Loading achievements…','Завантажуємо досягнення…')}</p>:
+    presentation?<PlayerAchievementPresentation data={presentation} game={game.game}/>:game.achievements.length>0?<ul>
    {game.achievements.map(a=><li key={a.code}><span>{a.title}</span><small>{count(a.progress)} / {count(a.goal)}</small></li>)}
   </ul>:<p>{t('No achievements unlocked yet.','Ще немає здобутих досягнень.')}</p>}
  </details>

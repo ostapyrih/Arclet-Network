@@ -1,0 +1,20 @@
+.award-drafts{display:grid;gap:.85rem;min-width:0;margin-block:1.5rem}
+.award-drafts h4,.award-drafts p,.award-drafts code{margin:0}
+.award-drafts header,.award-draft-badge>div{display:grid;gap:.35rem;overflow-wrap:anywhere}
+.award-draft-toolbar,.award-draft-row,.award-draft-options{display:flex;align-items:center;gap:.6rem;flex-wrap:wrap}
+.award-draft-row>div,.award-draft-toolbar>small{flex:1;min-width:9rem}
+.award-draft-row small,.award-drafts small{display:block;color:#aab8ca}
+.award-draft-entry,.award-draft-preview,.award-draft-form,.award-draft-publish{padding:.75rem;border:1px solid #354050;border-radius:.65rem;overflow-wrap:anywhere}
+.award-draft-form{display:grid;gap:1rem;margin-top:.7rem;background:#111720}
+.award-draft-publish,.award-draft-preview{background:#1b222d}
+.award-draft-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.9rem;align-items:start}
+.award-draft-grid fieldset{margin:0;min-width:0;border:0;padding:0}
+.award-draft-grid fieldset label{display:grid;margin-top:.65rem;gap:.3rem;min-width:0}
+.award-draft-grid fieldset input:not([type=checkbox]),.award-draft-grid textarea{width:100%;min-width:0}
+.award-draft-grid fieldset .award-draft-check{display:flex;align-items:center;gap:.4rem}
+.award-draft-preview{display:grid;gap:.55rem;min-width:0}
+.award-draft-form [aria-pressed=true]{border-color:#b9fa79}
+.award-draft-badge{display:flex;gap:.65rem;align-items:center}
+.award-draft-badge>img,.award-draft-badge>span{display:grid;place-items:center;inline-size:2.5rem;block-size:2.5rem;flex:0 0 2.5rem;border-radius:.45rem;background:#263444;object-fit:contain}
+.award-draft-badge[data-locked=true]>img{filter:grayscale(1)}
+@media(max-width:850px){.award-draft-grid{grid-template-columns:1fr}}

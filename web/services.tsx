@@ -1,3 +1,4 @@
+import {DeveloperAchievements} from './developer-achievements'
 import {formatGameVersion as version} from './game-version'
 import {guides,useServiceDraft,ServiceHeader,type Key} from './service-settings'
 import {useEffect,useState} from 'react'
@@ -180,6 +181,7 @@ export function Services({nick,game,owner}:{nick:string;game:string;owner:boolea
             <span>{t('Records','Записів')} {num(c.records)}</span><b>{size(c.bytes)}</b></div>)}
         </>}
         {active==='awards'&&<Stats rows={[[t('Unlocks · all time','Відкриті досягнення · за весь час'),s.achievements]]}/>}
+        {active==='awards'&&owner&&<DeveloperAchievements key={game} game={game}/>}
         <Registration service={active} services={s}/>
       </>}
       </div>

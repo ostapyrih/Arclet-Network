@@ -56,3 +56,8 @@
  .activity-game-summary{grid-template-columns:min(58px,22%) minmax(0,1fr) minmax(0,36%);gap:7px}
  .activity-game-name h3,.activity-game-total{font-size:13px}
 }
+.activity-achievement-presentation li>div{display:flex;align-items:center;gap:.45rem;min-width:0}
+.activity-achievement-presentation li span{overflow-wrap:anywhere}
+.activity-achievement-presentation li span small{display:block;font-weight:400}
+.activity-achievement-presentation img{width:2rem;height:2rem;object-fit:contain;flex:0 0 2rem;border-radius:.25rem}
+.activity-achievement-presentation li[data-state=locked] img{filter:grayscale(1)}
