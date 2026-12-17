@@ -18,7 +18,7 @@ type Usage={
   Rooms:Room[]|null;Errors:{At:string;Version:number;Kind:string}[]|null
   Services:{
     snapshotAt?:string;usageMonth?:string;legacyPublicLobbyCount?:number;joinablePublicSessionCount?:number
-    releases?:Release[]|null;versions:Policy[]|null;collections:Collection[]|null;queue:number;achievements:number;maxRecords:number}
+    releases?:Release[]|null;versions:Policy[]|null;collections:Collection[]|null;queue:number;achievements:number}
 }
 const num=(n:number)=>n>0&&n<0.001?'<0.001':n.toLocaleString(language,{maximumFractionDigits:3})
 const size=(n:number)=>n<1024?num(n)+' B':n<1048576?num(n/1024)+' KiB':num(n/1048576)+' MiB'
@@ -57,10 +57,6 @@ function Registration({service,services:s}:{service:Key;services:Usage['Services
               v.rpc?t('arc_rpc exported','arc_rpc експортовано'):t('Add the arc_rpc export.','Додайте експорт arc_rpc.'))
             if(v.kind!=='sessions')details.push(t('RPC requires a Sessions policy.','Для RPC потрібна політика сесій.'))
           }
-        }else if(service==='storage'){
-          details.push(v.kind==='sessions'?t('Sessions policy registered','Політика сесій зареєстрована'):
-            t('Player records need a Sessions policy.','Для записів гравців потрібна політика сесій.'))
-          if(v.kind==='sessions'&&v.can_save)details.push(t('Session saves allowed','Дозволено зберігати стан сесій'))
         }else{
           details.push(v.kind==='world'?t('Persistent world','Постійний світ'):v.kind==='sessions'?t('Sessions','Сесії'):t('Legacy','Старий API'))
           if(v.relay)details.push('Relay')
@@ -121,9 +117,7 @@ export function Services({nick,game,owner}:{nick:string;game:string;owner:boolea
   const tabs=Object.keys(guides) as Key[]
   const cloud=owner&&page==='cloud-data'
   const active=tabs.find(id=>id===page)||'matches'
-  // Total Stored, Reads and Writes also include unrelated OS data.
-  // Show only the explicitly metered developer collections.
-  const records=collections.filter(c=>c.kind==='record')
+  // Runtime state only: never mix Cloud Data, platform backups or game records.
   const shared=collections.filter(c=>['shared','world','session'].includes(c.kind))
   const collectionLabel=(kind:string)=>kind==='shared'?t('Shared RPC','Спільні дані RPC'):
     kind==='world'?t('World state','Стан світу'):t('Session state','Стан сесії')
@@ -140,7 +134,7 @@ export function Services({nick,game,owner}:{nick:string;game:string;owner:boolea
       <nav aria-label={t('Game services','Сервіси гри')}>{tabs.map(id=>
         <a key={id} href={'#'+id} aria-current={!cloud&&active===id?'page':undefined}
           data-pending={owner&&settings.changed.includes(id)||undefined}>{guides[id][0]}</a>)}
-        {owner&&<a className="cd-nav" href="#cloud-data" aria-current={cloud?'page':undefined}>Cloud Data</a>}
+        {owner&&<a href="#cloud-data" aria-current={cloud?'page':undefined}>Cloud Data</a>}
       </nav>
       {cloud?<CloudData key={game} game={game} environment={u?.Environment} failed={failed} retry={retry}/>:<div className="svc-data">
       <ServiceHeader game={game} owner={owner} id={active} state={settings}/>
@@ -172,14 +166,6 @@ export function Services({nick,game,owner}:{nick:string;game:string;owner:boolea
         {active==='runtime'&&<>
           <h3>{t('Recent errors since restart','Останні помилки після перезапуску')}</h3>
           {u.Errors?.length?u.Errors.map((e,i)=><div className="svc-line" key={i}><strong>{version(e.Version)} · {e.Kind}</strong><time>{e.At.slice(0,19).replace('T',' ')} UTC</time></div>):<p>{t('No errors recorded.','Помилок не зафіксовано.')}</p>}
-        </>}
-        {active==='storage'&&<>
-          <h3>{t('Game records','Записи гри')} · {size(records.reduce((sum,c)=>sum+c.bytes,0))}</h3>
-          {!records.length&&<p>{t('No game records yet.','Записів гри ще немає.')}</p>}
-          {records.map(c=><div className="svc-line" key={c.collection}><strong>{c.collection}</strong><span>{t('Records','Записів')} {num(c.records)}</span><b>{size(c.bytes)}</b></div>)}
-          <h3 id="svc-records">{t('Highest record count per account','Найбільше записів на акаунт')}</h3>
-          <progress aria-labelledby="svc-records" value={s.maxRecords} max={512}/> {s.maxRecords} / 512
-          {s.maxRecords>=512&&<p role="alert">{t('Record limit reached.','Досягнуто ліміту записів.')}</p>}
           {!!shared.length&&<h3>{t('Server state','Стан сервера')}</h3>}
           {shared.map(c=><div className="svc-line" key={c.kind}><strong>{collectionLabel(c.kind)}</strong>
             <span>{t('Records','Записів')} {num(c.records)}</span><b>{size(c.bytes)}</b></div>)}

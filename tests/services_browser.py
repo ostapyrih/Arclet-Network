@@ -168,19 +168,22 @@ with sync_playwright() as pw:
     expect(svc.locator('.svc-version').first).to_contain_text('RPC unknown')
     expect(svc.locator('.svc-version').nth(1)).to_contain_text('arc_rpc exported')
     expect(svc.locator('.svc-version').nth(1)).to_contain_text('RPC requires a Sessions policy')
-    tab('storage')
-    expect(svc.locator('.svc-switch h3')).to_have_text('Game records')
+    expect(svc).to_contain_text('25 B')
+    for retired in ('48 B', '96 B', '169 B', 'Game records', 'backup'):
+        expect(svc).not_to_contain_text(retired)
+    expect(svc.get_by_role('progressbar')).to_have_count(0)
+    expect(svc.locator('a[href="#storage"]')).to_have_count(0)
+    # A mix of old and live draft fields keeps the latter, and never saves storage.
+    p.evaluate("([key,rev])=>sessionStorage.setItem(key,JSON.stringify({revision:rev,flags:{storage:false,runtime:true}}))",
+               ['arclet:services:v1:Sample:'+game,config['revision']])
+    p.reload()
+    expect(settings.locator('.svc-dirty')).to_have_text('Unsaved: Runtime')
+    submit.click()
+    expect(settings.get_by_role('status')).to_contain_text('Saved')
+    assert writes[-1]['services']==dict(runtime=True)
     tab('cloud-data')
     expect(svc.locator('.cd-root')).to_contain_text('Development only')
     expect(svc.locator('.cd-root form')).to_have_count(0)
-    tab('storage')
-    expect(svc).to_contain_text('Game records · 48 B')
-    expect(svc).to_contain_text('25 B')
-    expect(svc).not_to_contain_text('backup')
-    expect(svc).not_to_contain_text('169 B')
-    expect(svc.locator('input[type=month]')).to_have_count(0)
-    expect(svc).not_to_contain_text('96 B')
-    expect(svc.get_by_role('progressbar')).to_have_accessible_name('Highest record count per account')
     tab('awards')
     expect(svc.locator('input[type=month]')).to_have_count(0)
     expect(svc).to_contain_text('Unlocks · all time')
@@ -195,7 +198,7 @@ with sync_playwright() as pw:
         limit.fill('14')
         for width in (320,390,1280):
             p.set_viewport_size(dict(width=width,height=920))
-            for key in ('runtime','storage','awards','matches'):
+            for key in ('runtime','awards','matches'):
                 tab(key)
                 svc.locator('summary').click()
                 assert p.evaluate("document.documentElement.scrollWidth <= innerWidth"), (locale,width,key)
@@ -205,7 +208,7 @@ with sync_playwright() as pw:
                     pos[0].y===pos[1].y&&pos[2].y===pos[3].y&&pos[2].y>pos[0].y&&pos.every(b=>b.height>=44))
                 }"""), (locale,width,key)
                 svc.locator('summary').click()
-                if os.getenv('ARCLET_SCREENSHOTS') and key in ('matches','storage') and width in (320,1280):
+                if os.getenv('ARCLET_SCREENSHOTS') and key in ('matches','runtime') and width in (320,1280):
                     p.screenshot(path=f'/tmp/services-ui-{key}-{locale}-{width}.png', full_page=True)
         expect(limit).to_have_value('14')
     # A new Sessions policy must not implicitly enable an absent SDK flag.

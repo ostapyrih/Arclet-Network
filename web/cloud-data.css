@@ -17,5 +17,4 @@
 .cd-root button{min-height:44px}
 .cd-files{padding:12px 0}
 .cd-files strong{font:inherit;font-weight:600}
-@media(max-width:760px){.svc-layout nav .cd-nav{grid-column:1/-1}}
 @media(max-width:480px){.cd-root .cd-input button{flex:1 1 100%}}

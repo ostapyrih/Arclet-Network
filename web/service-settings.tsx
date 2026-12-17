@@ -7,8 +7,6 @@ export const guides={
     '#include <arclet/services.h>\narc::Services client;\nclient.find();'],
   runtime:['Runtime',t('Set server in game.json to your server/*.cpp module. Implement ARC_RPC, then publish or register the version in Development. Use a unique nonce for each operation.','Укажіть модуль server/*.cpp у полі server в game.json. Реалізуйте ARC_RPC та опублікуйте версію або зареєструйте її в Development. Для кожної операції потрібен унікальний nonce.'),
     '#include <arclet/services.h>\narc::Services client;\nclient.rpc("add", nonce, &delta, sizeof delta);'],
-  storage:[t('Game records','Записи гри'),t('Configure Sessions. Store up to 128 bytes per record. Poll until the operation completes and use the returned revision for updates.','Налаштуйте Sessions. Зберігайте до 128 байтів у записі. Дочекайтеся завершення через poll() і передавайте отриману ревізію для оновлень.'),
-    '#include <arclet/services.h>\narc::Services client;\nclient.read("inventory", "items");'],
   awards:[t('Achievements','Досягнення'),t('Add an achievements array to game.json. Build the game to generate achievements.h. Report progress from the game.','Додайте масив achievements у game.json. Зберіть гру для генерації achievements.h. Передавайте прогрес із гри.'),
     '"achievements": [{"id":"five","title":"Five taps","goal":5}]\n\n#include "achievements.h"\nachievements::a_five.progress(taps);']
 }
@@ -64,14 +62,17 @@ export function useSettings(game:string,owner:boolean){
 }
 
 // Keep only the edited controls in this tab, never listing contents or an entire manifest.
-// All four flags, the SDK manifest and Store listing share one optimistic revision.
+// Service flags, the SDK manifest and Store listing share one optimistic revision.
 type PolicyEdit=Pick<Manifest,'world'|'sessions'>
 type Pending={revision:number;flags:Config['services'];policy?:PolicyEdit}
 function restore(key:string):Pending|undefined{
   try{
     const p:Pending=JSON.parse(sessionStorage.getItem(key)||'null')
     if(!p||!Number.isSafeInteger(p.revision)||!p.flags||Array.isArray(p.flags)||typeof p.flags!=='object')return
-    if(!Object.entries(p.flags).every(([k,v])=>Object.hasOwn(guides,k)&&typeof v==='boolean'))return
+    const flags=Object.entries(p.flags).filter(([k])=>k!=='storage')
+    if(!flags.every(([k,v])=>Object.hasOwn(guides,k)&&typeof v==='boolean'))return
+    p.flags=Object.fromEntries(flags)
+    if(!flags.length&&!p.policy)return
     if(p.policy){
       const world=!!p.policy.world
       const value=p.policy.world||p.policy.sessions
@@ -160,8 +161,6 @@ export function ServiceHeader({game,id,state,owner}:{game:string;id:Key;state:Re
         <p>{t('SDK draft for the next build. Published versions stay unchanged.','Чернетка SDK для наступної збірки. Опубліковані версії залишаються без змін.')}</p>
         {id==='matches'&&<MatchSettings data={manifest} busy={busy||stale} change={policy=>state.edit(undefined,policy)}/>}
         {id==='runtime'&&<p>{manifest.server?'WASM · '+manifest.server:t('No WASM module. Set server in game.json and implement arc_rpc for RPC calls.','Модуля WASM немає. Вкажіть server у game.json і реалізуйте arc_rpc для викликів RPC.')}</p>}
-        {id==='storage'&&<><h4>{t('Game records','Записи гри')}</h4><p>{t('Up to 128 bytes per record and 512 records per player per game.','До 128 байтів на запис і до 512 записів на гравця в одній грі.')}</p></>}
-        {id==='storage'&&!manifest.sessions&&<p>{t('Player records require a Sessions policy.','Для записів гравців потрібна політика сесій.')}</p>}
         {id==='awards'&&manifest.achievements?.map(a=><div className="svc-line" key={a.id}><strong>{a.title}</strong><span>{a.id}</span><b>{t('Goal','Ціль')} · {a.goal??1}</b></div>)}
         {id==='awards'&&!manifest.achievements?.length&&<p>{t('No achievements defined in game.json.','У game.json ще немає досягнень.')}</p>}
         {!!changed.length&&<>

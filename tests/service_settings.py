@@ -73,7 +73,7 @@ def exercise(directory):
         page.goto(base+'/developer/games/'+game+'/?view=services')
         switch = page.get_by_role('switch')
         expect(switch).to_be_enabled()
-        for tab in ['matches','runtime','awards','storage']:
+        for tab in ['matches','runtime','awards']:
             page.locator(f'a[href="#{tab}"]').click()
             expect(page.locator('.svc-switch h3')).to_have_text(page.locator(f'a[href="#{tab}"]').inner_text().strip())
             page.locator('.svc-data summary').click()
@@ -83,7 +83,8 @@ def exercise(directory):
             if os.getenv('ARCLET_SCREENSHOTS'):
                 page.screenshot(path='/tmp/services-'+tab+'.png',full_page=True)
         project.sync()
-        expect(switch).to_be_checked(timeout=9000)
+        expect(page.locator('a[href="#storage"]')).to_have_count(0)
+        assert api(path,{},cookie)['services']['storage'] is True
         api(path,dict(revision=0,services={'matches':True}),cookie,409)
         page.locator('a[href="#matches"]').click()
         switch.click()
