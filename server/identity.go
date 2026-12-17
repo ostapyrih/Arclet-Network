@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/lib/pq"
+	"github.com/ostapyrih/Arclet-Network/server/internal/clouddata"
 )
 
 const cookieName = "__Host-arclet"
@@ -396,7 +397,7 @@ func writeWebSessionCookie(w http.ResponseWriter, token string, age int) {
 	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: token, Secure: true, HttpOnly: true, Path: "/", SameSite: http.SameSiteStrictMode, MaxAge: age})
 }
 
-func identity(db *sql.DB, matches *hub) http.Handler {
+func identity(db *sql.DB, matches *hub, cloudRPC ...func(context.Context, request) (result, error)) http.Handler {
 	matchHost := os.Getenv("MATCH_HOST")
 	var budget, joins, calls limiter
 	workers := make(chan struct{}, 4)
@@ -530,6 +531,26 @@ func identity(db *sql.DB, matches *hub) http.Handler {
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 		defer cancel()
+		if op == "lobby" && in.Action == "gameRPC" && strings.HasPrefix(in.Text, "cdb_") {
+			if len(cloudRPC) == 0 || cloudRPC[0] == nil {
+				fail(403, "denied")
+				return
+			}
+			out, e := cloudRPC[0](ctx, in)
+			switch {
+			case e == nil:
+				send(200, out)
+			case errors.Is(e, clouddata.ErrDenied), errors.Is(e, errDenied):
+				fail(403, "denied")
+			case errors.Is(e, clouddata.ErrConflict):
+				fail(409, "conflict")
+			case errors.Is(e, clouddata.ErrQuota):
+				fail(429, "busy")
+			default:
+				fail(422, "module unavailable")
+			}
+			return
+		}
 		tx, err := db.BeginTx(ctx, nil)
 		var out result
 		if err == nil {

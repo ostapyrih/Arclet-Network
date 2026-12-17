@@ -1,0 +1,253 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"database/sql"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"strings"
+	"time"
+
+	"github.com/ostapyrih/Arclet-Network/server/internal/clouddata"
+)
+
+const cloudModuleBufferBytes = 8192
+const cloudModuleOperations = 4
+
+type cloudModuleInvocation struct {
+	Method string
+	Nonce  string
+	Input  []byte
+}
+
+func (cfg gameCloudConfig) moduleBytes(ctx context.Context, launch clouddata.Launch) ([]byte, error) {
+	if cfg.moduleFetch == nil || !projectID.MatchString(launch.Game) || !buildHash.MatchString(launch.SourceSHA512) {
+		return nil, clouddata.ErrDenied
+	}
+	blob, e := cfg.moduleFetch(ctx, launch.Game+"/"+launch.SourceSHA512+".arc", 2<<20)
+	if e != nil {
+		return nil, e
+	}
+	v := launch.Version
+	code, version, e := extract(catalogGame{ID: launch.Game, Version: fmt.Sprintf("%d.%d.%d", v>>16, v>>8&255, v&255), SHA512: launch.SourceSHA512, Size: len(blob)}, blob)
+	if e != nil || version != v {
+		return nil, invalidModule
+	}
+	return code, nil
+}
+
+// A caller provides only the gameplay method, nonce and bytes. Game/account/
+// environment/capability all come from the re-verified launch. Mutation and
+// replay receipt commit together, or both roll back if the module fails.
+func (cfg gameCloudConfig) invokeCloudModule(ctx context.Context, verify func(context.Context, *sql.Tx) (clouddata.Launch, error), launch clouddata.Launch, code []byte, in cloudModuleInvocation, maxAnswer int) (json.RawMessage, error) {
+	tx, e := cfg.db.BeginTx(ctx, nil)
+	if e != nil {
+		return nil, e
+	}
+	defer tx.Rollback()
+	current, e := verify(ctx, tx)
+	if e != nil || current != launch {
+		return nil, clouddata.ErrDenied
+	}
+	actor, e := clouddata.NewModuleDatabase(tx, current)
+	if e != nil {
+		return nil, e
+	}
+	args := []any{current.Environment, current.Game, current.SourceSHA512, current.AccountID, in.Nonce}
+	if _, e = tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))",
+		fmt.Sprintf("cloud-rpc/%s/%s/%s/%d", current.Environment, current.Game, current.SourceSHA512, current.AccountID)); e != nil {
+		return nil, e
+	}
+	const receipt = `environment=$1 AND game=$2 AND build=$3 AND account_id=$4`
+	if _, e = tx.ExecContext(ctx, "DELETE FROM arclet_game_cloud.module_receipts WHERE "+receipt+" AND created<now()-interval '24 hours'", args[:4]...); e != nil {
+		return nil, e
+	}
+	fingerprint := digest(fmt.Sprintf("%s/%x", in.Method, in.Input))
+	var old, answer []byte
+	e = tx.QueryRowContext(ctx, "SELECT fingerprint,response FROM arclet_game_cloud.module_receipts WHERE "+receipt+" AND nonce=$5", args...).Scan(&old, &answer)
+	if e == nil {
+		if !equal(old, fingerprint) || len(answer) > maxAnswer {
+			return nil, clouddata.ErrConflict
+		}
+		return answer, nil
+	}
+	if !errors.Is(e, sql.ErrNoRows) {
+		return nil, e
+	}
+	var count int
+	if e = tx.QueryRowContext(ctx, "SELECT count(*) FROM arclet_game_cloud.module_receipts WHERE "+receipt, args[:4]...).Scan(&count); e != nil {
+		return nil, e
+	}
+	if count >= 512 {
+		return nil, clouddata.ErrQuota
+	}
+	answer, e = executeCloudModule(ctx, actor, code, current.AccountID, in)
+	if e != nil {
+		return nil, e
+	}
+	if len(answer) > maxAnswer {
+		return nil, invalidModule
+	}
+	if !launch.Expires.After(time.Now()) {
+		return nil, clouddata.ErrDenied
+	}
+	_, e = tx.ExecContext(ctx, `INSERT INTO arclet_game_cloud.module_receipts(environment,game,build,account_id,nonce,fingerprint,response)
+ VALUES($1,$2,$3,$4,$5,$6,$7)`, append(args, fingerprint, answer)...)
+	if e != nil {
+		return nil, e
+	}
+	return answer, tx.Commit()
+}
+
+type cloudModuleDatabase interface {
+	Execute(context.Context, clouddata.ModuleOperation) (clouddata.ModuleResult, error)
+}
+
+// A bounded two-way mailbox keeps the original sandbox and disallows all
+// host imports. Positive lengths request a DB operation; negative lengths
+// return a JSON response; zero returns null. First status is 0.
+func executeCloudModule(ctx context.Context, actor cloudModuleDatabase, code []byte, account int64, in cloudModuleInvocation) (json.RawMessage, error) {
+	v, e := newVM(code)
+	if e != nil {
+		return nil, e
+	}
+	defer v.close()
+	buf, run := v.module.ExportedFunction("arc_cloud_buffer"), v.module.ExportedFunction("arc_cloud_rpc")
+	if buf == nil || run == nil || len(buf.Definition().ParamTypes()) != 0 ||
+		!bytes.Equal(buf.Definition().ResultTypes(), []byte{127}) ||
+		!bytes.Equal(run.Definition().ParamTypes(), []byte{127, 127}) ||
+		!bytes.Equal(run.Definition().ResultTypes(), []byte{127}) {
+		return nil, invalidModule
+	}
+	result, _, e := execute(ctx, buf)
+	if e != nil {
+		return nil, e
+	}
+	ptr := uint32(result[0])
+	mem := v.module.ExportedMemory("memory")
+	if _, ok := mem.Read(ptr, cloudModuleBufferBytes); !ok {
+		return nil, invalidModule
+	}
+	payload, _ := json.Marshal(struct {
+		Method  string `json:"method"`
+		Account int64  `json:"account"`
+		Input   []byte `json:"input"`
+	}{in.Method, account, in.Input})
+	var status uint64
+	for i := 0; i <= cloudModuleOperations; i++ {
+		if !mem.Write(ptr, payload) {
+			return nil, invalidModule
+		}
+		out, _, e := execute(ctx, run, uint64(len(payload)), status)
+		if e != nil {
+			return nil, e
+		}
+		n := int64(int32(out[0]))
+		if n == 0 {
+			return json.RawMessage("null"), nil
+		}
+		if n < 0 {
+			if -n > 128 {
+				return nil, invalidModule
+			}
+			answer, ok := mem.Read(ptr, uint32(-n))
+			if !ok || !json.Valid(answer) {
+				return nil, invalidModule
+			}
+			// Normalize once so the first reply and receipt replays are identical.
+			var normalized bytes.Buffer
+			if json.Compact(&normalized, answer) != nil {
+				return nil, invalidModule
+			}
+			return normalized.Bytes(), nil
+		}
+		if i >= cloudModuleOperations || n > cloudModuleBufferBytes {
+			return nil, invalidModule
+		}
+		data, ok := mem.Read(ptr, uint32(n))
+		if !ok {
+			return nil, invalidModule
+		}
+		dec := json.NewDecoder(bytes.NewReader(data))
+		dec.DisallowUnknownFields()
+		var op clouddata.ModuleOperation
+		if dec.Decode(&op) != nil || dec.Decode(new(any)) != io.EOF {
+			return nil, invalidModule
+		}
+		response, err := actor.Execute(ctx, op)
+		switch {
+		case err == nil:
+			status = 200
+		case errors.Is(err, clouddata.ErrMissing):
+			status = 404
+		case errors.Is(err, clouddata.ErrDenied):
+			status = 403
+		case errors.Is(err, clouddata.ErrInvalid):
+			status = 400
+		case errors.Is(err, clouddata.ErrConflict):
+			status = 409
+		case errors.Is(err, clouddata.ErrQuota):
+			status = 429
+		default:
+			return nil, err
+		}
+		payload, e = json.Marshal(response)
+		if e != nil || len(payload) > cloudModuleBufferBytes {
+			return nil, invalidModule
+		}
+	}
+	return nil, invalidModule
+}
+
+// Standard 0.1.46 firmware already exposes Services::rpc. A reserved method
+// prefix opts into the Cloud module without a new firmware ABI or game-side
+// lease export. Only the server can find the verified lease for this paired
+// device session. Games first open Database normally (a miss is sufficient).
+func (cfg gameCloudConfig) legacyCloudRPC(ctx context.Context, in request) (result, error) {
+	var out result
+	method, ok := strings.CutPrefix(in.Text, "cdb_")
+	if !ok || method == "" || !sessionName.MatchString(method) || !keyRE.MatchString(in.Token) ||
+		!keyRE.MatchString(in.Device) || !cfg.projects[in.Game] || in.Version == nil || cfg.moduleFetch == nil ||
+		in.serviceOp != "" || len(in.Code) < 8 || len(in.Code) > 12 || !sessionName.MatchString(in.Code) {
+		return out, errDenied
+	}
+	input, e := hex.DecodeString(in.Operation)
+	if e != nil || len(input) > 64 {
+		return out, errDenied
+	}
+	verify := func(ctx context.Context, tx *sql.Tx) (clouddata.Launch, error) {
+		l, e := cfg.verifyCloudLaunch(ctx, tx, "session", digest(in.Token))
+		if e != nil || l.Game != in.Game || l.Version != *in.Version || l.Device != hex.EncodeToString(digest(in.Device)) {
+			return l, clouddata.ErrDenied
+		}
+		var slot int
+		// Slot is also bound to the session; a request cannot select a different profile.
+		if tx == nil {
+			e = cfg.db.QueryRowContext(ctx, "SELECT slot FROM sessions WHERE digest=$1", digest(in.Token)).Scan(&slot)
+		} else {
+			e = tx.QueryRowContext(ctx, "SELECT slot FROM sessions WHERE digest=$1", digest(in.Token)).Scan(&slot)
+		}
+		if e != nil || slot != in.Slot {
+			return l, clouddata.ErrDenied
+		}
+		return l, nil
+	}
+	launch, e := verify(ctx, nil)
+	if e != nil {
+		return out, e
+	}
+	code, e := cfg.moduleBytes(ctx, launch)
+	if e != nil {
+		return out, e
+	}
+	nonce := hex.EncodeToString(digest("services-rpc:" + in.Code)[:16])
+	answer, e := cfg.invokeCloudModule(ctx, verify, launch, code, cloudModuleInvocation{Method: method, Nonce: nonce, Input: input}, 128)
+	if e == nil {
+		out.Value = hex.EncodeToString(answer)
+	}
+	return out, e
+}

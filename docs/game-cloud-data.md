@@ -67,11 +67,13 @@ withdraw SQL publication or owner access for immediate denial.
 
 ## Player data API
 
-Only `/api/v1/cloud-data/database/{collection}[/{key}]` is mounted. Authorization
+Direct CRUD uses `/api/v1/cloud-data/database/{collection}[/{key}]`. Authorization
 is `Bearer cd1.…`; an account token, a Dev delegation token and browser cookies
 are rejected. There is no supplied project, realm, user, path, personal account
 ID or arbitrary filter. Collections and keys are 1–48 letters (A–Z/a–z), digits,
-underscore or hyphen. Keys are per account. Game versions share per-realm data.
+underscore or hyphen. Collections are private per account by default and can be
+shared via [Cloud Data rules](cloud-data-rules.md). Game versions share per-realm
+data, never data in another environment.
 
 - PUT `/{key}`: JSON object, maximum 4096 bytes, no Content-Encoding, exact
   Content-Length (not chunked); maximum 32 levels; no duplicate object keys.
@@ -82,7 +84,8 @@ underscore or hyphen. Keys are per account. Game versions share per-realm data.
 - GET `/{key}`: 200 normalized JSON document with explicit Content-Length
   and schema/revision headers. GET the
   collection for at most 16 metadata records; pass the prior last key as
-  `Arclet-After` for continuation. It never gives data for another player.
+  `Arclet-After` for continuation. Private collections never give another
+  player’s data; shared collections return only rule-permitted objects.
 - DELETE `/{key}`: exact schema/revision, no body; 204.
 - 400 invalid fields; 401 missing launch bearer; 403 unavailable/unauthorized
   scope or collection; 404 missing document; 409 stale revision; 413 too large;

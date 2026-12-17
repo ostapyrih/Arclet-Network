@@ -109,6 +109,8 @@ type Meta struct {
 type policy struct {
 	schema, perOwner, bytes, items int
 	read, write                    string
+	shared                         bool
+	rules                          *Rules
 }
 
 func (k Key) args(a Scope) []any {
@@ -116,7 +118,7 @@ func (k Key) args(a Scope) []any {
 }
 
 const collection = "environment=$1 AND game=$2 AND name=$3 AND kind=$4"
-const object = collection + " AND owner_id=$5 AND key=$6"
+const object = collection + " AND owner_id IS NOT DISTINCT FROM $5 AND key=$6"
 
 // Take the same collection lock for all mutations to serialize quota and CAS.
 // Database namespace is a construction-time property, not request input.
@@ -132,16 +134,37 @@ func (s *Store) getPolicy(ctx context.Context, tx *sql.Tx, a Scope, k Key, write
 	if k.Owner < 1 || !label.MatchString(k.Collection) {
 		return p, ErrInvalid
 	}
-	q := "SELECT schema_version,owner_limit,byte_limit,item_limit,read_acl,write_acl FROM " + s.relation("cd_collections") + " WHERE " + collection
+	cols := "schema_version,owner_limit,byte_limit,item_limit,read_acl,write_acl"
+	dest := []any{&p.schema, &p.perOwner, &p.bytes, &p.items, &p.read, &p.write}
+	var rawRules []byte
+	if s.gameDatabase {
+		cols += ",shared,access_rules"
+		dest = append(dest, &p.shared, &rawRules)
+	}
+	q := "SELECT " + cols + " FROM " + s.relation("cd_collections") + " WHERE " + collection
 	if write {
 		q += " FOR UPDATE"
 	}
-	err := tx.QueryRowContext(ctx, q, k.args(a)[:4]...).Scan(&p.schema, &p.perOwner, &p.bytes, &p.items, &p.read, &p.write)
+	err := tx.QueryRowContext(ctx, q, k.args(a)[:4]...).Scan(dest...)
 	if errors.Is(err, sql.ErrNoRows) {
 		return p, ErrDenied
 	}
 	if err != nil {
 		return p, err
+	}
+	if len(rawRules) > 0 {
+		p.rules, err = CompileRules(rawRules)
+		if err != nil || !p.rules.Supports(k.Kind) {
+			return p, ErrDenied
+		}
+	} else if p.shared || s.gameDatabase && a.Server {
+		return p, ErrDenied
+	}
+	if p.rules != nil {
+		if !write && !p.allows(RuleRead, a, k) {
+			return p, ErrDenied
+		}
+		return p, nil
 	}
 	if write && (k.Owner != a.AccountID || (!a.Server && p.write != "owner")) {
 		return p, ErrDenied
@@ -150,6 +173,17 @@ func (s *Store) getPolicy(ctx context.Context, tx *sql.Tx, a Scope, k Key, write
 		return p, ErrDenied
 	}
 	return p, nil
+}
+
+func (p policy) args(a Scope, k Key) []any {
+	args := k.args(a)
+	if p.shared {
+		args[4] = nil
+	}
+	return args
+}
+func (p policy) allows(action RuleAction, a Scope, k Key) bool {
+	return p.rules.Allows(action, RuleFacts{SignedIn: !a.Server, IsOwner: !p.shared && a.AccountID == k.Owner, IsServer: a.Server})
 }
 
 func (s *Store) read(ctx context.Context, k Key, fn func(*sql.Tx, []any) error) error {
@@ -165,10 +199,11 @@ func (s *Store) read(ctx context.Context, k Key, fn func(*sql.Tx, []any) error) 
 	if s.checkTx != nil && s.checkTx(ctx, tx, a) != nil {
 		return ErrDenied
 	}
-	if _, err = s.getPolicy(ctx, tx, a, k, false); err != nil {
+	p, err := s.getPolicy(ctx, tx, a, k, false)
+	if err != nil {
 		return err
 	}
-	return fn(tx, k.args(a))
+	return fn(tx, p.args(a, k))
 }
 
 func (s *Store) Get(ctx context.Context, k Key) (m Meta, b json.RawMessage, err error) {
@@ -194,7 +229,7 @@ func (s *Store) List(ctx context.Context, k Key) (out []Meta, err error) {
 		return nil, ErrInvalid
 	}
 	err = s.read(ctx, k, func(tx *sql.Tx, args []any) error {
-		rows, e := tx.QueryContext(ctx, "SELECT key,schema_version,revision,bytes,sha256 FROM "+s.relation("cd_objects")+" WHERE "+collection+" AND owner_id=$5 AND key>$6 ORDER BY key LIMIT $7", append(args, pageSize)...)
+		rows, e := tx.QueryContext(ctx, "SELECT key,schema_version,revision,bytes,sha256 FROM "+s.relation("cd_objects")+" WHERE "+collection+" AND owner_id IS NOT DISTINCT FROM $5 AND key>$6 ORDER BY key LIMIT $7", append(args, pageSize)...)
 		if e != nil {
 			return e
 		}
@@ -236,16 +271,44 @@ func (s *Store) change(ctx context.Context, a Scope, u mutation, preflight bool)
 		return 0, err
 	}
 	defer tx.Rollback()
+	rev, err := s.changeInTx(ctx, tx, a, u, preflight)
+	if err != nil || preflight {
+		return rev, err
+	}
+	return rev, tx.Commit()
+}
+
+func (s *Store) changeInTx(ctx context.Context, tx *sql.Tx, a Scope, u mutation, preflight bool) (int64, error) {
+	if !label.MatchString(u.k.Name) || u.cond.Revision < 0 || u.cond.Schema <= 0 {
+		return 0, ErrInvalid
+	}
 	p, err := s.getPolicy(ctx, tx, a, u.k, true)
 	if err != nil {
 		return 0, err
 	}
-	args := u.k.args(a)
+	args := p.args(a, u.k)
 	var old int64
 	var size int
 	err = tx.QueryRowContext(ctx, "SELECT revision,bytes FROM "+s.relation("cd_objects")+" WHERE "+object, args...).Scan(&old, &size)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return 0, err
+	}
+	if p.rules != nil {
+		action := RuleUpdate
+		if u.size == 0 {
+			action = RuleDelete
+		} else if old == 0 {
+			action = RuleCreate
+		}
+		if !p.allows(action, a, u.k) {
+			return 0, ErrDenied
+		}
+		if u.size > 0 && u.k.Kind == Database {
+			doc, ok := u.doc.(string)
+			if !ok || p.rules.ValidateDocument([]byte(doc)) != nil {
+				return 0, ErrInvalid
+			}
+		}
 	}
 	if p.schema != u.cond.Schema || old != u.cond.Revision || old == 0 && u.size == 0 {
 		return 0, ErrConflict
@@ -260,7 +323,7 @@ func (s *Store) change(ctx context.Context, a Scope, u mutation, preflight bool)
 			return 0, errBytes
 		case old == 0 && count >= p.items:
 			return 0, errItems
-		case old == 0 && own >= p.perOwner:
+		case !p.shared && old == 0 && own >= p.perOwner:
 			return 0, errOwner
 		}
 	}
@@ -291,9 +354,6 @@ func (s *Store) change(ctx context.Context, a Scope, u mutation, preflight bool)
 	}
 	if !a.Expires.After(time.Now()) {
 		return 0, ErrDenied
-	}
-	if err := tx.Commit(); err != nil {
-		return 0, err
 	}
 	return rev, nil
 }

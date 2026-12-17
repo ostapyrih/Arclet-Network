@@ -26,6 +26,11 @@ CREATE TABLE arclet_game_cloud.cd_collections (
  schema_version integer NOT NULL CHECK(schema_version=1),
  read_acl text NOT NULL DEFAULT 'owner' CHECK(read_acl='owner'),
  write_acl text NOT NULL DEFAULT 'owner' CHECK(write_acl='owner'),
+ shared boolean NOT NULL DEFAULT false,
+ access_rules jsonb,
+ rules_revision bigint NOT NULL DEFAULT 0 CHECK (rules_revision >= 0),
+ CONSTRAINT cd_rules_shape CHECK (access_rules IS NULL OR (jsonb_typeof(access_rules)='object' AND octet_length(access_rules::text)<=8192)),
+ CONSTRAINT cd_shared_needs_rules CHECK (NOT shared OR access_rules IS NOT NULL),
  owner_limit integer NOT NULL CHECK(owner_limit=8),
  byte_limit bigint NOT NULL CHECK(byte_limit=65536),
  item_limit integer NOT NULL CHECK(item_limit=64),
@@ -34,14 +39,14 @@ CREATE TABLE arclet_game_cloud.cd_collections (
 );
 CREATE TABLE arclet_game_cloud.cd_objects (
  environment text NOT NULL, game text NOT NULL, name text NOT NULL, kind text NOT NULL,
- owner_id bigint NOT NULL REFERENCES public.accounts ON DELETE CASCADE,
+ owner_id bigint REFERENCES public.accounts ON DELETE CASCADE,
  key text NOT NULL CHECK(key ~ '^[A-Za-z0-9_-]{1,48}$'),
  schema_version integer NOT NULL CHECK(schema_version=1),
  revision bigint GENERATED ALWAYS AS IDENTITY UNIQUE,
  bytes integer NOT NULL CHECK(bytes BETWEEN 1 AND 4096),
  document jsonb NOT NULL CHECK(jsonb_typeof(document)='object'),
  sha256 bytea CHECK(sha256 IS NULL),
- PRIMARY KEY(environment,game,name,kind,owner_id,key),
+ CONSTRAINT cd_object_scope_key UNIQUE NULLS NOT DISTINCT (environment,game,name,kind,owner_id,key),
  FOREIGN KEY(environment,game,name,kind) REFERENCES arclet_game_cloud.cd_collections
 );
 CREATE TABLE arclet_game_cloud.game_leases (
@@ -61,3 +66,15 @@ CREATE TABLE arclet_game_cloud.game_leases (
  OR (environment='testers' AND review IS NULL AND job IS NOT NULL AND sha512=private_sha512)
  OR (environment='development' AND review IS NULL AND job IS NULL AND sha512=private_sha512))
 );
+
+CREATE TABLE IF NOT EXISTS arclet_game_cloud.module_receipts (
+  environment text NOT NULL, game text NOT NULL,
+  build text NOT NULL CHECK(build ~ '^[0-9a-f]{128}$'),
+  account_id bigint NOT NULL REFERENCES accounts ON DELETE CASCADE,
+  nonce text NOT NULL CHECK(nonce ~ '^[0-9a-f]{32}$'),
+  fingerprint bytea NOT NULL CHECK(octet_length(fingerprint)=32),
+  response bytea NOT NULL CHECK(octet_length(response) BETWEEN 1 AND 2048),
+  created timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY(environment,game,build,account_id,nonce),
+  FOREIGN KEY(environment,game) REFERENCES arclet_game_cloud.game_access
+ );

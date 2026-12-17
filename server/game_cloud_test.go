@@ -87,12 +87,31 @@ func verifyPrimaryGameCloud(t *testing.T, db *sql.DB) {
 	// Exercise upgrade of the already deployed two-realm schema.
 	legacy := strings.ReplaceAll(string(schema), "environment IN ('development','testers','production')", "environment IN ('testers','production')")
 	legacy = strings.ReplaceAll(legacy, "\n OR (environment='development' AND review IS NULL AND job IS NULL AND sha512=private_sha512)", "")
+	legacy = strings.ReplaceAll(legacy, " owner_id bigint REFERENCES", " owner_id bigint NOT NULL REFERENCES")
+	legacy = strings.ReplaceAll(legacy, "CONSTRAINT cd_object_scope_key UNIQUE NULLS NOT DISTINCT", "PRIMARY KEY")
+	lines := strings.Split(legacy, "\n")
+	for i, l := range lines {
+		if strings.Contains(l, " shared boolean ") || strings.Contains(l, " access_rules jsonb") ||
+			strings.Contains(l, " rules_revision bigint") || strings.Contains(l, " CONSTRAINT cd_rules_shape") ||
+			strings.Contains(l, " CONSTRAINT cd_shared_needs_rules") {
+			lines[i] = ""
+		}
+	}
+	legacy = strings.Join(lines, "\n")
+	rulesMigration, e := os.ReadFile("../migrations/046_game_cloud_rules.sql")
+	must(e)
+	moduleMigration, e := os.ReadFile("../migrations/047_game_cloud_module_rpc.sql")
+	must(e)
 	tx, e := db.Begin()
 	must(e)
 	defer tx.Rollback()
 	_, e = tx.Exec(legacy)
 	must(e)
 	_, e = tx.Exec(string(devSchema))
+	must(e)
+	_, e = tx.Exec(string(rulesMigration))
+	must(e)
+	_, e = tx.Exec(string(moduleMigration))
 	must(e)
 	must(tx.Commit())
 	t.Setenv("ARCLET_ENV", "production")
@@ -232,6 +251,30 @@ func verifyPrimaryGameCloud(t *testing.T, db *sql.DB) {
 		path + "/games/" + game + ".json": fmt.Sprintf(`{"format":1,"revision":%q,"game":{"id":%q,"version":%q,"sha512":%q,"size":512,"build_sha512":%q,"review_id":%d,"downloads":{"esp32s3":{"sha512":%q,"size":512}}}}`, catalogRev, game, storeVersionText, storeHash, storePrivate, review, variant),
 	}
 	cfg := gameCloudConfig{db: db, signer: ed25519.NewKeyFromSeed(attestation).Public().(ed25519.PublicKey), projects: map[string]bool{game: true}}
+	moduleV := v + 2
+	moduleCode := mailboxWasm(fixtureModuleOperation)
+	modulePkg := make([]byte, 132+len(moduleCode)+72)
+	copy(modulePkg, "ACL0")
+	le.PutUint32(modulePkg[8:], 24)
+	le.PutUint32(modulePkg[16:], 100)
+	le.PutUint32(modulePkg[20:], 1)
+	copy(modulePkg[24:], "ARCM")
+	le.PutUint32(modulePkg[32:], uint32(moduleV))
+	copy(modulePkg[72:100], game)
+	modulePkg[100] = 128
+	le.PutUint32(modulePkg[108:], 132)
+	le.PutUint32(modulePkg[112:], uint32(len(moduleCode)))
+	copy(modulePkg[132:], moduleCode)
+	moduleDigest := fmt.Sprintf("%x", sha512.Sum512(modulePkg))
+	exec(`INSERT INTO developer_builds(project,sha512,version,bytes,architectures,policy,original_release,compatibility)
+ VALUES($1,$2,$3,$4,'ESP32',0,false,$5)`, game, moduleDigest, moduleV, len(modulePkg), string(comp))
+	cfg.moduleFetch = func(_ context.Context, path string, limit int) ([]byte, error) {
+		if path != game+"/"+moduleDigest+".arc" || len(modulePkg) > limit {
+			return nil, errDenied
+		}
+		return modulePkg, nil
+	}
+
 	cfg.catalog = func(ctx context.Context, id string) (catalogGame, error) {
 		return verifiedAchievementCatalog(ctx, id, storeRoot, func(ctx context.Context, name string, limit int) ([]byte, error) {
 			raw, ok := docs[strings.TrimSuffix(name, ".sig")]
@@ -255,7 +298,7 @@ func verifyPrimaryGameCloud(t *testing.T, db *sql.DB) {
 	srv := httptest.NewTLSServer(&mux)
 	defer srv.Close()
 	cfg.host = strings.TrimPrefix(srv.URL, "https://")
-	mux.Handle("POST /api/v1/id/{op}", identity(db, &hub{db: db}))
+	mux.Handle("POST /api/v1/id/{op}", identity(db, &hub{db: db}, cfg.legacyCloudRPC))
 	must(mountGameCloud(&mux, cfg))
 	if browser {
 		mux.HandleFunc("GET /developer/games/{game}/{$}", func(w http.ResponseWriter, r *http.Request) { http.ServeFile(w, r, "../web/index.html") })
@@ -420,6 +463,29 @@ func verifyPrimaryGameCloud(t *testing.T, db *sql.DB) {
 	if data := control(ownerCookie, "testers", "status", "", 200); !bytes.Contains(data, []byte(`"items":8`)) || bytes.Contains(data, []byte("slot1")) {
 		t.Fatal("owner usage leaked raw state or missing")
 	}
+	ownerCLI, testCLI := secret(32), secret(32)
+	exec("INSERT INTO developer_cli_tokens(digest,account_id) VALUES($1,1),($2,2)", digest(ownerCLI), digest(testCLI))
+	rulesPath := strings.Replace(gameCloudOwnerPath, "{game}", game, 1)
+	const rulesJSON = `{"version":1,"read":"signedIn","create":"signedIn","update":"isServer","delete":"isServer","validate":{"fields":{"score":{"type":"integer","required":true,"min":0,"max":100}}}}`
+	rulesCommand := func(action string, rev int) []byte {
+		return []byte(fmt.Sprintf(`{"environment":"testers","action":%q,"name":"shared-score","shared":true,"rulesRevision":%d,"rules":%s}`, action, rev, rulesJSON))
+	}
+	call("POST", rulesPath, testCLI, "", rulesCommand("apply-rules", 0), "", 403)
+	call("POST", rulesPath, ownerCLI, "", rulesCommand("validate-rules", 0), "", 200)
+	keyShared := gameCloudDBPath + "shared-score/round1"
+	call("GET", keyShared, testLease, "", nil, "", 403)
+	call("POST", rulesPath, ownerCLI, "", rulesCommand("apply-rules", 0), "", 200)
+	call("POST", rulesPath, ownerCLI, "", rulesCommand("apply-rules", 0), "", 409)
+	call("PUT", keyShared, testLease, "", []byte(`{"score":101}`), "0", 400)
+	_, sh := call("PUT", keyShared, testLease, "", []byte(`{"score":29}`), "0", 204)
+	call("PUT", keyShared, testLease, "", []byte(`{"score":42}`), sh.Get("Arclet-Revision"), 403)
+	call("DELETE", keyShared, testLease, "", nil, sh.Get("Arclet-Revision"), 403)
+	call("GET", keyShared, testLease, "", nil, "", 200)
+	var sharedRows int
+	must(db.QueryRow("SELECT count(*) FROM arclet_game_cloud.cd_objects WHERE name='shared-score' AND owner_id IS NULL").Scan(&sharedRows))
+	if sharedRows != 1 {
+		t.Fatal("shared document incorrectly bound to player")
+	}
 	if browser {
 		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 		cmd := osExec.CommandContext(ctx, "python3", "../tests/primary_cloud_browser.py", srv.URL, game)
@@ -488,14 +554,48 @@ func verifyPrimaryGameCloud(t *testing.T, db *sql.DB) {
 	launch(badLocal, ownerSession, 400)
 	ownerStore := launch(other, ownerSession, 200)
 	call("GET", key, ownerStore, "", nil, "", 404)
+	call("GET", keyShared, ownerStore, "", nil, "", 403)
 	ownLease := launch(ownTest, ownerSession, 200)
 	call("GET", key, ownLease, "", nil, "", 404)
+	sharedGot, _ := call("GET", keyShared, ownLease, "", nil, "", 200)
+	if string(sharedGot) != `{"score": 29}` {
+		t.Fatal("second account did not see the same shared object")
+	}
 	// Switching back recovers only this owner's Dev data, even after both other launches.
 	devLease = launch(local, ownerSession, 200)
 	got, _ = call("GET", key, devLease, "", nil, "", 200)
 	if string(got) != `{"d": 3}` {
 		t.Fatal("Dev data changed across other realm launches")
 	}
+	// Same authenticated Cloud Database launch, exact uploaded module bytes,
+	// no accepted server bit or operation in a native game request.
+	moduleLaunch := local
+	moduleLaunch.Version, moduleLaunch.SHA512 = &moduleV, moduleDigest
+	moduleLease := launch(moduleLaunch, ownerSession, 200)
+	moduleRules := []byte(`{"environment":"development","action":"apply-rules","name":"module-only","shared":true,"rulesRevision":0,"rules":{"version":1,"read":"signedIn","create":"isServer","update":"isServer","delete":"isServer","validate":{"fields":{"score":{"type":"integer","required":true,"min":0,"max":100}}}}}`)
+	call("POST", rulesPath, ownerCLI, "", moduleRules, "", 200)
+	moduleKey := gameCloudDBPath + "module-only/round1"
+	call("PUT", moduleKey, moduleLease, "", []byte(`{"score":37}`), "0", 403)
+	call("GET", moduleKey, moduleLease, "", nil, "", 404)
+	const nativeNonce = "fixture9012"
+	nativeModuleRPC := request{Action: "gameRPC", Text: "cdb_award", Code: nativeNonce, Token: ownerSession, Device: ownerDevice, Slot: *moduleLaunch.Slot, Game: game, Version: &moduleV}
+	badNative := nativeModuleRPC
+	badNative.Version = &v
+	id("", "lobby", badNative, 403)
+	outNative := id("", "lobby", nativeModuleRPC, 200)
+	if outNative.Value != hex.EncodeToString([]byte("true")) {
+		t.Fatal("existing native Services RPC did not return module result")
+	}
+	_, firstResult := call("GET", moduleKey, moduleLease, "", nil, "", 200)
+	replayed := id("", "lobby", nativeModuleRPC, 200)
+	_, secondResult := call("GET", moduleKey, moduleLease, "", nil, "", 200)
+	if outNative.Value != replayed.Value || firstResult.Get("Arclet-Revision") != secondResult.Get("Arclet-Revision") {
+		t.Fatal("replay duplicated module write")
+	}
+	collision := nativeModuleRPC
+	collision.Text = "cdb_other"
+	id("", "lobby", collision, 409)
+	devLease = launch(local, ownerSession, 200)
 	control(ownerCookie, "development", "disable", "", 200)
 	call("GET", key, devLease, "", nil, "", 403)
 	control(ownerCookie, "development", "enable", "", 200)
@@ -509,7 +609,7 @@ func verifyPrimaryGameCloud(t *testing.T, db *sql.DB) {
 	launch(base, session, 403)
 	var kept int
 	must(db.QueryRow("SELECT count(*) FROM arclet_game_cloud.cd_objects WHERE environment='testers'").Scan(&kept))
-	if kept != 8 {
+	if kept != 9 {
 		t.Fatal("test data lost or leaked")
 	}
 	if snapshot() != persisted {

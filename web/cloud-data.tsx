@@ -4,11 +4,11 @@ import {t} from './language'
 import './cloud-data.css'
 
 type Build={version:number;sha512:string;enabled:boolean}
-type Collection={name:string;schema:number;items:number;bytes:number;byteLimit:number;itemLimit:number;ownerLimit:number}
+type Collection={name:string;schema:number;items:number;bytes:number;byteLimit:number;itemLimit:number;ownerLimit:number;shared?:boolean;rulesRevision?:number;rules?:unknown;rulesSource?:string}
 type Data={game:string;environment:'development';builds:Build[];collections:Collection[];collectionLimit:number}
 type Change={action:'status'}|{action:'create';name:string}|{action:'enable'|'disable';version:number;sha512:string}
 
-function reason(code:string,action:Change['action']){
+function reason(code:string,action:PrimaryAction){
   switch(code){
     case 'conflict':return action==='create'?t('This collection already exists. Refresh the list.','Така колекція вже є. Оновіть список.'):
       t('The build or its access changed. Refresh to see the current state.','Збірка або її доступ змінилися. Оновіть дані.')
@@ -32,7 +32,9 @@ export function CloudData({game,environment,failed,retry}:{game:string;environme
 
 type Realm='development'|'testers'|'production'
 type PrimaryData={game:string;environment:Realm;enabled:boolean;collections:Collection[];collectionLimit:number}
-type PrimaryAction='status'|'create'|'enable'|'disable'
+type PrimaryAction='status'|'create'|'enable'|'disable'|'validate-rules'|'apply-rules'
+type RuleInput={name:string;shared:boolean;rulesRevision:number;rawRules:string}
+const ownerRules={version:1,read:'isOwner',create:'isOwner',update:'isOwner',delete:'isOwner'}
 const realmLabel=(realm:Realm)=>realm==='development'?'Development':realm==='testers'?'Testers':'Store'
 
 function PrimaryDatabase({game}:{game:string}){
@@ -56,14 +58,16 @@ function PrimaryRealm({game,realm}:{game:string;realm:Realm}){
   const [message,setMessage]=useState('')
   const [error,setError]=useState('')
   const active=useRef<AbortController|null>(null)
-  async function send(action:PrimaryAction){
+  async function send(action:PrimaryAction,rules?:RuleInput){
     if(active.current)return
     const controller=new AbortController()
     active.current=controller;setBusy(true);setError('');setMessage('')
     try{
+      const {rawRules,...ruleMeta}=rules??{}
+      const payload=JSON.stringify({environment:realm,action,...(action==='create'?{name}:{}),...ruleMeta})
       const res=await fetch('/api/v1/developer/cloud-data/'+encodeURIComponent(game),{
         method:'POST',credentials:'same-origin',redirect:'error',headers:{'Content-Type':'application/json'},
-        signal:controller.signal,body:JSON.stringify({environment:realm,action,...(action==='create'?{name}:{})})})
+        signal:controller.signal,body:rawRules===undefined?payload:payload.slice(0,-1)+',"rules":'+rawRules+'}' })
       if(controller.signal.aborted)return
       if(res.status===403||res.status===404){
         setData(undefined);setError(t('Cloud Data is not enabled for this project.','Cloud Data не ввімкнено для цього проєкту.'));return
@@ -71,11 +75,18 @@ function PrimaryRealm({game,realm}:{game:string;realm:Realm}){
       const d=await res.json()
       if(!res.ok){
         if(res.status===401)setData(undefined)
+        if(rules){
+          setError(res.status===409?t('Rules or collection changed. Refresh and retry.','Правила або колекція змінилися. Оновіть і повторіть.'):
+            res.status===400?t('Invalid rules. Check the JSON keys and rule values.','Некоректні правила. Перевірте ключі JSON і значення.'):reason(d.error,action))
+          return
+        }
         setError(d.error==='sign_in'?t('Sign in as the project owner.','Увійдіть як власник проєкту.'):reason(d.error,action))
         return
       }
       if(d.game!==game||d.environment!==realm||typeof d.enabled!=='boolean'||!Array.isArray(d.collections))throw Error()
       setData(d)
+      if(action==='validate-rules')setMessage(t('Rules are valid. No changes were saved.','Правила коректні. Зміни не збережено.'))
+      if(action==='apply-rules')setMessage(t('Rules applied.','Правила застосовано.'))
       if(action==='create'){setName('');setMessage(t('Collection created.','Колекцію створено.'))}
       if(action==='disable')setMessage(t('Access disabled. Existing data was kept.','Доступ вимкнено. Наявні дані збережено.'))
       if(action==='enable')setMessage(t('Database access enabled.','Доступ до Database увімкнено.'))
@@ -102,7 +113,10 @@ function PrimaryRealm({game,realm}:{game:string;realm:Realm}){
     </div>
     {data&&<div className="cd-card">
       <div className="cd-row"><h4>{t('Collections','Колекції')}</h4><small>{data.collections.length} / {data.collectionLimit}</small></div>
-      {data.collections.map(c=><CollectionMeter key={c.name} c={c}/>)}
+      {data.collections.map(c=><div key={c.name}>
+        <CollectionMeter c={c}/>
+        <RuleEditor key={c.rulesRevision??0} name={c.name} collection={c} realm={realm} busy={busy} submit={(action,input)=>void send(action,input)}/>
+      </div>)}
       {data.collections.length>=data.collectionLimit?<p>{reason('quota_collections','create')}</p>:<form onSubmit={e=>{e.preventDefault();if(/^[A-Za-z0-9_-]{1,48}$/.test(name))void send('create')}}>
         <label htmlFor="cd-main-name">{t('New private collection','Нова приватна колекція')}</label>
         <div className="cd-input"><input id="cd-main-name" autoComplete="off" disabled={busy} value={name} onChange={e=>setName(e.target.value)}
@@ -112,6 +126,30 @@ function PrimaryRealm({game,realm}:{game:string;realm:Realm}){
       </form>}
     </div>}
   </>
+}
+function RuleEditor({name,collection,realm,busy,submit}:{name:string;collection:Collection;realm:Realm;busy:boolean;submit:(action:PrimaryAction,input:RuleInput)=>void}){
+  const [raw,setRaw]=useState(()=>collection.rulesSource??JSON.stringify(collection.rules??ownerRules,null,2))
+  const [shared,setShared]=useState(!!collection.shared)
+  const [error,setError]=useState('')
+  function send(action:'validate-rules'|'apply-rules'){
+    try{
+      const rules:unknown=JSON.parse(raw)
+      if(!rules||typeof rules!=='object'||Array.isArray(rules))throw Error()
+      setError('')
+      submit(action,{name,shared,rulesRevision:collection.rulesRevision??0,rawRules:raw.trim()})
+    }catch{setError(t('Enter a JSON rules object.','Введіть JSON-об’єкт правил.'))}
+  }
+  return <details className="cd-rules">
+    <summary>{t('Access rules','Правила доступу')} · {realmLabel(realm)}</summary>
+    <label><input type="checkbox" checked={shared} disabled={busy||collection.items>0} onChange={e=>setShared(e.target.checked)}/> {t('Shared collection','Спільна колекція')}</label>
+    <label htmlFor={'cd-rules-'+name}>{t('Rules JSON','Правила JSON')} · {name}</label>
+    <textarea id={'cd-rules-'+name} rows={10} value={raw} maxLength={8192} spellCheck={false} onChange={e=>setRaw(e.target.value)}/>
+    {error&&<p role="alert">{error}</p>}
+    <div className="cd-realms">
+      <button type="button" className="dev-secondary" disabled={busy} onClick={()=>send('validate-rules')}>{t('Validate','Перевірити')}</button>
+      <button type="button" className="dev-secondary" disabled={busy} onClick={()=>send('apply-rules')}>{t('Apply to','Застосувати до')} {realmLabel(realm)}</button>
+    </div>
+  </details>
 }
 function CollectionMeter({c}:{c:Collection}){
   return <div className="cd-collection">

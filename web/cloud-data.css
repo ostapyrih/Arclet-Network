@@ -20,3 +20,6 @@
 @media(max-width:480px){.cd-root .cd-input button{flex:1 1 100%}}
 .cd-realms{display:flex;flex-wrap:wrap;gap:8px}
 .cd-root .cd-realms button[aria-pressed=true]{background:#293927;color:#bcfa75}
+.cd-rules { display: grid; gap: .5rem; }
+.cd-rules label { display: block; margin-top: .5rem; }
+.cd-rules textarea { width: 100%; box-sizing: border-box; resize: vertical; font: inherit; font-family: monospace; color: inherit; background: transparent; padding: .5rem; }

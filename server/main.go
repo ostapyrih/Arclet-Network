@@ -132,7 +132,8 @@ func main() {
 	}
 	go expirePackages(db)
 	handler := http.NewServeMux()
-	if err := mountConfiguredGameCloud(db, handler); err != nil {
+	var cloudRPC func(context.Context, request) (result, error)
+	if err := mountConfiguredGameCloud(db, handler, func(cfg gameCloudConfig) { cloudRPC = cfg.legacyCloudRPC }); err != nil {
 		log.Print("Cloud Data game routes left unmounted: ", err)
 	}
 	canaryCtx, cancelCanary := context.WithTimeout(context.Background(), 2*time.Second)
@@ -144,7 +145,7 @@ func main() {
 		handler.Handle("GET "+productionDatabaseCanaryPath, canary)
 		handler.Handle("PUT "+productionDatabaseCanaryPath, canary)
 	}
-	handler.Handle("POST /api/v1/id/{op}", identity(db, matches))
+	handler.Handle("POST /api/v1/id/{op}", identity(db, matches, cloudRPC))
 	handler.HandleFunc("GET /api/v1/id/java-cover", javaCoverHTTP(db))
 	builds := developerBuilds(db, make(chan struct{}, 1))
 	assets := developerAssets(db, make(chan struct{}, 6))

@@ -7,16 +7,23 @@ import (
 	"errors"
 	"net/http"
 	"time"
+
+	"github.com/ostapyrih/Arclet-Network/server/internal/clouddata"
 )
 
 const gameCloudCollections = 8
 
 var gameCloudCollectionQuota = errors.New("Game Cloud Data collection quota")
+var gameCloudRulesInvalid = errors.New("invalid or oversized Cloud Data rules")
 
 type gameCloudOwnerAction struct {
-	Environment string `json:"environment"`
-	Action      string `json:"action"`
-	Name        string `json:"name,omitempty"`
+	Environment   string          `json:"environment"`
+	Action        string          `json:"action"`
+	Name          string          `json:"name,omitempty"`
+	Rules         json.RawMessage `json:"rules,omitempty"`
+	Shared        *bool           `json:"shared,omitempty"`
+	RulesRevision *int64          `json:"rulesRevision,omitempty"`
+	cli           bool
 }
 type gameCloudOwnerView struct {
 	Game            string          `json:"game"`
@@ -30,26 +37,49 @@ func (cfg gameCloudConfig) ownerHTTP(w http.ResponseWriter, r *http.Request) {
 	game := r.PathValue("game")
 	// The environment field is a control-plane selection only. It never scopes
 	// a game request, and the Console cannot issue player leases or read values.
-	if !cfg.transport(r) || gameCloudHeader(r, "Origin") != "https://"+cfg.host ||
-		!sameOriginAccountJSON(r) || !gameCloudPayload(r, 1024) ||
-		len(r.Header.Values("Authorization")) != 0 || !cfg.projects[game] {
+	if !cfg.transport(r) || !gameCloudPayload(r, 9216) || !cfg.projects[game] {
 		gameCloudError(w, 403, "denied")
 		return
 	}
-	cookie, e := r.Cookie(cookieName)
-	if e != nil || !keyRE.MatchString(cookie.Value) {
+	token, cli := "", len(r.Header.Values("Authorization")) != 0
+	if cli {
+		if len(r.Header.Values("Authorization")) != 1 || r.Header.Get("Cookie") != "" ||
+			gameCloudHeader(r, "Origin") != "" || r.Header.Get("Content-Type") != "application/json" {
+			gameCloudError(w, 403, "denied")
+			return
+		}
+		token = cliBearer(r)
+	} else {
+		if gameCloudHeader(r, "Origin") != "https://"+cfg.host || !sameOriginAccountJSON(r) {
+			gameCloudError(w, 403, "denied")
+			return
+		}
+		if cookie, e := r.Cookie(cookieName); e == nil && keyRE.MatchString(cookie.Value) {
+			token = cookie.Value
+		}
+	}
+	if token == "" {
 		gameCloudError(w, 401, "sign_in")
 		return
 	}
 	var in gameCloudOwnerAction
-	if !gameCloudDecode(w, r, &in) || !(in.Environment == "development" || in.Environment == "testers" || in.Environment == "production") ||
-		(in.Action == "create" && !cloudCollectionName.MatchString(in.Name)) || (in.Action != "create" && in.Name != "") {
+	if !gameCloudDecodeLimit(w, r, &in, 9216) || !(in.Environment == "development" || in.Environment == "testers" || in.Environment == "production") {
 		gameCloudError(w, 400, "invalid")
 		return
 	}
+	in.cli = cli
+	valid := false
 	switch in.Action {
-	case "status", "create", "enable", "disable":
-	default:
+	case "status", "enable", "disable":
+		valid = in.Name == "" && len(in.Rules) == 0 && in.Shared == nil && in.RulesRevision == nil && (!cli || in.Action == "status")
+	case "create":
+		valid = !cli && cloudCollectionName.MatchString(in.Name) && len(in.Rules) == 0 && in.Shared == nil && in.RulesRevision == nil
+	case "validate-rules", "apply-rules":
+		rules, err := clouddata.CompileRules(in.Rules)
+		valid = err == nil && rules.Supports(clouddata.Database) && cloudCollectionName.MatchString(in.Name) && in.Shared != nil &&
+			in.RulesRevision != nil && *in.RulesRevision >= 0
+	}
+	if !valid {
 		gameCloudError(w, 400, "invalid")
 		return
 	}
@@ -62,7 +92,7 @@ func (cfg gameCloudConfig) ownerHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer tx.Rollback()
-	if e = gameCloudOwnerRun(ctx, tx, digest(cookie.Value), in, &out); e == nil {
+	if e = gameCloudOwnerRun(ctx, tx, digest(token), in, &out); e == nil {
 		e = tx.Commit()
 	}
 	switch {
@@ -70,6 +100,8 @@ func (cfg gameCloudConfig) ownerHTTP(w http.ResponseWriter, r *http.Request) {
 		gameCloudJSON(w, 200, out)
 	case errors.Is(e, errConflict):
 		gameCloudError(w, 409, "conflict")
+	case errors.Is(e, gameCloudRulesInvalid):
+		gameCloudError(w, 400, "invalid")
 	case errors.Is(e, gameCloudCollectionQuota):
 		gameCloudError(w, 429, "quota_collections")
 	default:
@@ -78,13 +110,19 @@ func (cfg gameCloudConfig) ownerHTTP(w http.ResponseWriter, r *http.Request) {
 }
 func gameCloudOwnerRun(ctx context.Context, tx *sql.Tx, session []byte, in gameCloudOwnerAction, out *gameCloudOwnerView) error {
 	var owner int64
-	if e := tx.QueryRowContext(ctx, `SELECT p.owner_id FROM public.developer_projects p
+	auth := `SELECT p.owner_id FROM public.developer_projects p
  JOIN public.sessions s ON s.account_id=p.owner_id WHERE p.game=$1 AND s.digest=$2
- AND s.device IS NULL AND s.slot IS NULL AND s.expires>statement_timestamp() FOR UPDATE OF p FOR SHARE OF s`,
+ AND s.device IS NULL AND s.slot IS NULL AND s.expires>statement_timestamp() FOR UPDATE OF p FOR SHARE OF s`
+	if in.cli {
+		auth = `SELECT p.owner_id FROM public.developer_projects p
+ JOIN public.developer_cli_tokens s ON s.account_id=p.owner_id WHERE p.game=$1 AND s.digest=$2
+ AND s.expires>statement_timestamp() FOR UPDATE OF p FOR SHARE OF s`
+	}
+	if e := tx.QueryRowContext(ctx, auth,
 		out.Game, session).Scan(&owner); e != nil {
 		return e
 	}
-	if in.Action != "status" {
+	if in.Action != "status" && in.Action != "validate-rules" {
 		if _, e := tx.ExecContext(ctx, `INSERT INTO arclet_game_cloud.game_access(environment,game)
  VALUES($1,$2) ON CONFLICT DO NOTHING`, in.Environment, out.Game); e != nil {
 			return e
@@ -99,6 +137,56 @@ func gameCloudOwnerRun(ctx context.Context, tx *sql.Tx, session []byte, in gameC
 		}
 		if n, e := res.RowsAffected(); e != nil || n != 1 {
 			return errConflict
+		}
+	case "validate-rules", "apply-rules":
+		var bytes int
+		if e := tx.QueryRowContext(ctx, "SELECT octet_length(($1::jsonb)::text)", string(in.Rules)).Scan(&bytes); e != nil || bytes > 8192 {
+			return gameCloudRulesInvalid
+		}
+		// Resolve and lock the collection state before applying a compare-and-swap.
+		// Never reinterpret existing private objects as shared (or the reverse).
+		var currentRevision int64
+		var shared bool
+		e := tx.QueryRowContext(ctx, `SELECT shared,rules_revision FROM arclet_game_cloud.cd_collections
+ WHERE environment=$1 AND game=$2 AND kind='database' AND name=$3 FOR UPDATE`, in.Environment, out.Game, in.Name).Scan(&shared, &currentRevision)
+		if e != nil && !errors.Is(e, sql.ErrNoRows) {
+			return e
+		}
+		exists := e == nil
+		if in.RulesRevision == nil || *in.RulesRevision != currentRevision || in.Shared == nil {
+			return errConflict
+		}
+		if exists && shared != *in.Shared {
+			var hasObjects bool
+			if e = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM arclet_game_cloud.cd_objects WHERE environment=$1 AND game=$2 AND kind='database' AND name=$3)`, in.Environment, out.Game, in.Name).Scan(&hasObjects); e != nil {
+				return e
+			}
+			if hasObjects {
+				return errConflict
+			}
+		}
+		if !exists {
+			var n int
+			if e = tx.QueryRowContext(ctx, `SELECT count(*) FROM arclet_game_cloud.cd_collections WHERE environment=$1 AND game=$2 AND kind='database'`, in.Environment, out.Game).Scan(&n); e != nil {
+				return e
+			}
+			if n >= gameCloudCollections {
+				return gameCloudCollectionQuota
+			}
+		}
+		if in.Action == "apply-rules" {
+			if exists {
+				_, e = tx.ExecContext(ctx, `UPDATE arclet_game_cloud.cd_collections
+ SET shared=$4,access_rules=$5::jsonb,rules_revision=rules_revision+1
+ WHERE environment=$1 AND game=$2 AND kind='database' AND name=$3`, in.Environment, out.Game, in.Name, *in.Shared, string(in.Rules))
+			} else {
+				_, e = tx.ExecContext(ctx, `INSERT INTO arclet_game_cloud.cd_collections
+ (environment,game,name,kind,schema_version,owner_limit,byte_limit,item_limit,shared,access_rules,rules_revision)
+ VALUES($1,$2,$3,'database',1,8,65536,64,$4,$5::jsonb,1)`, in.Environment, out.Game, in.Name, *in.Shared, string(in.Rules))
+			}
+			if e != nil {
+				return e
+			}
 		}
 	case "create":
 		var n int
@@ -122,6 +210,7 @@ func gameCloudOwnerRun(ctx context.Context, tx *sql.Tx, session []byte, in gameC
 	return tx.QueryRowContext(ctx, `SELECT coalesce((SELECT enabled FROM arclet_game_cloud.game_access WHERE environment=$1 AND game=$2),false),
  coalesce((SELECT json_agg(entries ORDER BY entries.name) FROM (
  SELECT c.name,c.schema_version AS schema,c.owner_limit AS "ownerLimit",c.byte_limit AS "byteLimit",c.item_limit AS "itemLimit",
+ c.shared,c.rules_revision AS "rulesRevision",c.access_rules AS rules,c.access_rules::text AS "rulesSource",
  COALESCE(sum(o.bytes),0) AS bytes,count(o.key) AS items
  FROM arclet_game_cloud.cd_collections c LEFT JOIN arclet_game_cloud.cd_objects o USING(environment,game,name,kind)
  WHERE c.environment=$1 AND c.game=$2 AND c.kind='database' GROUP BY c.environment,c.game,c.name,c.kind

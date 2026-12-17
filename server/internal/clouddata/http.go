@@ -17,8 +17,9 @@ import (
 // Launch is the result of verifying a scoped lease, never client input.
 type Launch struct {
 	Scope
-	Binding [32]byte // fingerprint of immutable verified delegation; never serialized
-	Channel string   // "test" (Development) or "store" (Production)
+	Binding      [32]byte // fingerprint of immutable verified delegation; never serialized
+	Channel      string   // "test" (Development) or "store" (Production)
+	SourceSHA512 string   // exact inspected upload; never accepted from the game as authority
 }
 
 // VerifyLaunch authenticates the opaque bearer and derives a stable launch

@@ -34,16 +34,17 @@ const gameCloudSeconds = 120
 const gameCloudFeature = "b.compatibility->>'sdk_version' = '" + currentGameSDK + "' AND (b.compatibility->'uses'->'features' ? 'cloud-database' OR b.compatibility->'requires'->'features' ? 'cloud-database')"
 
 type gameCloudConfig struct {
-	db       *sql.DB
-	host     string
-	proxy    netip.Addr
-	proxyKey string
-	projects map[string]bool // immutable, exactly scoped, no global allow
-	signer   ed25519.PublicKey
-	catalog  achievementCatalogReader
+	db          *sql.DB
+	host        string
+	proxy       netip.Addr
+	proxyKey    string
+	projects    map[string]bool // immutable, exactly scoped, no global allow
+	signer      ed25519.PublicKey
+	catalog     achievementCatalogReader
+	moduleFetch fetchFile
 }
 
-func mountConfiguredGameCloud(db *sql.DB, mux *http.ServeMux) error {
+func mountConfiguredGameCloud(db *sql.DB, mux *http.ServeMux, install ...func(gameCloudConfig)) error {
 	if !flagEnabled("ARCLET_ENABLE_GAME_CLOUD_DATA") {
 		return nil
 	}
@@ -67,6 +68,11 @@ func mountConfiguredGameCloud(db *sql.DB, mux *http.ServeMux) error {
 		}
 		cfg.projects[game] = true
 	}
+	if store := privateBuildStore(); store.client != nil {
+		cfg.moduleFetch = func(ctx context.Context, path string, limit int) ([]byte, error) {
+			return store.fetch(ctx, "/contents/builds/"+path, int64(limit))
+		}
+	}
 	cfg.proxyKey = os.Getenv("ARCLET_GAME_CLOUD_PROXY_KEY")
 	if raw := os.Getenv("ARCLET_GAME_CLOUD_PROXY_IP"); raw != "" {
 		cfg.proxy, e = netip.ParseAddr(raw)
@@ -78,7 +84,13 @@ func mountConfiguredGameCloud(db *sql.DB, mux *http.ServeMux) error {
 	} else if cfg.proxyKey != "" {
 		return errors.New("Cloud Data proxy key requires a pinned proxy IP")
 	}
-	return mountGameCloud(mux, cfg)
+	if e := mountGameCloud(mux, cfg); e != nil {
+		return e
+	}
+	for _, set := range install {
+		set(cfg)
+	}
+	return nil
 }
 
 func mountGameCloud(mux *http.ServeMux, cfg gameCloudConfig) error {
@@ -170,7 +182,11 @@ func gameCloudPayload(r *http.Request, max int64) bool {
 // These wire structs use only top-level scalar fields. Reject repeated fields
 // as well as unknown fields, trailing documents and invalid encoding.
 func gameCloudDecode(w http.ResponseWriter, r *http.Request, target any) bool {
-	raw, e := io.ReadAll(http.MaxBytesReader(w, r.Body, 1024))
+	return gameCloudDecodeLimit(w, r, target, 1024)
+}
+
+func gameCloudDecodeLimit(w http.ResponseWriter, r *http.Request, target any, max int64) bool {
+	raw, e := io.ReadAll(http.MaxBytesReader(w, r.Body, max))
 	if e != nil || !utf8.Valid(raw) || int64(len(raw)) != r.ContentLength {
 		return false
 	}
@@ -413,9 +429,19 @@ func (cfg gameCloudConfig) gameCloudPublication(ctx context.Context, tx *sql.Tx,
 	return nil
 }
 func (cfg gameCloudConfig) verify(ctx context.Context, tx *sql.Tx, token string) (clouddata.Launch, error) {
-	var out clouddata.Launch
 	raw, ok := strings.CutPrefix(token, gameCloudToken)
 	if !ok || !keyRE.MatchString(raw) {
+		return clouddata.Launch{}, errDenied
+	}
+	return cfg.verifyCloudLaunch(ctx, tx, "lease", digest(raw))
+}
+
+func (cfg gameCloudConfig) verifyCloudLaunch(ctx context.Context, tx *sql.Tx, source string, key []byte) (clouddata.Launch, error) {
+	var out clouddata.Launch
+	where := "l.lease=$1"
+	if source == "session" {
+		where = "l.session=$1"
+	} else if source != "lease" {
 		return out, errDenied
 	}
 	lock := ""
@@ -437,11 +463,11 @@ func (cfg gameCloudConfig) verify(ctx context.Context, tx *sql.Tx, token string)
 	}
 	var a gameCloudLease
 	var epoch int64
-	fingerprint := digest(raw)
-	e := tx.QueryRowContext(ctx, `SELECT l.session,s.device,s.slot,l.environment,l.game,l.epoch,l.version,l.sha512,l.private_sha512,l.review,l.job,l.valid_until
+	var fingerprint []byte
+	e := tx.QueryRowContext(ctx, `SELECT l.lease,l.session,s.device,s.slot,l.environment,l.game,l.epoch,l.version,l.sha512,l.private_sha512,l.review,l.job,l.valid_until
  FROM arclet_game_cloud.game_leases l JOIN public.sessions s ON s.digest=l.session
- WHERE l.lease=$1 AND l.valid_until>statement_timestamp()`+lock, fingerprint).Scan(
-		&a.session, &a.device, &a.slot, &a.realm, &a.game, &epoch, &a.version, &a.public, &a.private, &a.review, &a.job, &a.expiry)
+ WHERE `+where+` AND l.valid_until>statement_timestamp()`+lock, key).Scan(
+		&fingerprint, &a.session, &a.device, &a.slot, &a.realm, &a.game, &epoch, &a.version, &a.public, &a.private, &a.review, &a.job, &a.expiry)
 	if e != nil {
 		return out, e
 	}
@@ -464,6 +490,7 @@ func (cfg gameCloudConfig) verify(ctx context.Context, tx *sql.Tx, token string)
 		out.Channel = "developer"
 	}
 	copy(out.Binding[:], fingerprint)
+	out.SourceSHA512 = a.private
 	out.Scope = clouddata.Scope{Environment: a.realm, Game: a.game, BuildSHA512: a.public, Version: a.version, AccountID: a.uid,
 		Device: hex.EncodeToString(a.device), CanDatabase: true, Expires: a.expiry}
 	return out, nil
