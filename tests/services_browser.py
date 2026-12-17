@@ -32,6 +32,7 @@ def route(r):
         return r.fulfill(path=web/'index.html')
     if u in (base+'/id/app.js', base+'/id/app.css'):
         return r.fulfill(path=web/'dist'/u.split('/')[-1])
+    assert not u.endswith('/id/cloud-data-console'), 'Production attempted a Development request'
     if u.endswith('/id/me'):
         return r.fulfill(json={'nick':mode['nick']})
     if u.endswith('/id/developer'):
@@ -168,7 +169,11 @@ with sync_playwright() as pw:
     expect(svc.locator('.svc-version').nth(1)).to_contain_text('arc_rpc exported')
     expect(svc.locator('.svc-version').nth(1)).to_contain_text('RPC requires a Sessions policy')
     tab('storage')
-    expect(svc.locator('.svc-switch h3')).to_have_text('Cloud Data')
+    expect(svc.locator('.svc-switch h3')).to_have_text('Game records')
+    tab('cloud-data')
+    expect(svc.locator('.cd-root')).to_contain_text('Development only')
+    expect(svc.locator('.cd-root form')).to_have_count(0)
+    tab('storage')
     expect(svc).to_contain_text('Game records · 48 B')
     expect(svc).to_contain_text('25 B')
     expect(svc).not_to_contain_text('backup')

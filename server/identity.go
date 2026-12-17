@@ -398,6 +398,7 @@ func identity(db *sql.DB, matches *hub) http.Handler {
 	var budget, joins, calls limiter
 	workers := make(chan struct{}, 4)
 	settings := accountSettingsHTTP(db, &budget, workers)
+	cloudConsole := developmentCloudConsole(db, &budget)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		op := r.PathValue("op")
 		serviceOp := r.PathValue("service")
@@ -409,6 +410,9 @@ func identity(db *sql.DB, matches *hub) http.Handler {
 			op = "lobby"
 		}
 		switch op {
+		case "cloud-data-console":
+			cloudConsole(w, r)
+			return
 		case "account-settings", "account-profile", "account-password":
 			settings(w, r)
 			return

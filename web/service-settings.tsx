@@ -7,7 +7,7 @@ export const guides={
     '#include <arclet/services.h>\narc::Services client;\nclient.find();'],
   runtime:['Runtime',t('Set server in game.json to your server/*.cpp module. Implement ARC_RPC, then publish or register the version in Development. Use a unique nonce for each operation.','Укажіть модуль server/*.cpp у полі server в game.json. Реалізуйте ARC_RPC та опублікуйте версію або зареєструйте її в Development. Для кожної операції потрібен унікальний nonce.'),
     '#include <arclet/services.h>\narc::Services client;\nclient.rpc("add", nonce, &delta, sizeof delta);'],
-  storage:['Cloud Data',t('Configure Sessions. Store up to 128 bytes per record. Poll until the operation completes and use the returned revision for updates.','Налаштуйте Sessions. Зберігайте до 128 байтів у записі. Дочекайтеся завершення через poll() і передавайте отриману ревізію для оновлень.'),
+  storage:[t('Game records','Записи гри'),t('Configure Sessions. Store up to 128 bytes per record. Poll until the operation completes and use the returned revision for updates.','Налаштуйте Sessions. Зберігайте до 128 байтів у записі. Дочекайтеся завершення через poll() і передавайте отриману ревізію для оновлень.'),
     '#include <arclet/services.h>\narc::Services client;\nclient.read("inventory", "items");'],
   awards:[t('Achievements','Досягнення'),t('Add an achievements array to game.json. Build the game to generate achievements.h. Report progress from the game.','Додайте масив achievements у game.json. Зберіть гру для генерації achievements.h. Передавайте прогрес із гри.'),
     '"achievements": [{"id":"five","title":"Five taps","goal":5}]\n\n#include "achievements.h"\nachievements::a_five.progress(taps);']

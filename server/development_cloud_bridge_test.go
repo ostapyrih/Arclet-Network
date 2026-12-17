@@ -124,12 +124,13 @@ func verifyBridgeCloud(t *testing.T, srv *httptest.Server, c devCredentialConfig
 	for path := range values {
 		call(path, nil, 403)
 	}
-	_, e := c.DB.Exec(`INSERT INTO arclet_cloud_data.dev_access(game,version,sha512,can_database,can_files)
- VALUES($1,$2,$3,true,true)`, scope.Game, *scope.Version, scope.ServiceBuild)
+	owner := verifyCloudOwnerPlane(t, c.DB, scope, actor)
+	// Only the separate PNG fixture is allowed to enable Files, never the Console.
+	_, e := c.DB.Exec(`UPDATE arclet_cloud_data.dev_access SET can_files=true
+ WHERE game=$1 AND version=$2 AND sha512=$3`, scope.Game, *scope.Version, scope.ServiceBuild)
 	must(e)
 	_, e = c.DB.Exec(`INSERT INTO arclet_cloud_data.cd_collections(environment,game,name,kind,schema_version,owner_limit,byte_limit,item_limit)
- VALUES ('development',$1,'inventory','database',1,1,4096,2),
- ('development',$1,'images','files',1,1,4096,2)`, scope.Game)
+ VALUES ('development',$1,'images','files',1,1,4096,2)`, scope.Game)
 	must(e)
 	for path, data := range values {
 		// No cross-project read from the paired fixture with the same keys.
@@ -149,6 +150,7 @@ func verifyBridgeCloud(t *testing.T, srv *httptest.Server, c devCredentialConfig
 		}
 	}
 	check(200)
+	owner()
 	t.Setenv(devFilesFlag, "0")
 	call("database/inventory/slot1", nil, 200)
 	call("files/images/thumbnail", nil, 403)

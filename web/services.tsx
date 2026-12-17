@@ -1,3 +1,4 @@
+import {CloudData} from './cloud-data'
 import {DeveloperAchievements} from './developer-achievements'
 import {formatGameVersion as version} from './game-version'
 import {guides,useServiceDraft,ServiceHeader,type Key} from './service-settings'
@@ -118,6 +119,7 @@ export function Services({nick,game,owner}:{nick:string;game:string;owner:boolea
   const u=last?.data,s=u?.Services,rooms=u?.Rooms||[],collections=s?.collections||[]
   const settings=useServiceDraft(nick,game,owner)
   const tabs=Object.keys(guides) as Key[]
+  const cloud=owner&&page==='cloud-data'
   const active=tabs.find(id=>id===page)||'matches'
   // Total Stored, Reads and Writes also include unrelated OS data.
   // Show only the explicitly metered developer collections.
@@ -136,9 +138,11 @@ export function Services({nick,game,owner}:{nick:string;game:string;owner:boolea
     </header>
     <div className="svc-layout">
       <nav aria-label={t('Game services','Сервіси гри')}>{tabs.map(id=>
-        <a key={id} href={'#'+id} aria-current={active===id?'page':undefined}
-          data-pending={owner&&settings.changed.includes(id)||undefined}>{guides[id][0]}</a>)}</nav>
-      <div className="svc-data">
+        <a key={id} href={'#'+id} aria-current={!cloud&&active===id?'page':undefined}
+          data-pending={owner&&settings.changed.includes(id)||undefined}>{guides[id][0]}</a>)}
+        {owner&&<a className="cd-nav" href="#cloud-data" aria-current={cloud?'page':undefined}>Cloud Data</a>}
+      </nav>
+      {cloud?<CloudData key={game} game={game} environment={u?.Environment} failed={failed} retry={retry}/>:<div className="svc-data">
       <ServiceHeader game={game} owner={owner} id={active} state={settings}/>
       <div className="svc-heading">
         <h3>{t('Usage','Використання')}</h3>
@@ -184,7 +188,7 @@ export function Services({nick,game,owner}:{nick:string;game:string;owner:boolea
         {active==='awards'&&owner&&<DeveloperAchievements key={game} game={game}/>}
         <Registration service={active} services={s}/>
       </>}
-      </div>
+      </div>}
     </div>
   </div>
 }

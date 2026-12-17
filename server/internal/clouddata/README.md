@@ -1,8 +1,10 @@
 # Cloud Data: isolated backend candidate
 
-This package includes an **unmounted HTTP handler** and local storage.
-There are no registered routes, migrations, SDK or firmware bindings. Run only on a disposable machine/database. `local.sql` is a fixture
-and must not be copied wholesale into production migrations.
+This is a **default-off Development Database** candidate, not an available
+Production service. Database has an owner-only Console panel and a separate
+scoped launch API. File Storage has a test backend only. No public Store
+issuer, production object storage, numbered migrations or SDK binding is
+included. Do not copy fixture SQL into Production or expose test servers.
 
 ## Try it locally
 
@@ -37,7 +39,7 @@ SDK flags. No existing 128-byte game-record or RPC path is changed.
 
 ## Contract
 
-- Provision a policy for (environment, game, kind, collection) out of band.
+- Provision collection policy through a trusted control plane.
   A game cannot create collections or widen permissions. Access is owner-only
   by default. Public means readable by other authorized players in this game,
   not anonymous web access. Writes target only the authenticated account.
@@ -114,8 +116,8 @@ disposable PostgreSQL clusters and two local loopback servers only.
 
 ## Development adapter and storage lifecycle
 
-The opt-in integration fixture wires the handler only into disposable TLS
-servers. This patch does not change listener startup or register public routes.
+The opt-in integration fixture uses disposable TLS servers. Startup binds
+the game API only on the dedicated bridge with explicit trust configuration.
 Use `mountDevelopmentCloudData(ctx, dedicatedDevMux, cfg, inspect)` only on
 a dedicated, trusted Development TLS listener, never on a public Store mux.
 Both flags default off. Set `ARCLET_ENABLE_DEVELOPMENT_CLOUD_DATA=1` for
@@ -140,7 +142,7 @@ exercise the real pairing, delegate, exchange and authorization code.
 The handler requires development mode, scoped Development services,
 an explicit service flag, a dedicated HTTPS origin, the trusted
 SQL or bridge authority of that DB, independent AT28 and delegation
-verification keys, a content inspector for Files and all tables. The OS uses a short-lived
+verification keys, a content inspector for Files and all tables. The transport must use a short-lived
 `dv1.` launch bearer from exchange. Do not send an ID session, console
 cookie, device token, owner ID or environment to this API. Every operation
 checks the hashed lease, signed delegation and active key, current alias
@@ -197,26 +199,81 @@ and ephemeral keys; they do not prove a real deployment or hardware client.
 A verified Production Store-launch resolver is a different trust path and
 is not included here.
 
-## Proposed Console intake (not mounted)
+## Development Console · project owner
 
-Start with **Services → Cloud Data → Database / Files**. Read-only
-Deployment badge: Development. Do not show a switch that downgrades or
-upgrades a game. The first owner-only control-plane request should use
-the existing authenticated Developer Console session and a project selected
-by its owner; server resolves deployment, checks ownership and returns
-aggregate usage only. No bearer delegation to a browser. Example shape:
+Services → Cloud Data → Database is separate from Game records (the
+Sessions API) and from OS save backups. The app reads the deployment
+label from the existing usage API. Production never sends a control
+request. File Storage displays Unavailable; no upload or grant UI exists.
 
-    {"game":"garden","environment":"development","collections":[
-      {"kind":"database","name":"inventory","schema":1,"read":"owner",
-       "write":"owner","bytes":10,"byteLimit":4096,"items":1,
-       "itemLimit":32,"ownerLimit":4}]}
+The owner needs an **independent local Development web account**, an
+existing project owned by that account and a previously approved bridge
+project. Do not import Production credentials or issue an anonymous owner.
+Use the normal HTTPS Dev web origin. The dedicated game TLS listener does
+not accept cookies. In addition to its configured trust keys, certificates
+and opt-in schema, the bridge requires ARCLET_ENV=development,
+ARCLET_DEV_RUNTIME_AUTHORITY=bridge,
+ARCLET_ENABLE_SCOPED_DEVELOPMENT_SERVICES=1 and
+ARCLET_ENABLE_DEVELOPMENT_CLOUD_DATA=1. Keep Files off.
 
-For later provisioning accept only kind, name, schema, read, write,
-byteLimit, itemLimit and ownerLimit; validate against DB constraints and
-server plan limits. Unknown properties are invalid. No free SQL or paths.
-Default to owner access, keep server-only writes separate. Do not expose
-other players' records; any later sandbox editor needs its own audited
-development test principal, explicit test data and the same CAS checks.
+1. Launch a signed private build with a relay policy via Testers. On
+   successful exchange the bridge projects the exact registration, but
+   does not grant Database access.
+2. As owner, create a private collection such as inventory and enable
+   that build. Access is for its exact version and SHA-512 only. The
+   newest 16 live relay registrations are inspected; only signed eligible
+   builds appear. Disabling access keeps data for future authorized builds.
+3. Exercise the game transport, then refresh the Console to see aggregate
+   usage. It never shows player IDs, keys, values, secrets or file data.
+   All enabled versions of the project use the same collections. A player's
+   records are private to that player's per-game identity.
+
+POST /api/v1/id/cloud-data-console requires same-origin HTTPS Origin,
+application/json and a valid non-device owner session cookie. No query,
+Authorization, ACL, environment, SQL or player selector. Supported payloads:
+
+    {"game":"garden","action":"status"}
+    {"game":"garden","action":"create","name":"inventory"}
+    {"game":"garden","action":"enable","version":66052,"sha512":"<128 lowercase hex digits>"}
+    {"game":"garden","action":"disable","version":66052,"sha512":"<128 lowercase hex digits>"}
+
+Every success returns game, environment (development), collectionLimit,
+collections (name, schema, ownerLimit, itemLimit, byteLimit, items, bytes)
+and builds (version, sha512, enabled). Up to 8 owner-private collections;
+each has schema 1, 64 KiB, 64 documents and at most 8 documents per player.
+No policy widening, arbitrary quota choice, deletion or player impersonation.
+409 means duplicate collection or stale build transition; refresh before
+acting. 429 quota_collections means use an existing collection. Access
+denial or service outage must never cause a Production retry.
+
+### Game transport reference · no current SDK shortcut
+
+One create request on the pinned Development origin, no trailing newline
+in the body. The OS/transport supplies the short-lived scoped credential;
+never paste it into the browser or store it in project files.
+
+    PUT /api/v1/cloud-data/database/inventory/slot1
+    Authorization: Bearer <scoped launch>
+    Content-Type: application/json
+    Content-Length: 9
+    Arclet-Schema: 1
+    Arclet-Revision: 0
+
+    {"qty":5}
+
+On 204 read Arclet-Revision as a decimal string. A GET of the same key
+returns the object and current headers. To update, use that revision,
+not zero. A write with the old revision returns 409. Logical bytes count
+the normalized JSONB representation, not the raw request length.
+
+Run the optional browser test from the repository root after installing
+Playwright Python and Chromium. It passes a synthetic owner cookie via
+stdin only, uses the actual SQL-backed services and a loopback TLS origin
+and blocks outbound requests. No Production identity or session is used.
+
+    (cd web && npm ci && npm run build)
+    ARCLET_ISOLATED_SERVICES=1 ARCLET_ISOLATED_CLOUD_BROWSER=1 CHROMIUM=/usr/bin/chromium go test -count=1 -race -v -run '^TestPrivateServiceFlow$' ./server
+    CHROMIUM=/usr/bin/chromium python3 tests/services_browser.py
 
 For player API errors show distinct remedies, not a generic retry:
 
@@ -232,7 +289,7 @@ For player API errors show distinct remedies, not a generic retry:
 
 No verified Store issuer or Production adapter is included. Do not use the
 standalone test callback or ordinary account tokens on either deployment.
-Add authenticated policy management, schema validation, cross-collection
+Add audited policy editing, schema validation, cross-collection
 quotas, TLS, listener limits, idempotency receipts and per-principal rate limits. Supply private object storage, explicit content
 policy/scanning, reservations and resumable chunks with expiry/cleanup; never
 issue persistent credentials or unauthenticated URLs. Reconcile interrupted
