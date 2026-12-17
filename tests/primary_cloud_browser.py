@@ -25,6 +25,11 @@ with sync_playwright() as pw:
     root=p.locator('.cd-root')
     expect(root.locator('.cd-collection').first).to_contain_text('8 / 64 documents')
     expect(root.get_by_role('button',name='Testers',exact=True)).to_have_attribute('aria-pressed','true')
+    root.get_by_role('button',name='Development',exact=True).click()
+    expect(root.locator('.cd-collection')).to_contain_text('0 / 64 documents')
+    expect(root.get_by_role('switch', name="Database access for Development")).to_be_checked()
+    root.get_by_role('button',name='Testers',exact=True).click()
+    expect(root.locator('.cd-collection').first).to_contain_text('8 / 64 documents')
     field=root.get_by_role('textbox')
     field.fill('browser-loadout')
     root.get_by_role('button',name='Create',exact=True).click()
@@ -54,4 +59,4 @@ with sync_playwright() as pw:
         expect(root.locator('.cd-files')).to_contain_text('Unavailable' if locale=='en' else 'Недоступно')
     assert not errors,errors
     browser.close()
-    print('Real primary owner UI: Testers/Store separation, create/conflict, quota meters, toggle, English/Ukrainian 320/390/1280 and unavailable Files passed.')
+    print('Real primary owner UI: Development/Testers/Store separation, create/conflict, quota meters, toggle, English/Ukrainian 320/390/1280 and unavailable Files passed.')

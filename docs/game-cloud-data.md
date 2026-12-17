@@ -1,12 +1,17 @@
 # Cloud Data Database: first-party game API candidate
 
 Database is opt-in. The same Arclet Network API and PostgreSQL instance handle
-Testers and the Store. **Testers** and **Production** are separate realms in
+Testers and the Store. **Development**, **Testers** and **Production** are separate realms in
 `arclet_game_cloud`, not separate deployments and not client-supplied runtime
 modes. This does not read or modify Save Backups, private WASM/RPC state,
 legacy Game Records, the isolated Dev candidate, or the one-off canary.
 There is no File Storage route, object-store secret, unsigned fallback,
 public data endpoint or update to the Store catalog.
+
+## Development on the primary (new host + backend)
+The standard Arclet Network deployment applies migration 045 to the existing, explicitly provisioned game Database. Fresh opt-in installations use `schema/game_cloud_data.sql`. No additional database or server is needed. The separate development-server candidate is not used. Developer Console → Services → Cloud Data → **Development**: create the intended collection and enable access. The paired account on the console must own the project and the exact installed native package must already be uploaded to its Builds tab.
+
+The developer firmware alone classifies unsigned packages it accepts or a directly dev-signed package as Development after loader verification. The game makes the same SDK calls on all three channels. A verified Store package still selects Production on developer firmware; a signed Testers delivery always uses Testers. An SDK user's manifest cannot select a destination. The host simulator stays offline. A Development firmware build is required for local Developer Mode packages. Stock firmware keeps its existing Store and Testers behavior.
 
 ## Launch: issued only to the OS
 
@@ -19,6 +24,8 @@ The body must be application/json, exact Content-Length, 1024 bytes maximum:
      "device":"<64 lowercase hex installation identifier>","slot":0,"job":123}
 
 Every field is required. Version is a nonzero packed unsigned 24-bit value.
+For an installed Developer Mode package, only the OS adds `"developer":true` with job **0**. This request is not a grant. The API requires the active paired project owner, an enabled Development realm, and the exact immutable uploaded build with inspected Cloud Database capability, both at launch and at every data operation. A missing grant is not retried as Store or Testers.
+
 For a Testers launch send the actual running command ID. The server verifies the
 exact device/account/slot, assigned running job, project/build/version, current
 dedicated AT28 signature and expiry, and current Testers membership and sharing.
@@ -85,12 +92,12 @@ underscore or hyphen. Keys are per account. Game versions share per-realm data.
 
 ## Developer Console · owner control plane
 
-Open the project → Services → Cloud Data. Pick **Testers** or **Store**,\ncreate a private collection, and enable Database access for that realm. A new\nproject is not available until explicitly enrolled by the operator. You can\ninspect aggregate usage before enabling Store, without touching its data.
+Open the project → Services → Cloud Data. Pick **Development**, **Testers** or **Store**,\ncreate a private collection, and enable Database access for that realm. A new\nproject is not available until explicitly enrolled by the operator. You can\ninspect aggregate usage before enabling Store, without touching its data.
 
 POST `/api/v1/developer/cloud-data/{game}` with the first-party HTTPS web
 Origin and the existing owner web session cookie. Body application/json:
 `{"environment":"testers","action":"status"}`. Environment is **only**
-a control-plane field. Supported environments: testers and production.
+a control-plane field. Supported environments: development, testers and production.
 Actions: status, enable, disable, create (also supplies `"name":"inventory"`).
 Maximum 8 owner-private collections per realm, each 64 KiB, 64 objects, 8 per
 player. Removing/repurposing state is not a Console action. Returns enabled,

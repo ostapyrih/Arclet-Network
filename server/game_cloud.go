@@ -209,18 +209,19 @@ func gameCloudError(w http.ResponseWriter, status int, code string) {
 
 // The unprefixed session is used only to mint a scoped lease, never on a data request.
 type gameCloudLaunch struct {
-	Game    string `json:"game"`
-	Version *int   `json:"version"`
-	SHA512  string `json:"sha512"`
-	Device  string `json:"device"`
-	Slot    *int   `json:"slot"`
-	Job     *int64 `json:"job"`
+	Game      string `json:"game"`
+	Version   *int   `json:"version"`
+	SHA512    string `json:"sha512"`
+	Device    string `json:"device"`
+	Slot      *int   `json:"slot"`
+	Job       *int64 `json:"job"`
+	Developer bool   `json:"developer,omitempty"`
 }
 
 func (a gameCloudLaunch) valid() bool {
 	return projectID.MatchString(a.Game) && a.Version != nil && *a.Version > 0 && *a.Version <= 0xffffff &&
 		buildHash.MatchString(a.SHA512) && keyRE.MatchString(a.Device) &&
-		a.Slot != nil && *a.Slot >= 0 && *a.Slot <= 3 && a.Job != nil && *a.Job >= 0
+		a.Slot != nil && *a.Slot >= 0 && *a.Slot <= 3 && a.Job != nil && *a.Job >= 0 && (!a.Developer || *a.Job == 0)
 }
 
 type gameCloudLease struct {
@@ -270,7 +271,11 @@ func (cfg gameCloudConfig) launch(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	a := gameCloudLease{game: in.Game, version: *in.Version, public: in.SHA512, private: in.SHA512,
 		session: digest(bearer), device: digest(in.Device), slot: *in.Slot, realm: "testers"}
-	if *in.Job == 0 {
+	if in.Developer {
+		// This is an intent, not an authority: bind it to the paired project owner
+		// and exact inspected private upload before granting any access.
+		a.realm = "development"
+	} else if *in.Job == 0 {
 		a.realm = "production"
 	} else {
 		a.job = sql.NullInt64{Int64: *in.Job, Valid: true}
@@ -367,6 +372,11 @@ func (cfg gameCloudConfig) gameCloudIdentity(ctx context.Context, tx *sql.Tx, a 
 	return nil
 }
 func (cfg gameCloudConfig) gameCloudPublication(ctx context.Context, tx *sql.Tx, a *gameCloudLease, lock string) error {
+	if a.realm == "development" && !a.job.Valid && !a.review.Valid && a.public == a.private {
+		var ok bool
+		return tx.QueryRowContext(ctx, `SELECT true FROM public.developer_builds b JOIN public.developer_projects p ON p.game=b.project
+ WHERE p.owner_id=$4 AND b.project=$1 AND b.version=$2 AND b.sha512=$3 AND `+gameCloudFeature+lock, a.game, a.version, a.private, a.uid).Scan(&ok)
+	}
 	if a.realm == "production" && !a.job.Valid && a.review.Valid {
 		var ok bool
 		return tx.QueryRowContext(ctx, `SELECT true FROM public.developer_builds b JOIN public.developer_submissions s ON s.project=b.project AND s.sha512=b.sha512
@@ -450,6 +460,8 @@ func (cfg gameCloudConfig) verify(ctx context.Context, tx *sql.Tx, token string)
 	out.Channel = "test"
 	if a.realm == "production" {
 		out.Channel = "store"
+	} else if a.realm == "development" {
+		out.Channel = "developer"
 	}
 	copy(out.Binding[:], fingerprint)
 	out.Scope = clouddata.Scope{Environment: a.realm, Game: a.game, BuildSHA512: a.public, Version: a.version, AccountID: a.uid,

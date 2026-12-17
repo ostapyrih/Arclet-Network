@@ -42,7 +42,7 @@ func (cfg gameCloudConfig) ownerHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in gameCloudOwnerAction
-	if !gameCloudDecode(w, r, &in) || !(in.Environment == "testers" || in.Environment == "production") ||
+	if !gameCloudDecode(w, r, &in) || !(in.Environment == "development" || in.Environment == "testers" || in.Environment == "production") ||
 		(in.Action == "create" && !cloudCollectionName.MatchString(in.Name)) || (in.Action != "create" && in.Name != "") {
 		gameCloudError(w, 400, "invalid")
 		return

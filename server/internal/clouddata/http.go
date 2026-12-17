@@ -44,7 +44,7 @@ func NewLocalAPI(db *sql.DB, env string, verify VerifyLaunch, inspect Inspect) (
 	return &localAPI{db: db, env: env, verify: verify, inspect: inspect, requests: make(chan struct{}, 16), uploads: make(chan struct{}, 4)}, nil
 }
 
-// NewGameDatabaseAPI accepts only the two first-party game realms. A single
+// NewGameDatabaseAPI accepts only the three first-party game realms. A single
 // validated lease selects one realm; a request cannot select or override it.
 func NewGameDatabaseAPI(db *sql.DB, verify VerifyLaunch) (http.Handler, error) {
 	if db == nil || verify == nil {
@@ -64,7 +64,7 @@ func (api *localAPI) bind(ctx context.Context, token string, kind Kind) (*Store,
 	}
 	if api.gameDatabase {
 		if kind != Database || lease.CanFiles ||
-			!((lease.Environment == "testers" && lease.Channel == "test") || (lease.Environment == "production" && lease.Channel == "store")) {
+			!((lease.Environment == "development" && lease.Channel == "developer") || (lease.Environment == "testers" && lease.Channel == "test") || (lease.Environment == "production" && lease.Channel == "store")) {
 			return nil, Scope{}, ErrDenied
 		}
 	} else if lease.Environment != api.env ||

@@ -30,20 +30,20 @@ export function CloudData({game,environment,failed,retry}:{game:string;environme
   </div>
 }
 
-type Realm='testers'|'production'
+type Realm='development'|'testers'|'production'
 type PrimaryData={game:string;environment:Realm;enabled:boolean;collections:Collection[];collectionLimit:number}
 type PrimaryAction='status'|'create'|'enable'|'disable'
-const realmLabel=(realm:Realm)=>realm==='testers'?'Testers':'Store'
+const realmLabel=(realm:Realm)=>realm==='development'?'Development':realm==='testers'?'Testers':'Store'
 
 function PrimaryDatabase({game}:{game:string}){
   const [realm,select]=useState<Realm>('testers')
   return <>
     <div className="cd-row"><h4>Database</h4>
       <div className="cd-realms" role="group" aria-label={t('Data environment','Середовище даних')}>
-        {(['testers','production'] as const).map(env=><button key={env} type="button" className="dev-secondary" aria-pressed={realm===env} onClick={()=>select(env)}>{realmLabel(env)}</button>)}
+        {(['development','testers','production'] as const).map(env=><button key={env} type="button" className="dev-secondary" aria-pressed={realm===env} onClick={()=>select(env)}>{realmLabel(env)}</button>)}
       </div>
     </div>
-    <p>{realm==='testers'?t('Private Testers builds use this data. Store players never read it.','Ці дані використовують приватні збірки Testers. Гравці зі Store не мають до них доступу.'):
+    <p>{realm==='development'?t('Local Developer Mode uses this space for the project owner and the exact uploaded build.','Локальна збірка в режимі розробника використовує ці дані лише для власника проєкту й лише якщо завантажено саме цей пакет.'):realm==='testers'?t('Private Testers builds use this data. Store players never read it.','Ці дані використовують приватні збірки Testers. Гравці зі Store не мають до них доступу.'):
       t('Published Store builds use this data. Private Testers builds never read it.','Ці дані використовують опубліковані збірки зі Store. Приватні збірки Testers не мають до них доступу.')}</p>
     <PrimaryRealm key={game+':'+realm} game={game} realm={realm}/>
   </>

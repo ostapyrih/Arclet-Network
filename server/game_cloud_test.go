@@ -74,10 +74,25 @@ func verifyPrimaryGameCloud(t *testing.T, db *sql.DB) {
 	persisted = snapshot()
 	schema, e := os.ReadFile("../schema/game_cloud_data.sql")
 	must(e)
+	devSchema, e := os.ReadFile("../migrations/045_game_cloud_development.sql")
+	must(e)
+	// Installation without the optional schema stays opt-in.
+	_, e = db.Exec(string(devSchema))
+	must(e)
+	var optionalSchema bool
+	must(db.QueryRow("SELECT to_regnamespace('arclet_game_cloud') IS NOT NULL").Scan(&optionalSchema))
+	if optionalSchema {
+		t.Fatal("migration provisioned the optional schema")
+	}
+	// Exercise upgrade of the already deployed two-realm schema.
+	legacy := strings.ReplaceAll(string(schema), "environment IN ('development','testers','production')", "environment IN ('testers','production')")
+	legacy = strings.ReplaceAll(legacy, "\n OR (environment='development' AND review IS NULL AND job IS NULL AND sha512=private_sha512)", "")
 	tx, e := db.Begin()
 	must(e)
 	defer tx.Rollback()
-	_, e = tx.Exec(string(schema))
+	_, e = tx.Exec(legacy)
+	must(e)
+	_, e = tx.Exec(string(devSchema))
 	must(e)
 	must(tx.Commit())
 	t.Setenv("ARCLET_ENV", "production")
@@ -325,7 +340,7 @@ func verifyPrimaryGameCloud(t *testing.T, db *sql.DB) {
 	}
 	launch(base, session, 403) // No enrollment by default.
 	control(testCookie, "testers", "create", "inventory", 403)
-	for _, realm := range []string{"testers", "production"} {
+	for _, realm := range []string{"development", "testers", "production"} {
 		control(ownerCookie, realm, "create", "inventory", 200)
 		control(ownerCookie, realm, "create", "inventory", 409)
 		control(ownerCookie, realm, "enable", "", 200)
@@ -422,6 +437,10 @@ func verifyPrimaryGameCloud(t *testing.T, db *sql.DB) {
 	call("GET", key, storeLease, "", nil, "", 404) // same account/key/collection not a fallback
 	_, heads = call("PUT", key, storeLease, "", []byte(`{"s":8}`), "0", 204)
 	sRev := heads.Get("Arclet-Revision")
+	got, _ = call("GET", key, storeLease, "", nil, "", 200)
+	if string(got) != `{"s": 8}` {
+		t.Fatal("Store readback mismatch")
+	}
 	call("DELETE", key, storeLease, "", nil, tRev, 409)
 	other := base
 	other.Device = ownerDevice
@@ -444,8 +463,44 @@ func verifyPrimaryGameCloud(t *testing.T, db *sql.DB) {
 	id("", "sync?tests=1&testlease=1", sync, 200)
 	ownTest := test
 	ownTest.Device, ownTest.Job = ownerDevice, &ownerJob
+	// One owner/slot/collection/key, with three independent realms.
+	local := ownTest
+	local.Job, local.Developer = &zjob, true
+	if file := os.Getenv("ARCLET_GAME_CLOUD_NATIVE_HARNESS"); file != "" {
+		runGameCloudNative(t, file, srv, local, ownerSession)
+		runGameCloudNative(t, file, srv, other, ownerSession)
+	}
+	devLease := launch(local, ownerSession, 200)
+	call("GET", key, devLease, "", nil, "", 404)
+	call("PUT", key, devLease, "", []byte(`{"d":3}`), "0", 204)
+	got, _ = call("GET", key, devLease, "", nil, "", 200)
+	if string(got) != `{"d": 3}` {
+		t.Fatal("Development readback mismatch")
+	}
+	badLocal := local
+	badLocal.Device = device
+	launch(badLocal, session, 403)
+	badLocal = local
+	badLocal.SHA512 = strings.Repeat("c", 128)
+	launch(badLocal, ownerSession, 403)
+	badLocal = local
+	badLocal.Job = &ownerJob
+	launch(badLocal, ownerSession, 400)
+	ownerStore := launch(other, ownerSession, 200)
+	call("GET", key, ownerStore, "", nil, "", 404)
 	ownLease := launch(ownTest, ownerSession, 200)
 	call("GET", key, ownLease, "", nil, "", 404)
+	// Switching back recovers only this owner's Dev data, even after both other launches.
+	devLease = launch(local, ownerSession, 200)
+	got, _ = call("GET", key, devLease, "", nil, "", 200)
+	if string(got) != `{"d": 3}` {
+		t.Fatal("Dev data changed across other realm launches")
+	}
+	control(ownerCookie, "development", "disable", "", 200)
+	call("GET", key, devLease, "", nil, "", 403)
+	control(ownerCookie, "development", "enable", "", 200)
+	call("GET", key, devLease, "", nil, "", 403)
+	ownLease = launch(ownTest, ownerSession, 200)
 	exec("UPDATE arclet_game_cloud.game_leases SET valid_until=statement_timestamp()-interval '1 second'")
 	call("GET", key, ownLease, "", nil, "", 403)
 	storeLease = launch(base, session, 200)
@@ -460,7 +515,7 @@ func verifyPrimaryGameCloud(t *testing.T, db *sql.DB) {
 	if snapshot() != persisted {
 		t.Fatal("generic service modified canary data")
 	}
-	t.Log("same primary: owner config, actual Testers queue + device claim, signed Store catalog/variant launch, isolation, CAS, expired/removed permissions")
+	t.Log("same primary: owner config, actual Testers queue + device claim, signed Store catalog/variant launch, owner Development grants, readbacks and three-realm isolation, CAS, expired/removed permissions")
 }
 
 // Optional C++ portable SDK/OS wire test. Keep credentials out of argv and
@@ -476,7 +531,11 @@ func runGameCloudNative(t *testing.T, binary string, srv *httptest.Server, launc
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
-	cmd := osExec.CommandContext(ctx, binary, srv.URL, ca, launch.Game, fmt.Sprint(*launch.Version), launch.SHA512, fmt.Sprint(*launch.Slot), fmt.Sprint(*launch.Job), "inventory", "wire-smoke")
+	args := []string{srv.URL, ca, launch.Game, fmt.Sprint(*launch.Version), launch.SHA512, fmt.Sprint(*launch.Slot), fmt.Sprint(*launch.Job), "inventory", "wire-smoke"}
+	if launch.Developer {
+		args = append(args, "developer")
+	}
+	cmd := osExec.CommandContext(ctx, binary, args...)
 	cmd.Stdin = strings.NewReader(launch.Device + "\n" + paired + "\n")
 	// Do not surface potentially sensitive response bodies or credentials.
 	if e := cmd.Run(); e != nil {

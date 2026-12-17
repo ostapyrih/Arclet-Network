@@ -13,7 +13,7 @@ CREATE SCHEMA arclet_game_cloud;
 REVOKE ALL ON SCHEMA arclet_game_cloud FROM PUBLIC;
 
 CREATE TABLE arclet_game_cloud.game_access (
- environment text NOT NULL CHECK(environment IN ('testers','production')),
+ environment text NOT NULL CHECK(environment IN ('development','testers','production')),
  game text NOT NULL REFERENCES public.developer_projects(game),
  enabled boolean NOT NULL DEFAULT false,
  epoch bigint NOT NULL DEFAULT 0 CHECK(epoch>=0),
@@ -58,5 +58,6 @@ CREATE TABLE arclet_game_cloud.game_leases (
  FOREIGN KEY(environment,game) REFERENCES arclet_game_cloud.game_access,
  FOREIGN KEY(game,private_sha512) REFERENCES public.developer_builds(project,sha512) ON DELETE CASCADE,
  CHECK ((environment='production' AND review IS NOT NULL AND job IS NULL)
- OR (environment='testers' AND review IS NULL AND job IS NOT NULL AND sha512=private_sha512))
+ OR (environment='testers' AND review IS NULL AND job IS NOT NULL AND sha512=private_sha512)
+ OR (environment='development' AND review IS NULL AND job IS NULL AND sha512=private_sha512))
 );
