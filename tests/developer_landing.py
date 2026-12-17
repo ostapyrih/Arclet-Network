@@ -125,13 +125,13 @@ with sync_playwright() as pw:
           const box=icon.getBoundingClientRect(), title=row.querySelector('.projects-title-link').getBoundingClientRect()
           if(box.width!==slot || box.height!==slot || Math.abs(title.left-box.right-gap)>.1)return false
           const frame=getComputedStyle(icon,'::before')
-          if(!svg)return frame.content==='none' && getComputedStyle(icon).backgroundColor==='rgb(38, 59, 66)' &&
-            icon.textContent.trim().length===2
-          const r=svg.getBoundingClientRect(), padding=(slot-2-badge)/2
-          return getComputedStyle(icon).backgroundColor==='rgba(0, 0, 0, 0)' &&
-            frame.width===badge+'px' && frame.height===badge+'px' &&
-            [frame.marginLeft,frame.marginRight,frame.marginTop,frame.marginBottom].every(m=>parseFloat(m)===padding) &&
-            r.width===art && r.height===art && svg.getAttribute('shape-rendering')==='crispEdges' &&
+          const padding=(slot-2-badge)/2
+          if(frame.content==='none' || frame.width!==badge+'px' || frame.height!==badge+'px' ||
+             frame.backgroundColor!=='rgb(27, 41, 47)' || frame.borderTopColor!=='rgb(51, 69, 78)' ||
+             ![frame.marginLeft,frame.marginRight,frame.marginTop,frame.marginBottom].every(m=>parseFloat(m)===padding))return false
+          if(!svg)return icon.textContent.trim().length===2
+          const r=svg.getBoundingClientRect()
+          return r.width===art && r.height===art && svg.getAttribute('shape-rendering')==='crispEdges' &&
             Math.abs(r.x+(r.width-box.width)/2-box.x)<.1 && Math.abs(r.y+(r.height-box.height)/2-box.y)<.1
         })""",[slot,badge,art,gap])
 
@@ -173,7 +173,7 @@ with sync_playwright() as pw:
             expect(toolbar).to_be_visible()
             assert project_icons_fit(width),(locale,width,'project icon size and centering')
             if os.getenv('ARCLET_PROJECTS_ICON_SCREENSHOTS') and width in (320,390,1120):
-                page.locator('.projects-name').first.screenshot(
+                page.locator('.projects-table').screenshot(
                     path=Path(os.environ['ARCLET_PROJECTS_ICON_SCREENSHOTS'])/f'project-icon-{locale}-{width}.png')
             if width>730:
                 continue
