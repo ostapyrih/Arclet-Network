@@ -35,7 +35,8 @@ Unknown provenance fails closed, never retrying on the other deployment.
 
 Service capabilities are separate for Database and Files. Neither depends on
 multiplayer session membership. These are local contract names, not allocated
-SDK flags. No existing 128-byte game-record or RPC path is changed.
+SDK flags. Public Game Records are retired, their old rows are not deleted,
+and internal WASM RPC and OS Save Backups remain distinct.
 
 ## Contract
 
@@ -201,8 +202,8 @@ is not included here.
 
 ## Development Console · project owner
 
-Services → Cloud Data → Database is separate from Game records (the
-Sessions API) and from OS save backups. The app reads the deployment
+Services → Cloud Data → Database is separate from OS save backups and
+from internal session and RPC state. The app reads the deployment
 label from the existing usage API. Production never sends a control
 request. File Storage displays Unavailable; no upload or grant UI exists.
 

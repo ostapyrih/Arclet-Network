@@ -9,99 +9,23 @@ import (
 	"strings"
 )
 
-// Each deployment has its own database. Only the authenticated account may
-// write player collections. The reserved RPC collection is server-write only.
-func gameData(ctx context.Context, tx *sql.Tx, uid int64, in request, out *result) error {
-	if in.Device == "" || in.Version == nil || !gameID.MatchString(in.Game) || in.Text == "" || !sessionName.MatchString(in.Text) || !sessionName.MatchString(in.Detail) || in.Cursor < 0 || in.Job < 0 {
+// Public player records were retired. Only the isolated WASM RPC and
+// session admission may read or modify the protected RPC state.
+func gameRPC(ctx context.Context, tx *sql.Tx, uid int64, in request, out *result) error {
+	if in.Action != "gameRPC" || in.Device == "" || in.Version == nil || !gameID.MatchString(in.Game) ||
+		in.Text == "" || !sessionName.MatchString(in.Text) || !sessionName.MatchString(in.Detail) ||
+		in.Cursor < 0 || in.Job < 0 || !sessionName.MatchString(in.Code) || len(in.Code) < 8 || len(in.Code) > 12 {
 		return errConflict
 	}
 	var wasm bool
-	if err := tx.QueryRowContext(ctx, "SELECT wasm FROM session_policy WHERE game=$1 AND version=$2", in.Game, *in.Version).Scan(&wasm); err != nil {
+	if err := tx.QueryRowContext(ctx, "SELECT wasm FROM session_policy WHERE game=$1 AND version=$2", in.Game, *in.Version).Scan(&wasm); err != nil || !wasm {
 		return errConflict
 	}
 	data, err := hex.DecodeString(in.Operation)
-	if err != nil || len(data) > 128 {
+	if err != nil || len(data) > 64 {
 		return errConflict
 	}
-	if in.Action == "gameRPC" {
-		if !wasm || !sessionName.MatchString(in.Code) || len(in.Code) < 8 || len(in.Code) > 12 || len(data) > 64 {
-			return errConflict
-		}
-		return rpc(ctx, tx, uid, in, data, out)
-	}
-	owner := uid
-	if in.Nick != "" {
-		if err := tx.QueryRowContext(ctx, "SELECT id FROM accounts WHERE lower(nick)=lower($1)", in.Nick).Scan(&owner); err != nil {
-			return errConflict
-		}
-	}
-	if in.Action == "dataList" {
-		rows, err := tx.QueryContext(ctx, `SELECT key,revision FROM game_records WHERE game=$1 AND owner_id=$2 AND collection=$3
- AND (owner_id=$4 OR public) AND revision>$5 ORDER BY revision LIMIT 5`, in.Game, owner, in.Text, uid, in.Cursor)
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var i socialItem
-			if err = rows.Scan(&i.Text, &i.ID); err != nil {
-				return err
-			}
-			if len(out.Items) == 4 {
-				out.Next = out.Items[3].ID
-				break
-			}
-			out.Items = append(out.Items, i)
-		}
-		out.cost.reads++
-		return rows.Err()
-	}
-	if in.Detail == "" {
-		return errConflict
-	}
-	if in.Action == "dataRead" {
-		var value []byte
-		err = tx.QueryRowContext(ctx, `SELECT value,revision FROM game_records WHERE game=$1 AND owner_id=$2 AND collection=$3 AND key=$4 AND (owner_id=$5 OR public)`, in.Game, owner, in.Text, in.Detail, uid).Scan(&value, &out.Next)
-		if err == sql.ErrNoRows {
-			return errConflict
-		}
-		out.Value = hex.EncodeToString(value)
-		out.cost.reads++
-		return err
-	}
-	if owner != uid || in.Text == "rpc" {
-		return errDenied
-	}
-	switch in.Action {
-	case "dataDelete":
-		res, e := tx.ExecContext(ctx, "DELETE FROM game_records WHERE game=$1 AND owner_id=$2 AND collection=$3 AND key=$4 AND revision=$5", in.Game, uid, in.Text, in.Detail, in.Job)
-		if e != nil {
-			return e
-		}
-		if n, _ := res.RowsAffected(); n != 1 {
-			return errConflict
-		}
-	case "dataWrite":
-		if in.Job == 0 {
-			var count int
-			if err = tx.QueryRowContext(ctx, "SELECT count(*) FROM game_records WHERE game=$1 AND owner_id=$2", in.Game, uid).Scan(&count); err != nil {
-				return err
-			}
-			if count >= 512 {
-				return errConflict
-			}
-			err = tx.QueryRowContext(ctx, "INSERT INTO game_records(game,owner_id,collection,key,public,value) VALUES($1,$2,$3,$4,$5,$6) RETURNING revision", in.Game, uid, in.Text, in.Detail, in.Public, data).Scan(&out.Next)
-		} else {
-			err = tx.QueryRowContext(ctx, "UPDATE game_records SET public=$5,value=$6,revision=nextval('game_revision') WHERE game=$1 AND owner_id=$2 AND collection=$3 AND key=$4 AND revision=$7 RETURNING revision", in.Game, uid, in.Text, in.Detail, in.Public, data, in.Job).Scan(&out.Next)
-		}
-		if err == sql.ErrNoRows {
-			return errConflict
-		}
-	default:
-		return errConflict
-	}
-	out.cost.writes++
-	return err
+	return rpc(ctx, tx, uid, in, data, out)
 }
 
 // A handler can atomically replace its own account-scoped state. The same
@@ -148,7 +72,7 @@ func rpc(ctx context.Context, tx *sql.Tx, uid int64, in request, data []byte, ou
 		if shared {
 			err = tx.QueryRowContext(ctx, "SELECT count(*) FROM shared_rpc WHERE game=$1", in.Game).Scan(&n)
 		} else {
-			err = tx.QueryRowContext(ctx, "SELECT count(*) FROM game_records WHERE game=$1 AND owner_id=$2", in.Game, uid).Scan(&n)
+			err = tx.QueryRowContext(ctx, "SELECT count(*) FROM game_records WHERE game=$1 AND owner_id=$2 AND collection='rpc'", in.Game, uid).Scan(&n)
 		}
 		if n >= 512 {
 			return errConflict

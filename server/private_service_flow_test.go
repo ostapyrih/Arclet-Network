@@ -101,6 +101,7 @@ func TestPrivateServiceFlow(t *testing.T) {
 	const game = "garden"
 	v := 0x010203
 	sqlRun(control, "INSERT INTO session_policy VALUES('garden',$1,4,true,true,false,false)", v)
+	sqlRun(dev, "INSERT INTO game_records(game,owner_id,collection,key,value,public) VALUES('garden',2,'inventory','slot1',decode('dd','hex'),true)")
 	sqlRun(control, "INSERT INTO game_records(game,owner_id,collection,key,value,public) VALUES('garden',2,'inventory','slot1',decode('ee','hex'),false)")
 	// Structurally valid relay metadata only. Never executed, shared online or
 	// treated as a release. The artifact fetch function reads a local byte slice.
@@ -168,7 +169,7 @@ func TestPrivateServiceFlow(t *testing.T) {
 	}
 	post("developer", request{Action: "publishTestBuild", Game: game, Code: hash}, 200)
 	data := request{Game: game, Version: &v, Device: device, Token: token, Text: "inventory", Detail: "slot1", Action: "dataWrite", Operation: "0102"}
-	post("lobby", data, 409)
+	post("lobby", data, 401)
 	pre := request{Game: game, Version: &v, Device: device, Token: token, ServiceBuild: hash}
 	post("services/preflight", pre, 401)
 	t.Log("group sharing alone did not register the service")
@@ -219,53 +220,38 @@ func TestPrivateServiceFlow(t *testing.T) {
 	noBackup.Action = "cloudHead"
 	post("services/lobby", noBackup, 401)
 	t.Log("service preflight bound to development and exact signed package; missing key, scopes and OS backups refused")
-	first := post("services/lobby", data, 200).Next
-	if first < 1 {
-		t.Fatal("no record revision")
+	for _, action := range []string{"dataRead", "dataWrite", "dataList", "dataDelete"} {
+		data.Action = action
+		post("services/lobby", data, 401)
+		bare := data
+		bare.ServiceBuild = ""
+		post("lobby", bare, 401)
 	}
-	data.Job = first
-	data.Operation = "010203"
-	second := post("services/lobby", data, 200).Next
-	if second <= first {
-		t.Fatal("revision did not advance")
+	// Old public row survives intact but cannot be used or counted in Services.
+	var old string
+	must(dev.QueryRow("SELECT encode(value,'hex') FROM game_records WHERE game='garden' AND owner_id=2 AND collection='inventory' AND key='slot1'").Scan(&old))
+	if old != "dd" {
+		t.Fatal("retained record changed")
 	}
-	post("services/lobby", data, 409)
-	read := data
-	read.Action = "dataRead"
-	read.Job = 0
-	read.Operation = ""
-	value := post("services/lobby", read, 200)
-	if value.Value != data.Operation || value.Next != second {
-		t.Fatal("readback mismatch")
-	}
-	t.Log("registered exact Development version; tester wrote, updated, rejected stale revision and read back 3 bytes")
-	must(h.usage.flush(dev))
 	status := post("usage", request{Game: game}, 200)
 	if len(status.Usage) != 1 {
 		t.Fatal("missing Services usage")
 	}
 	g := status.Usage[0]
-	if g.Environment != "Development" || g.Writes != 2 || g.Reads != 1 || g.Stored != 3 {
-		t.Fatalf("incorrect totals: %q, %d writes %d reads %d stored", g.Environment, g.Writes, g.Reads, g.Stored)
+	if g.Environment != "Development" || g.Stored != 0 || g.Writes != 0 || g.Reads != 0 {
+		t.Fatalf("retired record counted: %q, %d writes %d reads %d stored", g.Environment, g.Writes, g.Reads, g.Stored)
 	}
 	raw, err := json.Marshal(g.Services)
 	must(err)
-	var metrics struct {
-		Collections []struct {
-			Kind, Collection string
-			Records, Bytes   int
-		}
-		Versions []struct{ Version int }
+	if bytes.Contains(raw, []byte("inventory")) || bytes.Contains(raw, []byte("maxRecords")) {
+		t.Fatal("retired Records meter")
 	}
+	var metrics struct{ Versions []struct{ Version int } }
 	must(json.Unmarshal(raw, &metrics))
-	if len(metrics.Collections) != 1 || len(metrics.Versions) != 1 || metrics.Versions[0].Version != v {
-		t.Fatal("missing collection or version")
+	if len(metrics.Versions) != 1 || metrics.Versions[0].Version != v {
+		t.Fatal("registration version missing")
 	}
-	c := metrics.Collections[0]
-	if c.Kind != "record" || c.Collection != "inventory" || c.Records != 1 || c.Bytes != 3 {
-		t.Fatal("wrong collection usage")
-	}
-	t.Log("owner Services API: Development, inventory 1 record / 3 bytes, 2 writes + 1 read after meter flush")
+	t.Log("public Records operations denied in Dev; original row retained and excluded from live usage")
 	checkPaired, issuePaired := verifyPairedDevCredentials(t, control, dev, game, hash, v)
 	checkPaired(200)
 	checkSQL := verifySQLDevAuthority(t, dev, control, game, hash, v)
@@ -275,7 +261,7 @@ func TestPrivateServiceFlow(t *testing.T) {
 	checkPaired(401)
 	checkSQL(401)
 	issuePaired(401)
-	post("services/lobby", read, 401)
+	post("services/lobby", data, 401)
 	post("services/preflight", pre, 401)
 	post("developer", request{Action: "invite", Game: game, Text: "GardenTester"}, 200)
 	expired, a, b, err := issueTestPermit(seed, game, hash, time.Now().Add(-29*24*time.Hour))
@@ -285,7 +271,7 @@ func TestPrivateServiceFlow(t *testing.T) {
 	checkSQL(401)
 	issuePaired(401)
 	post("services/preflight", pre, 401)
-	post("services/lobby", read, 401)
+	post("services/lobby", data, 401)
 	var before string
 	must(control.QueryRow("SELECT encode(value,'hex') FROM game_records WHERE game='garden' AND owner_id=2 AND collection='inventory' AND key='slot1'").Scan(&before))
 	if before != "ee" {
@@ -298,6 +284,7 @@ func TestPrivateServiceFlow(t *testing.T) {
 			t.Fatal("unexpected backup/achievement")
 		}
 	}
+	verifyRetiredGameRecordsAndRuntime(t, control, game, v)
 	t.Log("revocation stopped access; same game/version/key in separate local control database unchanged; no backup or achievement records created")
 }
 func randBytesForServiceFixture() []byte {

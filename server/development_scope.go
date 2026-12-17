@@ -89,8 +89,8 @@ func developmentOperation(ctx context.Context, tx *sql.Tx, uid int64, in request
 	}
 	if in.serviceOp == "lobby" {
 		switch in.Action {
-		case "dataRead", "dataWrite", "dataList", "dataDelete", "gameRPC":
-			return gameData(ctx, tx, uid, in, out)
+		case "gameRPC":
+			return gameRPC(ctx, tx, uid, in, out)
 		}
 	}
 	return errDenied

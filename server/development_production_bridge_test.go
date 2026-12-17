@@ -239,20 +239,17 @@ func verifyProdBridge(t *testing.T, prod, dev *sql.DB, source []byte, testSeed [
 	}
 
 	record := scope
-	record.Action = "dataWrite"
-	record.Text = "bridge"
-	record.Detail = "slot1"
-	record.Operation = "abc1"
-	post(devSrv, "scoped-lobby", dv, record, 200)
-	record.Action = "dataRead"
-	record.Operation = ""
-	if got := post(devSrv, "scoped-lobby", dv, record, 200)["value"]; got != "abc1" {
-		t.Fatal("bridge record did not persist in Development")
+	record.Text, record.Detail = "bridge", "slot1"
+	for _, op := range []string{"dataRead", "dataWrite", "dataList", "dataDelete"} {
+		record.Action = op
+		post(devSrv, "scoped-lobby", dv, record, 401)
 	}
 	var total int
-	must(prod.QueryRow("SELECT count(*) FROM game_records WHERE collection='bridge'").Scan(&total))
-	if total != 0 {
-		t.Fatal("game writes reached the source DB")
+	for _, db := range []*sql.DB{prod, dev} {
+		must(db.QueryRow("SELECT count(*) FROM game_records WHERE collection='bridge'").Scan(&total))
+		if total != 0 {
+			t.Fatal("retired bridge action changed storage")
+		}
 	}
 	checkCloud := verifyBridgeCloud(t, devSrv, cc, dv, localActor, scope)
 	currentDown.Store(true)

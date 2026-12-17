@@ -143,14 +143,13 @@ issue UDP credentials. Optional arc_record selects a private rpc record
 for arc_accept. Admission receives the authenticated account and seat.
 Returning -2 from arc_event ends a session normally.
 
-Game storage actions dataRead, dataWrite, dataDelete and dataList use text
-for collection, detail for key, job for expected revision and operation
-for hex payload. A zero revision inserts. Nick selects another owner's
-public records. Lists return four records per page ordered by revision.
-The quota is 512 player records per game with 128 bytes each. A version
-byte in the record and a conditional update allow safe schema upgrades.
-The protected rpc collection is writable only by the signed WASM module.
-gameRPC uses text for method, code for a unique retry nonce and operation
+Player Game Records are removed. A new game uses Cloud Data Database
+on the deliberately enabled Development bridge; it is not an alias for
+Save Backups or the old local-dispatch operations. See the backend
+[Cloud Data reference](../server/internal/clouddata/README.md).
+
+The private RPC state is not a player CRUD API. Only the signed module
+can write it. gameRPC uses text for method, code for a unique retry nonce and operation
 for up to 64 bytes in hex. The isolated arc_rpc handler receives account,
 method, input and previous record as specified by sdk/include/arclet/rpc.h.
 Its output replaces that record and is returned to the caller. Methods

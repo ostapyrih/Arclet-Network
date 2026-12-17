@@ -124,9 +124,7 @@ func verifySQLDevAuthority(t *testing.T, db, control *sql.DB, game, hash string,
 	outbound.Action = "dataRead"
 	outbound.Text = "inventory"
 	outbound.Detail = "slot1"
-	if got := post("scoped-lobby", lease, outbound, 200); got["value"] != "010203" {
-		t.Fatal("scoped read did not see Development inventory")
-	}
+	post("scoped-lobby", lease, outbound, 401)
 	postID("logout", request{Device: device, Slot: slot, Token: token}, "", 200)
 	checkCloud(lease, 403)
 	post("scoped-preflight", lease, scope, 401)

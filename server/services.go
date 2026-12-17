@@ -98,7 +98,6 @@ type gameServices struct {
 	LegacyPublicLobbyCount     int             `json:"legacyPublicLobbyCount"`
 	JoinablePublicSessionCount int             `json:"joinablePublicSessionCount"`
 	Achievements               int64           `json:"achievements"`
-	MaxRecords                 int64           `json:"maxRecords"`
 	UsageMonth                 string          `json:"usageMonth"`
 	SnapshotAt                 time.Time       `json:"snapshotAt"`
 	Releases                   json.RawMessage `json:"releases"`
@@ -159,13 +158,11 @@ func services(ctx context.Context, tx *sql.Tx, g *gameUsage, month string, uid i
  UNION ALL SELECT version,true,false,capacity,player_servers,capacity>0 FROM match_modules m WHERE game=$1 AND NOT EXISTS(SELECT FROM session_policy s WHERE s.game=m.game AND s.version=m.version)) v),
  'queue',(SELECT count(*) FROM lobbies l WHERE game=$1 AND public_room AND started IS NULL AND EXISTS(SELECT FROM lobby_members WHERE room=l.code AND expires>now())),
  'collections',(SELECT json_agg(c ORDER BY c.bytes DESC) FROM (
- SELECT 'record' AS kind,collection,count(*) AS records,sum(octet_length(value)) AS bytes FROM game_records WHERE game=$1 GROUP BY collection
- UNION ALL SELECT 'shared','',count(*),sum(octet_length(value)) FROM shared_rpc WHERE game=$1 HAVING count(*)>0
+ SELECT 'shared' AS kind,'' AS collection,count(*) AS records,sum(octet_length(value)) AS bytes FROM shared_rpc WHERE game=$1 HAVING count(*)>0
  UNION ALL SELECT 'cloud','',count(*),sum(size_bytes) FROM cloud_saves WHERE game=$1 HAVING count(*)>0
  UNION ALL SELECT 'session','',count(*),sum(octet_length(state)) FROM session_saves WHERE game=$1 HAVING count(*)>0
  UNION ALL SELECT 'world','',count(*),sum(octet_length(state)) FROM worlds WHERE game=$1 HAVING count(*)>0) c),
- 'achievements',(SELECT count(*) FROM achievements WHERE game=$1 AND progress=goal),
- 'maxRecords',coalesce((SELECT max(n) FROM (SELECT count(*) n FROM game_records WHERE game=$1 GROUP BY owner_id) x),0)
+ 'achievements',(SELECT count(*) FROM achievements WHERE game=$1 AND progress=goal)
  )`, g.Game).Scan(&b)
 	if err != nil {
 		return err

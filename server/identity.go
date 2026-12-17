@@ -313,8 +313,11 @@ func action(ctx context.Context, tx *sql.Tx, op string, in request, out *result)
 				if strings.HasPrefix(in.Action, "cloud") {
 					return cloud(ctx, tx, uid, in, out)
 				}
-				if strings.HasPrefix(in.Action, "data") || in.Action == "gameRPC" {
-					return gameData(ctx, tx, uid, in, out)
+				if in.Action == "gameRPC" {
+					return gameRPC(ctx, tx, uid, in, out)
+				}
+				if strings.HasPrefix(in.Action, "data") {
+					return errDenied
 				}
 				if strings.HasPrefix(in.Action, "session") {
 					return authorizeSession(ctx, tx, uid, in, out)

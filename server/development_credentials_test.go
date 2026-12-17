@@ -233,25 +233,11 @@ func verifyPairedDevCredentials(t *testing.T, control, dev *sql.DB, game, hash s
 	post(originDev, exchange, "", proof(raw), 401)
 	a2 := request{Game: game, Version: &v, ServiceBuild: hash, Device: a.principal.Device, Slot: slot}
 	post(originDev, preflight, credential, a2, 200)
-	a2.Action = "dataWrite"
-	a2.Text = "paired"
-	a2.Detail = "fixture"
-	a2.Operation = "beef"
-	write := post(originDev, lobby, credential, a2, 200)
-	rev, ok := write["next"].(float64)
-	if !ok || rev < 1 {
-		t.Fatal("missing record revision")
+	a2.Text, a2.Detail = "paired", "fixture"
+	for _, op := range []string{"dataRead", "dataWrite", "dataList", "dataDelete", "cloudHead"} {
+		a2.Action = op
+		post(originDev, lobby, credential, a2, 401)
 	}
-	a2.Action = "dataRead"
-	a2.Operation = ""
-	if got := post(originDev, lobby, credential, a2, 200); got["value"] != "beef" {
-		t.Fatal("scoped record not readable")
-	}
-	a2.Action = "cloudHead"
-	post(originDev, lobby, credential, a2, 401)
-	a2.Action = "dataDelete"
-	a2.Job = int64(rev)
-	post(originDev, lobby, credential, a2, 200)
 	a2.Action = ""
 	inWithDifferentDigest := a2
 	inWithDifferentDigest.ServiceBuild = strings.Repeat("3", 128)
@@ -271,6 +257,6 @@ func verifyPairedDevCredentials(t *testing.T, control, dev *sql.DB, game, hash s
 	post(originDev, preflight, credential, a2, 401)
 	_ = delegation(401)
 	exec(control, "UPDATE sessions SET expires=now()+interval '1 hour' WHERE digest=$1", digest(firstPartyBearer))
-	t.Log("paired HTTPS origins: first-party linked profile authorized; signed grant consumed once; separate scoped credential did service actions and revoked/expired closed")
+	t.Log("paired HTTPS origins: first-party linked profile authorized; signed grant consumed once; scoped preflight passed, retired record actions denied and revocation/expiry closed")
 	return func(want int) { post(originDev, preflight, credential, a2, want) }, func(want int) { _ = delegation(want) }
 }
