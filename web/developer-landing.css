@@ -22,6 +22,12 @@ main:has(.projects-landing){width:min(1196px,100%)}
 .projects-table td{border-top:1px solid #303845;padding:11px 6px 11px 0}
 .projects-name{display:flex;align-items:center;gap:9px;min-width:0}
 .projects-icon{width:42px;height:42px;display:grid;place-items:center;flex:none;border-radius:10px;background:#263b42;border:1px solid #435c67;color:#b9e6d5;font:750 13px ui-monospace,monospace}
+/* Keep the title column fixed; a published icon does not need the initials tile. */
+.projects-icon:has(.game-icon){--projects-icon-badge:34px;--projects-icon-radius:8px;
+ position:relative;isolation:isolate;border-color:transparent;background:transparent}
+.projects-icon:has(.game-icon)::before{content:"";position:absolute;inset:0;margin:auto;z-index:-1;box-sizing:border-box;
+ width:var(--projects-icon-badge);height:var(--projects-icon-badge);border-radius:var(--projects-icon-radius);
+ background:#1b292f;border:1px solid #33454e}
 .projects-icon .game-icon{width:28px;height:28px}
 .developer a.projects-title-link{color:#f2f5f8;font-size:14px;font-weight:700;text-decoration:none}
 .developer a.projects-title-link:hover{text-decoration:underline}
@@ -57,6 +63,7 @@ main:has(.projects-landing){width:min(1196px,100%)}
  .projects-name{gap:7px}
  .developer .projects-name a.projects-title-link{font-size:13px}
  .projects-icon{width:28px;height:28px}
+ .projects-icon:has(.game-icon){--projects-icon-badge:24px;--projects-icon-radius:6px}
  .projects-icon .game-icon{width:20px;height:20px}
  .projects-table .release-chip{width:fit-content;max-width:100%;white-space:normal;overflow-wrap:break-word;text-align:center;padding:2px 4px;gap:3px;font-size:10px;line-height:1.2}
 }
@@ -65,6 +72,7 @@ main:has(.projects-landing){width:min(1196px,100%)}
  .projects-table tr{grid-template-columns:minmax(0,1fr) minmax(0,29%) 44px}
  .projects-name{gap:5px}
  .projects-icon{width:24px;height:24px}
+ .projects-icon:has(.game-icon){--projects-icon-badge:21px;--projects-icon-radius:5px}
  .projects-icon .game-icon{width:17px;height:17px}
  .developer .projects-name a.projects-title-link{font-size:12px}
  .projects-table .projects-version{padding-left:29px}
