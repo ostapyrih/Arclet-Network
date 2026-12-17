@@ -1,0 +1,458 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/ed25519"
+	"crypto/subtle"
+	"database/sql"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/netip"
+	"os"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/ostapyrih/Arclet-Network/server/internal/clouddata"
+)
+
+const gameCloudLaunchPath = "/api/v1/id/cloud-data-launch"
+const gameCloudDBPath = "/api/v1/cloud-data/database/"
+const gameCloudOwnerPath = "/api/v1/developer/cloud-data/{game}"
+const gameCloudToken = "cd1."
+const gameCloudInlet = "X-Arclet-Cloud-Transport"
+const gameCloudSeconds = 120
+
+// compatibility is canonical data derived by the uploader from exact package
+// bytes. The exact build association is later rechecked, not client hints.
+const gameCloudFeature = "b.compatibility->>'sdk_version' = '" + currentGameSDK + "' AND (b.compatibility->'uses'->'features' ? 'cloud-database' OR b.compatibility->'requires'->'features' ? 'cloud-database')"
+
+type gameCloudConfig struct {
+	db       *sql.DB
+	host     string
+	proxy    netip.Addr
+	proxyKey string
+	projects map[string]bool // immutable, exactly scoped, no global allow
+	signer   ed25519.PublicKey
+	catalog  achievementCatalogReader
+}
+
+func mountConfiguredGameCloud(db *sql.DB, mux *http.ServeMux) error {
+	if !flagEnabled("ARCLET_ENABLE_GAME_CLOUD_DATA") {
+		return nil
+	}
+	if os.Getenv("ARCLET_ENV") != "production" {
+		return errors.New("Cloud Data game service requires the primary deployment")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	var ready bool
+	if err := db.QueryRowContext(ctx, `SELECT current_database()='arclet' AND to_regclass('arclet_game_cloud.game_access') IS NOT NULL AND to_regclass('arclet_game_cloud.game_leases') IS NOT NULL AND to_regclass('arclet_game_cloud.cd_collections') IS NOT NULL AND to_regclass('arclet_game_cloud.cd_objects') IS NOT NULL`).Scan(&ready); err != nil || !ready {
+		return errors.New("Cloud Data primary schema missing")
+	}
+	pin, e := fixedKey("ARCLET_GAME_CLOUD_TEST_PUBLIC_KEY")
+	if e != nil {
+		return errors.New("Cloud Data AT28 verification pin missing")
+	}
+	cfg := gameCloudConfig{db: db, host: parseDevOrigin(arcletProductionOrigin).host, signer: ed25519.PublicKey(pin), catalog: readAchievementCatalog, projects: map[string]bool{}}
+	for _, game := range strings.Split(os.Getenv("ARCLET_GAME_CLOUD_PROJECTS"), ",") {
+		if !projectID.MatchString(game) || cfg.projects[game] || len(cfg.projects) == 32 {
+			return errors.New("Cloud Data must name 1–32 exact enrolled projects")
+		}
+		cfg.projects[game] = true
+	}
+	cfg.proxyKey = os.Getenv("ARCLET_GAME_CLOUD_PROXY_KEY")
+	if raw := os.Getenv("ARCLET_GAME_CLOUD_PROXY_IP"); raw != "" {
+		cfg.proxy, e = netip.ParseAddr(raw)
+		cfg.proxy = cfg.proxy.Unmap()
+		if e != nil || cfg.proxy.Zone() != "" || !(cfg.proxy.IsPrivate() || cfg.proxy.IsLoopback()) ||
+			!keyRE.MatchString(cfg.proxyKey) || cfg.proxyKey == strings.Repeat("0", 64) {
+			return errors.New("Cloud Data authenticated ingress not configured")
+		}
+	} else if cfg.proxyKey != "" {
+		return errors.New("Cloud Data proxy key requires a pinned proxy IP")
+	}
+	return mountGameCloud(mux, cfg)
+}
+
+func mountGameCloud(mux *http.ServeMux, cfg gameCloudConfig) error {
+	if mux == nil || cfg.db == nil || cfg.host == "" || len(cfg.signer) != ed25519.PublicKeySize || len(cfg.projects) == 0 || cfg.catalog == nil {
+		return errDenied
+	}
+	api, e := clouddata.NewGameDatabaseAPI(cfg.db, cfg.verify)
+	if e != nil {
+		return e
+	}
+	busy := make(chan struct{}, 4)
+	var issueBudget limiter
+	mux.HandleFunc("POST "+gameCloudLaunchPath, func(w http.ResponseWriter, r *http.Request) {
+		if !cfg.transport(r) || !gameCloudNative(r) {
+			gameCloudError(w, 403, "denied")
+			return
+		}
+		if r.ContentLength > 1024 {
+			gameCloudError(w, 413, "too_large")
+			return
+		}
+		if gameCloudHeader(r, "Content-Type") != "application/json" || len(r.Header.Values("Content-Encoding")) != 0 {
+			gameCloudError(w, 415, "type")
+			return
+		}
+		if !gameCloudPayload(r, 1024) {
+			gameCloudError(w, 400, "invalid")
+			return
+		}
+		if !issueBudget.allow() {
+			gameCloudError(w, 429, "busy")
+			return
+		}
+		select {
+		case busy <- struct{}{}:
+			defer func() { <-busy }()
+		default:
+			gameCloudError(w, 429, "busy")
+			return
+		}
+		cfg.launch(w, r)
+	})
+	mux.Handle(gameCloudDBPath, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !cfg.transport(r) || !gameCloudNative(r) {
+			gameCloudError(w, 403, "denied")
+			return
+		}
+		api.ServeHTTP(w, r)
+	}))
+	mux.HandleFunc("POST "+gameCloudOwnerPath, cfg.ownerHTTP)
+	return nil
+}
+
+func (cfg gameCloudConfig) transport(r *http.Request) bool {
+	if cfg.host != r.Host || r.URL.RawQuery != "" || r.URL.ForceQuery || r.URL.EscapedPath() != r.URL.Path {
+		return false
+	}
+	// HTTP is permitted only from the exact proxy peer and with a private
+	// per-route marker injected by that HTTPS vhost. X-Forwarded-Proto alone
+	// never confers trust; no generic trust middleware reads it.
+	if r.TLS != nil {
+		return true
+	}
+	host, _, e := net.SplitHostPort(r.RemoteAddr)
+	if e != nil || !cfg.proxy.IsValid() || !keyRE.MatchString(cfg.proxyKey) {
+		return false
+	}
+	ip, e := netip.ParseAddr(host)
+	mark := r.Header.Values(gameCloudInlet)
+	return e == nil && ip.Unmap() == cfg.proxy && len(mark) == 1 &&
+		subtle.ConstantTimeCompare([]byte(mark[0]), []byte(cfg.proxyKey)) == 1
+}
+func gameCloudHeader(r *http.Request, name string) string {
+	h := r.Header.Values(name)
+	if len(h) != 1 {
+		return ""
+	}
+	return h[0]
+}
+func gameCloudNative(r *http.Request) bool {
+	return len(r.Header.Values("Cookie")) == 0 && len(r.Header.Values("Origin")) == 0 &&
+		len(r.Header.Values("Sec-Fetch-Site")) == 0
+}
+func gameCloudPayload(r *http.Request, max int64) bool {
+	return r.ContentLength > 0 && r.ContentLength <= max && len(r.TransferEncoding) == 0 &&
+		len(r.Header.Values("Content-Encoding")) == 0 && gameCloudHeader(r, "Content-Type") == "application/json"
+}
+
+// These wire structs use only top-level scalar fields. Reject repeated fields
+// as well as unknown fields, trailing documents and invalid encoding.
+func gameCloudDecode(w http.ResponseWriter, r *http.Request, target any) bool {
+	raw, e := io.ReadAll(http.MaxBytesReader(w, r.Body, 1024))
+	if e != nil || !utf8.Valid(raw) || int64(len(raw)) != r.ContentLength {
+		return false
+	}
+	first := json.NewDecoder(bytes.NewReader(raw))
+	tok, e := first.Token()
+	if e != nil || tok != json.Delim('{') {
+		return false
+	}
+	seen := map[string]bool{}
+	for first.More() {
+		tok, e = first.Token()
+		key, ok := tok.(string)
+		var value json.RawMessage
+		if e != nil || !ok || seen[strings.ToLower(key)] || first.Decode(&value) != nil {
+			return false
+		}
+		seen[strings.ToLower(key)] = true
+	}
+	d := json.NewDecoder(bytes.NewReader(raw))
+	d.DisallowUnknownFields()
+	return d.Decode(target) == nil && d.Decode(new(any)) == io.EOF
+}
+func gameCloudJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Cache-Control", "private, no-store")
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	if status == 429 {
+		w.Header().Set("Retry-After", "1")
+	}
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
+func gameCloudError(w http.ResponseWriter, status int, code string) {
+	gameCloudJSON(w, status, map[string]string{"error": code})
+}
+
+// The unprefixed session is used only to mint a scoped lease, never on a data request.
+type gameCloudLaunch struct {
+	Game    string `json:"game"`
+	Version *int   `json:"version"`
+	SHA512  string `json:"sha512"`
+	Device  string `json:"device"`
+	Slot    *int   `json:"slot"`
+	Job     *int64 `json:"job"`
+}
+
+func (a gameCloudLaunch) valid() bool {
+	return projectID.MatchString(a.Game) && a.Version != nil && *a.Version > 0 && *a.Version <= 0xffffff &&
+		buildHash.MatchString(a.SHA512) && keyRE.MatchString(a.Device) &&
+		a.Slot != nil && *a.Slot >= 0 && *a.Slot <= 3 && a.Job != nil && *a.Job >= 0
+}
+
+type gameCloudLease struct {
+	realm, game, public, private string
+	slot, version                int
+	job, review                  sql.NullInt64
+	expiry                       time.Time
+	epoch                        int64
+	session, device              []byte
+	uid                          int64
+}
+
+// Signed catalog only, via fixed first-party fetcher. A nonzero review ID
+// links the *public* served digest to the private uploaded build, even for
+// per-architecture files. No signing key or URL comes from the device.
+func (a gameCloudLaunch) storeTarget(g catalogGame) bool {
+	n := *a.Version
+	if g.ID != a.Game || g.Version != fmt.Sprintf("%d.%d.%d", n>>16, n>>8&255, n&255) || !buildHash.MatchString(g.BuildHash) || g.ReviewID <= 0 {
+		return false
+	}
+	if g.SHA512 == a.SHA512 && g.Size > 0 && g.Size <= 2<<20 {
+		return true
+	}
+	for _, arch := range []string{"esp32", "esp32s3"} {
+		if d, ok := g.Downloads[arch]; ok && d.SHA512 == a.SHA512 && d.Size > 0 && d.Size <= 2<<20 {
+			return true
+		}
+	}
+	return false
+}
+func (cfg gameCloudConfig) launch(w http.ResponseWriter, r *http.Request) {
+	bearer, ok := strings.CutPrefix(gameCloudHeader(r, "Authorization"), "Bearer ")
+	if !ok || !keyRE.MatchString(bearer) {
+		gameCloudError(w, 401, "launch_required")
+		return
+	}
+	var in gameCloudLaunch
+	if !gameCloudDecode(w, r, &in) || !in.valid() {
+		gameCloudError(w, 400, "invalid")
+		return
+	}
+	if !cfg.projects[in.Game] {
+		gameCloudError(w, 403, "denied")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 13*time.Second)
+	defer cancel()
+	a := gameCloudLease{game: in.Game, version: *in.Version, public: in.SHA512, private: in.SHA512,
+		session: digest(bearer), device: digest(in.Device), slot: *in.Slot, realm: "testers"}
+	if *in.Job == 0 {
+		a.realm = "production"
+	} else {
+		a.job = sql.NullInt64{Int64: *in.Job, Valid: true}
+	}
+
+	// Prevent anonymous callers and non-enrolled games from invoking catalog
+	// fetch. Nothing leaves the same first-party trust chain.
+	pre, e := cfg.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if e != nil {
+		gameCloudError(w, 503, "unavailable")
+		return
+	}
+	e = cfg.gameCloudIdentity(ctx, pre, &a, "")
+	_ = pre.Rollback()
+	if e != nil {
+		cloudLaunchFailure(w, e)
+		return
+	}
+	if a.realm == "production" {
+		g, err := cfg.catalog(ctx, a.game)
+		if errors.Is(err, errStoreNotFound) {
+			gameCloudError(w, 403, "denied")
+			return
+		}
+		if err != nil {
+			gameCloudError(w, 503, "unavailable")
+			return
+		}
+		if !in.storeTarget(g) {
+			gameCloudError(w, 403, "denied")
+			return
+		}
+		a.review, a.private = sql.NullInt64{Int64: g.ReviewID, Valid: true}, g.BuildHash
+	}
+	tx, e := cfg.db.BeginTx(ctx, nil)
+	if e != nil {
+		gameCloudError(w, 503, "unavailable")
+		return
+	}
+	defer tx.Rollback()
+	if e = cfg.gameCloudIdentity(ctx, tx, &a, " FOR SHARE"); e == nil {
+		e = cfg.gameCloudPublication(ctx, tx, &a, " FOR SHARE")
+	}
+	if e != nil {
+		cloudLaunchFailure(w, e)
+		return
+	}
+	raw := secret(32)
+	expires := minTime(time.Now().Add(gameCloudSeconds*time.Second), a.expiry)
+	if !expires.After(time.Now()) {
+		gameCloudError(w, 403, "denied")
+		return
+	}
+	_, e = tx.ExecContext(ctx, `INSERT INTO arclet_game_cloud.game_leases(lease,session,environment,game,epoch,version,sha512,private_sha512,review,job,valid_until)
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+ ON CONFLICT(session) DO UPDATE SET lease=excluded.lease,environment=excluded.environment,game=excluded.game,epoch=excluded.epoch,
+ version=excluded.version,sha512=excluded.sha512,private_sha512=excluded.private_sha512,review=excluded.review,job=excluded.job,valid_until=excluded.valid_until`, digest(raw), a.session, a.realm, a.game, a.epoch, a.version, a.public, a.private, a.review, a.job, expires)
+	if e == nil {
+		e = tx.Commit()
+	}
+	if e != nil {
+		cloudLaunchFailure(w, e)
+		return
+	}
+	remaining := int(time.Until(expires).Seconds())
+	gameCloudJSON(w, 200, map[string]any{"credential": gameCloudToken + raw, "expiresIn": max(0, remaining)})
+}
+func cloudLaunchFailure(w http.ResponseWriter, e error) {
+	if errors.Is(e, sql.ErrNoRows) || errors.Is(e, errDenied) {
+		gameCloudError(w, 403, "denied")
+		return
+	}
+	gameCloudError(w, 503, "unavailable")
+}
+
+func (cfg gameCloudConfig) gameCloudIdentity(ctx context.Context, tx *sql.Tx, a *gameCloudLease, lock string) error {
+	if !cfg.projects[a.game] {
+		return errDenied
+	}
+	var identityExpiry time.Time
+	e := tx.QueryRowContext(ctx, `SELECT s.account_id,s.expires,a.epoch FROM public.sessions s
+ JOIN public.profile_links p ON p.device=s.device AND p.slot=s.slot AND p.account_id=s.account_id
+ JOIN public.consoles c ON c.device=s.device
+ JOIN arclet_game_cloud.game_access a ON a.environment=$4 AND a.game=$5 AND a.enabled
+ WHERE s.digest=$1 AND s.slot=$2 AND s.device=$3 AND s.expires>statement_timestamp()`+lock, a.session, a.slot, a.device, a.realm, a.game).Scan(&a.uid, &identityExpiry, &a.epoch)
+	if e != nil {
+		return e
+	}
+	if a.expiry.IsZero() {
+		a.expiry = identityExpiry
+	} else if identityExpiry.Before(a.expiry) {
+		a.expiry = identityExpiry
+	}
+	return nil
+}
+func (cfg gameCloudConfig) gameCloudPublication(ctx context.Context, tx *sql.Tx, a *gameCloudLease, lock string) error {
+	if a.realm == "production" && !a.job.Valid && a.review.Valid {
+		var ok bool
+		return tx.QueryRowContext(ctx, `SELECT true FROM public.developer_builds b JOIN public.developer_submissions s ON s.project=b.project AND s.sha512=b.sha512
+ WHERE b.project=$1 AND b.version=$2 AND b.sha512=$3 AND s.id=$4 AND NOT s.listing_only AND s.status='published' AND `+gameCloudFeature+lock, a.game, a.version, a.private, a.review).Scan(&ok)
+	}
+	if a.realm != "testers" || a.review.Valid || !a.job.Valid || a.public != a.private {
+		return errDenied
+	}
+	var permit []byte
+	var start, end, jobEnd time.Time
+	var owner int64
+	e := tx.QueryRowContext(ctx, `SELECT b.test_permit,b.test_signed_at,b.test_expires_at,q.expires,p.owner_id
+ FROM public.commands q JOIN public.consoles c ON c.device=q.device AND c.owner_id=$4
+ JOIN public.developer_projects p ON p.game=q.game JOIN public.developer_builds b ON b.project=p.game AND b.sha512=q.build_hash
+ WHERE q.game=$1 AND b.version=$2 AND b.sha512=$3 AND q.requester=$4 AND q.device=$5 AND q.id=$6
+ AND q.operation='test' AND q.state='running' AND q.expires>statement_timestamp()
+ AND b.test_permit IS NOT NULL AND b.test_signed_at<=statement_timestamp() AND b.test_expires_at>statement_timestamp() AND `+gameCloudFeature+lock,
+		a.game, a.version, a.private, a.uid, a.device, a.job).Scan(&permit, &start, &end, &jobEnd, &owner)
+	if e != nil {
+		return e
+	}
+	if _, err := verifyScopedPermit(cfg.signer, a.game, a.private, permit, start, end); err != nil {
+		return errDenied
+	}
+	if owner != a.uid {
+		// Reviewer-only access is deliberately not a gameplay entitlement.
+		var ok bool
+		if e = tx.QueryRowContext(ctx, `SELECT true FROM public.developer_testers t JOIN public.developer_builds b ON b.project=t.project
+ WHERE t.project=$1 AND b.sha512=$2 AND t.account_id=$3 AND b.test_shared`+lock, a.game, a.private, a.uid).Scan(&ok); e != nil {
+			return e
+		}
+	}
+	a.expiry = minTime(a.expiry, end, jobEnd)
+	return nil
+}
+func (cfg gameCloudConfig) verify(ctx context.Context, tx *sql.Tx, token string) (clouddata.Launch, error) {
+	var out clouddata.Launch
+	raw, ok := strings.CutPrefix(token, gameCloudToken)
+	if !ok || !keyRE.MatchString(raw) {
+		return out, errDenied
+	}
+	lock := ""
+	if tx == nil {
+		var e error
+		tx, e = cfg.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
+		if e != nil {
+			return out, e
+		}
+		defer tx.Rollback()
+	} else {
+		var writable bool
+		if e := tx.QueryRowContext(ctx, "SELECT NOT current_setting('transaction_read_only')::boolean").Scan(&writable); e != nil {
+			return out, e
+		}
+		if writable {
+			lock = " FOR SHARE"
+		}
+	}
+	var a gameCloudLease
+	var epoch int64
+	fingerprint := digest(raw)
+	e := tx.QueryRowContext(ctx, `SELECT l.session,s.device,s.slot,l.environment,l.game,l.epoch,l.version,l.sha512,l.private_sha512,l.review,l.job,l.valid_until
+ FROM arclet_game_cloud.game_leases l JOIN public.sessions s ON s.digest=l.session
+ WHERE l.lease=$1 AND l.valid_until>statement_timestamp()`+lock, fingerprint).Scan(
+		&a.session, &a.device, &a.slot, &a.realm, &a.game, &epoch, &a.version, &a.public, &a.private, &a.review, &a.job, &a.expiry)
+	if e != nil {
+		return out, e
+	}
+	if e = cfg.gameCloudIdentity(ctx, tx, &a, lock); e != nil {
+		return out, e
+	}
+	if a.epoch != epoch {
+		return out, errDenied
+	}
+	if e = cfg.gameCloudPublication(ctx, tx, &a, lock); e != nil {
+		return out, e
+	}
+	if !a.expiry.After(time.Now()) {
+		return out, errDenied
+	}
+	out.Channel = "test"
+	if a.realm == "production" {
+		out.Channel = "store"
+	}
+	copy(out.Binding[:], fingerprint)
+	out.Scope = clouddata.Scope{Environment: a.realm, Game: a.game, BuildSHA512: a.public, Version: a.version, AccountID: a.uid,
+		Device: hex.EncodeToString(a.device), CanDatabase: true, Expires: a.expiry}
+	return out, nil
+}

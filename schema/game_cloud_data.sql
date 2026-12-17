@@ -1,0 +1,62 @@
+-- Opt-in same-server game Database only; not an automatic migration.
+-- Apply once to the Arclet primary in one transaction after verified backup.
+DO $guard$
+BEGIN
+ IF current_database() <> 'arclet'
+    OR to_regclass('public.developer_builds') IS NULL
+    OR to_regclass('public.sessions') IS NULL THEN
+  RAISE EXCEPTION 'expected the Arclet primary database';
+ END IF;
+END;
+$guard$;
+CREATE SCHEMA arclet_game_cloud;
+REVOKE ALL ON SCHEMA arclet_game_cloud FROM PUBLIC;
+
+CREATE TABLE arclet_game_cloud.game_access (
+ environment text NOT NULL CHECK(environment IN ('testers','production')),
+ game text NOT NULL REFERENCES public.developer_projects(game),
+ enabled boolean NOT NULL DEFAULT false,
+ epoch bigint NOT NULL DEFAULT 0 CHECK(epoch>=0),
+ PRIMARY KEY(environment,game)
+);
+CREATE TABLE arclet_game_cloud.cd_collections (
+ environment text NOT NULL, game text NOT NULL,
+ name text NOT NULL CHECK(name ~ '^[A-Za-z0-9_-]{1,48}$'),
+ kind text NOT NULL CHECK(kind='database'),
+ schema_version integer NOT NULL CHECK(schema_version=1),
+ read_acl text NOT NULL DEFAULT 'owner' CHECK(read_acl='owner'),
+ write_acl text NOT NULL DEFAULT 'owner' CHECK(write_acl='owner'),
+ owner_limit integer NOT NULL CHECK(owner_limit=8),
+ byte_limit bigint NOT NULL CHECK(byte_limit=65536),
+ item_limit integer NOT NULL CHECK(item_limit=64),
+ FOREIGN KEY(environment,game) REFERENCES arclet_game_cloud.game_access,
+ PRIMARY KEY(environment,game,name,kind)
+);
+CREATE TABLE arclet_game_cloud.cd_objects (
+ environment text NOT NULL, game text NOT NULL, name text NOT NULL, kind text NOT NULL,
+ owner_id bigint NOT NULL REFERENCES public.accounts ON DELETE CASCADE,
+ key text NOT NULL CHECK(key ~ '^[A-Za-z0-9_-]{1,48}$'),
+ schema_version integer NOT NULL CHECK(schema_version=1),
+ revision bigint GENERATED ALWAYS AS IDENTITY UNIQUE,
+ bytes integer NOT NULL CHECK(bytes BETWEEN 1 AND 4096),
+ document jsonb NOT NULL CHECK(jsonb_typeof(document)='object'),
+ sha256 bytea CHECK(sha256 IS NULL),
+ PRIMARY KEY(environment,game,name,kind,owner_id,key),
+ FOREIGN KEY(environment,game,name,kind) REFERENCES arclet_game_cloud.cd_collections
+);
+CREATE TABLE arclet_game_cloud.game_leases (
+ lease bytea NOT NULL UNIQUE CHECK(length(lease)=32),
+ session bytea PRIMARY KEY REFERENCES public.sessions(digest) ON DELETE CASCADE,
+ environment text NOT NULL, game text NOT NULL,
+ epoch bigint NOT NULL CHECK(epoch>=0),
+ version integer NOT NULL CHECK(version BETWEEN 1 AND 16777215),
+ sha512 text NOT NULL CHECK(sha512 ~ '^[0-9a-f]{128}$'),
+ private_sha512 text NOT NULL CHECK(private_sha512 ~ '^[0-9a-f]{128}$'),
+ review bigint REFERENCES public.developer_submissions(id) ON DELETE CASCADE,
+ job bigint REFERENCES public.commands(id) ON DELETE CASCADE,
+ valid_until timestamptz NOT NULL,
+ FOREIGN KEY(environment,game) REFERENCES arclet_game_cloud.game_access,
+ FOREIGN KEY(game,private_sha512) REFERENCES public.developer_builds(project,sha512) ON DELETE CASCADE,
+ CHECK ((environment='production' AND review IS NOT NULL AND job IS NULL)
+ OR (environment='testers' AND review IS NULL AND job IS NOT NULL AND sha512=private_sha512))
+);

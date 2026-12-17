@@ -30,6 +30,7 @@ type VerifyLaunch func(ctx context.Context, tx *sql.Tx, bearer string) (Launch, 
 type localAPI struct {
 	db                *sql.DB
 	env               string
+	gameDatabase      bool
 	verify            VerifyLaunch
 	inspect           Inspect
 	requests, uploads chan struct{}
@@ -43,17 +44,34 @@ func NewLocalAPI(db *sql.DB, env string, verify VerifyLaunch, inspect Inspect) (
 	return &localAPI{db: db, env: env, verify: verify, inspect: inspect, requests: make(chan struct{}, 16), uploads: make(chan struct{}, 4)}, nil
 }
 
+// NewGameDatabaseAPI accepts only the two first-party game realms. A single
+// validated lease selects one realm; a request cannot select or override it.
+func NewGameDatabaseAPI(db *sql.DB, verify VerifyLaunch) (http.Handler, error) {
+	if db == nil || verify == nil {
+		return nil, ErrDenied
+	}
+	return &localAPI{db: db, verify: verify, gameDatabase: true, requests: make(chan struct{}, 16)}, nil
+}
+
 // Per-request binding: shared limits, but no shared mutable user identity.
 func (api *localAPI) bind(ctx context.Context, token string, kind Kind) (*Store, Scope, error) {
 	if kind == Files && api.inspect == nil {
 		return nil, Scope{}, ErrDenied
 	}
 	lease, err := api.verify(ctx, nil, token)
-	if err != nil || lease.Server || !digest.MatchString(lease.BuildSHA512) || lease.Environment != api.env ||
+	if err != nil || lease.Server || !digest.MatchString(lease.BuildSHA512) {
+		return nil, Scope{}, ErrDenied
+	}
+	if api.gameDatabase {
+		if kind != Database || lease.CanFiles ||
+			!((lease.Environment == "testers" && lease.Channel == "test") || (lease.Environment == "production" && lease.Channel == "store")) {
+			return nil, Scope{}, ErrDenied
+		}
+	} else if lease.Environment != api.env ||
 		(api.env == "development" && lease.Channel != "test") || (api.env == "production" && lease.Channel != "store") {
 		return nil, Scope{}, ErrDenied
 	}
-	s := &Store{db: api.db, env: api.env, uploads: api.uploads, inspect: api.inspect}
+	s := &Store{db: api.db, env: lease.Environment, gameDatabase: api.gameDatabase, uploads: api.uploads, inspect: api.inspect}
 	s.checkTx = func(ctx context.Context, tx *sql.Tx, expected Scope) error {
 		current, err := api.verify(ctx, tx, token)
 		if err != nil || current != lease || expected != lease.Scope || !lease.Expires.After(time.Now()) {
@@ -254,6 +272,7 @@ func (s *Store) fetch(ctx context.Context, w http.ResponseWriter, k Key, after s
 		}
 		metaHeaders(w, m)
 		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Content-Length", strconv.Itoa(len(b)))
 		_, _ = w.Write(b)
 		return nil
 	}

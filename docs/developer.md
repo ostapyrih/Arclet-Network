@@ -227,7 +227,7 @@ Migration 024 stores a per-project draft and revision. All four Services pages
 are visible even for empty projects. The owner can change a flag with an Arclet
 ID browser session or CLI login. Each POST to
 `/api/v1/developer/services/{game}` uses JSON. Send `{}` to read or
-`{"revision":0,"services":{"storage":true}}` to patch. Refresh on HTTP 409.
+`{"revision":0,"services":{"runtime":true}}` to patch. Refresh on HTTP 409.
 The boolean flags are matches, runtime, storage and awards. Old cloud hints
 are ignored. Console saves are reported under Storage and synchronized by
 Arclet OS for linked players.
@@ -256,13 +256,9 @@ automatic floor and SDK payload version). Required and optional features,
 buttons and axes come from the module rather than the editable listing.
 An empty optional set is valid. Invalid builds are rejected before private
 storage, with a reason and instructions to rebuild. Builds already in the
-catalog or review queue are not required to acquire a record retroactively.
+catalog are not rebuilt or changed retroactively. Previously queued older\npackages must be rebuilt before approval as a new build release.
 
-The uploader accepts the SDK 0.1.2 payload contract (ABI 0.1, automatic floor
-Arclet OS 0.1.36 or newer). A new supported SDK must be coordinated with the
-Network validator and Store publisher. Release order: publish the compatible
-SDK and CLI build path, update Store publishing, then roll out strict Network
-uploads. Do not deploy the strict uploader before developers can build a
+This staged release accepts only game SDK 0.1.6 for new uploads, review\nsubmissions and build publishing. ABI remains 0.1. The ordinary floor is 0.1.36;\nDatabase is verified separately at OS 0.1.43 or newer. Do not treat old\npackage inspection or unchanged listing-only updates as upload support.\nRelease order: publish the immutable SDK and matching CLI/Studio build path,\nupdate the independently validated Store publisher, then roll out strict\nNetwork uploads. Do not deploy the strict uploader before developers can build a
 compatible .arc. Afterward, older CLI/SDK uploads must be rebuilt with the
 supported pin; existing builds and listing-only reviews remain usable.
 

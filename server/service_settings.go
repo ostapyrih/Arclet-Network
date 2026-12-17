@@ -35,7 +35,7 @@ func serviceSettings(db *sql.DB) http.HandlerFunc {
 		}
 		for k, v := range in.Services {
 			switch k {
-			case "matches", "runtime", "storage", "cloud", "awards":
+			case "matches", "runtime", "cloud", "awards":
 				if _, ok := v.(bool); ok {
 					continue
 				}
@@ -59,7 +59,7 @@ func serviceSettings(db *sql.DB) http.HandlerFunc {
 			listing = string(data)
 		}
 		var out []byte
-		const result = `json_build_object('manifest',sdk_manifest,'services',services-'cloud','revision',services_revision,
+		const result = `json_build_object('manifest',sdk_manifest,'services',services-'cloud'-'storage','revision',services_revision,
  'listing',json_build_object('name',json_build_object('en',title_en,'uk',title),
  'description',json_build_object('en',description_en,'uk',description),'assets',assets,'genre',genre))`
 		var err error

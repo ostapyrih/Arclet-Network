@@ -55,12 +55,13 @@ type Scope struct {
 }
 type Resolve func(context.Context) (Scope, error)
 type Store struct {
-	db      *sql.DB
-	env     string
-	resolve Resolve
-	inspect Inspect
-	uploads chan struct{}
-	checkTx func(context.Context, *sql.Tx, Scope) error
+	db           *sql.DB
+	env          string
+	gameDatabase bool
+	resolve      Resolve
+	inspect      Inspect
+	uploads      chan struct{}
+	checkTx      func(context.Context, *sql.Tx, Scope) error
 }
 
 func NewLocal(db *sql.DB, environment string, resolve Resolve, inspect Inspect) (*Store, error) {
@@ -118,12 +119,20 @@ const collection = "environment=$1 AND game=$2 AND name=$3 AND kind=$4"
 const object = collection + " AND owner_id=$5 AND key=$6"
 
 // Take the same collection lock for all mutations to serialize quota and CAS.
-func getPolicy(ctx context.Context, tx *sql.Tx, a Scope, k Key, write bool) (policy, error) {
+// Database namespace is a construction-time property, not request input.
+func (s *Store) relation(name string) string {
+	if s.gameDatabase {
+		return "arclet_game_cloud." + name
+	}
+	return "arclet_cloud_data." + name
+}
+
+func (s *Store) getPolicy(ctx context.Context, tx *sql.Tx, a Scope, k Key, write bool) (policy, error) {
 	var p policy
 	if k.Owner < 1 || !label.MatchString(k.Collection) {
 		return p, ErrInvalid
 	}
-	q := "SELECT schema_version,owner_limit,byte_limit,item_limit,read_acl,write_acl FROM arclet_cloud_data.cd_collections WHERE " + collection
+	q := "SELECT schema_version,owner_limit,byte_limit,item_limit,read_acl,write_acl FROM " + s.relation("cd_collections") + " WHERE " + collection
 	if write {
 		q += " FOR UPDATE"
 	}
@@ -156,7 +165,7 @@ func (s *Store) read(ctx context.Context, k Key, fn func(*sql.Tx, []any) error) 
 	if s.checkTx != nil && s.checkTx(ctx, tx, a) != nil {
 		return ErrDenied
 	}
-	if _, err = getPolicy(ctx, tx, a, k, false); err != nil {
+	if _, err = s.getPolicy(ctx, tx, a, k, false); err != nil {
 		return err
 	}
 	return fn(tx, k.args(a))
@@ -169,7 +178,7 @@ func (s *Store) Get(ctx context.Context, k Key) (m Meta, b json.RawMessage, err 
 	m.Name = k.Name
 	err = s.read(ctx, k, func(tx *sql.Tx, args []any) error {
 		var doc []byte
-		e := tx.QueryRowContext(ctx, "SELECT schema_version,revision,bytes,document FROM arclet_cloud_data.cd_objects WHERE "+object, args...).Scan(&m.Schema, &m.Revision, &m.Bytes, &doc)
+		e := tx.QueryRowContext(ctx, "SELECT schema_version,revision,bytes,document FROM "+s.relation("cd_objects")+" WHERE "+object, args...).Scan(&m.Schema, &m.Revision, &m.Bytes, &doc)
 		if errors.Is(e, sql.ErrNoRows) {
 			return ErrMissing
 		}
@@ -185,7 +194,7 @@ func (s *Store) List(ctx context.Context, k Key) (out []Meta, err error) {
 		return nil, ErrInvalid
 	}
 	err = s.read(ctx, k, func(tx *sql.Tx, args []any) error {
-		rows, e := tx.QueryContext(ctx, "SELECT key,schema_version,revision,bytes,sha256 FROM arclet_cloud_data.cd_objects WHERE "+collection+" AND owner_id=$5 AND key>$6 ORDER BY key LIMIT $7", append(args, pageSize)...)
+		rows, e := tx.QueryContext(ctx, "SELECT key,schema_version,revision,bytes,sha256 FROM "+s.relation("cd_objects")+" WHERE "+collection+" AND owner_id=$5 AND key>$6 ORDER BY key LIMIT $7", append(args, pageSize)...)
 		if e != nil {
 			return e
 		}
@@ -227,14 +236,14 @@ func (s *Store) change(ctx context.Context, a Scope, u mutation, preflight bool)
 		return 0, err
 	}
 	defer tx.Rollback()
-	p, err := getPolicy(ctx, tx, a, u.k, true)
+	p, err := s.getPolicy(ctx, tx, a, u.k, true)
 	if err != nil {
 		return 0, err
 	}
 	args := u.k.args(a)
 	var old int64
 	var size int
-	err = tx.QueryRowContext(ctx, "SELECT revision,bytes FROM arclet_cloud_data.cd_objects WHERE "+object, args...).Scan(&old, &size)
+	err = tx.QueryRowContext(ctx, "SELECT revision,bytes FROM "+s.relation("cd_objects")+" WHERE "+object, args...).Scan(&old, &size)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return 0, err
 	}
@@ -243,7 +252,7 @@ func (s *Store) change(ctx context.Context, a Scope, u mutation, preflight bool)
 	}
 	if u.size > 0 {
 		var used, count, own int
-		if err = tx.QueryRowContext(ctx, "SELECT COALESCE(sum(bytes),0),count(*),count(*) FILTER(WHERE owner_id=$5) FROM arclet_cloud_data.cd_objects WHERE "+collection, args[:5]...).Scan(&used, &count, &own); err != nil {
+		if err = tx.QueryRowContext(ctx, "SELECT COALESCE(sum(bytes),0),count(*),count(*) FILTER(WHERE owner_id=$5) FROM "+s.relation("cd_objects")+" WHERE "+collection, args[:5]...).Scan(&used, &count, &own); err != nil {
 			return 0, err
 		}
 		switch {
@@ -259,13 +268,13 @@ func (s *Store) change(ctx context.Context, a Scope, u mutation, preflight bool)
 		return 0, nil
 	}
 	if old != 0 {
-		if _, err = tx.ExecContext(ctx, "DELETE FROM arclet_cloud_data.cd_objects WHERE "+object, args...); err != nil {
+		if _, err = tx.ExecContext(ctx, "DELETE FROM "+s.relation("cd_objects")+" WHERE "+object, args...); err != nil {
 			return 0, err
 		}
 	}
 	var rev int64
 	if u.size > 0 {
-		err = tx.QueryRowContext(ctx, `INSERT INTO arclet_cloud_data.cd_objects(environment,game,name,kind,owner_id,key,schema_version,bytes,document,sha256)
+		err = tx.QueryRowContext(ctx, `INSERT INTO `+s.relation("cd_objects")+`(environment,game,name,kind,owner_id,key,schema_version,bytes,document,sha256)
  VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING revision`, append(args, p.schema, u.size, u.doc, u.sha)...).Scan(&rev)
 		if err != nil {
 			return 0, err
@@ -334,12 +343,50 @@ func validDocument(doc []byte) bool {
 	}
 }
 
+// Game Database rejects ambiguous duplicate object keys before JSONB can
+// discard a value. The input is already syntax-, size- and depth-checked.
+func uniqueGameDocument(b []byte) bool {
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.UseNumber()
+	var walk func() bool
+	walk = func() bool {
+		head, e := dec.Token()
+		if e != nil {
+			return false
+		}
+		switch head {
+		case json.Delim('{'):
+			seen := map[string]bool{}
+			for dec.More() {
+				k, e := dec.Token()
+				key, ok := k.(string)
+				if e != nil || !ok || seen[key] || !walk() {
+					return false
+				}
+				seen[key] = true
+			}
+			end, e := dec.Token()
+			return e == nil && end == json.Delim('}')
+		case json.Delim('['):
+			for dec.More() {
+				if !walk() {
+					return false
+				}
+			}
+			end, e := dec.Token()
+			return e == nil && end == json.Delim(']')
+		}
+		return true
+	}
+	return walk()
+}
+
 func (s *Store) Put(ctx context.Context, k Key, c Condition, doc json.RawMessage) (int64, error) {
 	a, err := s.authorize(ctx, k.Kind)
 	if err != nil {
 		return 0, err
 	}
-	if k.Kind != Database || !validDocument(doc) {
+	if k.Kind != Database || !validDocument(doc) || s.gameDatabase && !uniqueGameDocument(doc) {
 		return 0, ErrInvalid
 	}
 	// Bound the stored representation as well (JSONB expands numeric exponents).

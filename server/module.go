@@ -48,6 +48,10 @@ type catalogGame struct {
 	BuildHash           string `json:"build_sha512"`
 	ReviewID            int64  `json:"review_id"`
 	ListingReviewID     int64  `json:"listing_review_id"`
+	Downloads           map[string]struct {
+		SHA512 string
+		Size   int
+	} `json:"downloads"`
 }
 
 func extract(g catalogGame, b []byte) ([]byte, int, error) {

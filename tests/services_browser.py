@@ -33,6 +33,9 @@ def route(r):
     if u in (base+'/id/app.js', base+'/id/app.css'):
         return r.fulfill(path=web/'dist'/u.split('/')[-1])
     assert not u.endswith('/id/cloud-data-console'), 'Production attempted a Development request'
+    if '/api/v1/developer/cloud-data/' in u:
+        assert r.request.post_data_json==dict(environment='testers',action='status')
+        return r.fulfill(status=404,json={'error':'disabled'})
     if u.endswith('/id/me'):
         return r.fulfill(json={'nick':mode['nick']})
     if u.endswith('/id/developer'):
@@ -182,7 +185,7 @@ with sync_playwright() as pw:
     expect(settings.get_by_role('status')).to_contain_text('Saved')
     assert writes[-1]['services']==dict(runtime=True)
     tab('cloud-data')
-    expect(svc.locator('.cd-root')).to_contain_text('Development only')
+    expect(svc.locator('.cd-root')).to_contain_text('Cloud Data is not enabled for this project.')
     expect(svc.locator('.cd-root form')).to_have_count(0)
     tab('awards')
     expect(svc.locator('input[type=month]')).to_have_count(0)

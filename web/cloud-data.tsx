@@ -25,11 +25,104 @@ export function CloudData({game,environment,failed,retry}:{game:string;environme
     <h3>Cloud Data</h3>
     {failed?<div role="alert">{t('Could not verify the environment.','Не вдалося перевірити середовище.')} <button className="dev-secondary" onClick={retry}>{t('Retry','Повторити')}</button></div>:
       !environment?<p role="status">{t('Checking environment…','Перевіряємо середовище…')}</p>:
-      environment==='Development'?<Database game={game}/>:<div className="cd-card">
-        <h4>Database · {t('Development only','Лише в Development')}</h4>
-        <p>{t('Manage private test builds in the Development console. Store builds cannot use this test database.','Налаштовуйте приватні тестові збірки в консолі Development. Збірки зі Store не мають доступу до цієї тестової бази.')}</p>
-      </div>}
+      environment==='Development'?<Database game={game}/>:<PrimaryDatabase game={game}/>}
     <div className="cd-row cd-files"><strong>File Storage</strong><span>{t('Unavailable','Недоступно')}</span></div>
+  </div>
+}
+
+type Realm='testers'|'production'
+type PrimaryData={game:string;environment:Realm;enabled:boolean;collections:Collection[];collectionLimit:number}
+type PrimaryAction='status'|'create'|'enable'|'disable'
+const realmLabel=(realm:Realm)=>realm==='testers'?'Testers':'Store'
+
+function PrimaryDatabase({game}:{game:string}){
+  const [realm,select]=useState<Realm>('testers')
+  return <>
+    <div className="cd-row"><h4>Database</h4>
+      <div className="cd-realms" role="group" aria-label={t('Data environment','Середовище даних')}>
+        {(['testers','production'] as const).map(env=><button key={env} type="button" className="dev-secondary" aria-pressed={realm===env} onClick={()=>select(env)}>{realmLabel(env)}</button>)}
+      </div>
+    </div>
+    <p>{realm==='testers'?t('Private Testers builds use this data. Store players never read it.','Ці дані використовують приватні збірки Testers. Гравці зі Store не мають до них доступу.'):
+      t('Published Store builds use this data. Private Testers builds never read it.','Ці дані використовують опубліковані збірки зі Store. Приватні збірки Testers не мають до них доступу.')}</p>
+    <PrimaryRealm key={game+':'+realm} game={game} realm={realm}/>
+  </>
+}
+
+function PrimaryRealm({game,realm}:{game:string;realm:Realm}){
+  const [data,setData]=useState<PrimaryData>()
+  const [name,setName]=useState('')
+  const [busy,setBusy]=useState(false)
+  const [message,setMessage]=useState('')
+  const [error,setError]=useState('')
+  const active=useRef<AbortController|null>(null)
+  async function send(action:PrimaryAction){
+    if(active.current)return
+    const controller=new AbortController()
+    active.current=controller;setBusy(true);setError('');setMessage('')
+    try{
+      const res=await fetch('/api/v1/developer/cloud-data/'+encodeURIComponent(game),{
+        method:'POST',credentials:'same-origin',redirect:'error',headers:{'Content-Type':'application/json'},
+        signal:controller.signal,body:JSON.stringify({environment:realm,action,...(action==='create'?{name}:{})})})
+      if(controller.signal.aborted)return
+      if(res.status===403||res.status===404){
+        setData(undefined);setError(t('Cloud Data is not enabled for this project.','Cloud Data не ввімкнено для цього проєкту.'));return
+      }
+      const d=await res.json()
+      if(!res.ok){
+        if(res.status===401)setData(undefined)
+        setError(d.error==='sign_in'?t('Sign in as the project owner.','Увійдіть як власник проєкту.'):reason(d.error,action))
+        return
+      }
+      if(d.game!==game||d.environment!==realm||typeof d.enabled!=='boolean'||!Array.isArray(d.collections))throw Error()
+      setData(d)
+      if(action==='create'){setName('');setMessage(t('Collection created.','Колекцію створено.'))}
+      if(action==='disable')setMessage(t('Access disabled. Existing data was kept.','Доступ вимкнено. Наявні дані збережено.'))
+      if(action==='enable')setMessage(t('Database access enabled.','Доступ до Database увімкнено.'))
+    }catch{if(!controller.signal.aborted)setError(t('Could not confirm the change. Refresh before retrying.','Не вдалося підтвердити стан. Оновіть дані перед повтором.'))}
+    finally{if(active.current===controller){active.current=null;setBusy(false)}}
+  }
+  useEffect(()=>{
+    void send('status')
+    return ()=>{active.current?.abort();active.current=null}
+  },[game,realm])
+  return <>
+    {error&&<p role="alert">{error}</p>}
+    {message&&<p role="status">{message}</p>}
+    {busy&&<p role="status">{t('Updating…','Оновлюємо…')}</p>}
+    <div className="cd-card">
+      <div className="cd-row"><h4>{t('Game access','Доступ ігор')}</h4>
+        <div className="cd-realms">
+          <button type="button" className="dev-secondary" disabled={busy} onClick={()=>void send('status')}>{t('Refresh','Оновити')}</button>
+          {data&&<button type="button" role="switch" aria-label={t('Database access for ','Доступ до Database: ')+realmLabel(realm)} aria-checked={data.enabled}
+            className="dev-secondary" disabled={busy} onClick={()=>void send(data.enabled?'disable':'enable')}>{data.enabled?t('Enabled','Увімкнено'):t('Disabled','Вимкнено')}</button>}
+        </div>
+      </div>
+      {data&&<p>{t('Only eligible signed builds can connect. Disabling access keeps existing data.','Підключатися можуть лише сумісні підписані збірки. Вимкнення доступу не видаляє дані.')}</p>}
+    </div>
+    {data&&<div className="cd-card">
+      <div className="cd-row"><h4>{t('Collections','Колекції')}</h4><small>{data.collections.length} / {data.collectionLimit}</small></div>
+      {data.collections.map(c=><CollectionMeter key={c.name} c={c}/>)}
+      {data.collections.length>=data.collectionLimit?<p>{reason('quota_collections','create')}</p>:<form onSubmit={e=>{e.preventDefault();if(/^[A-Za-z0-9_-]{1,48}$/.test(name))void send('create')}}>
+        <label htmlFor="cd-main-name">{t('New private collection','Нова приватна колекція')}</label>
+        <div className="cd-input"><input id="cd-main-name" autoComplete="off" disabled={busy} value={name} onChange={e=>setName(e.target.value)}
+          maxLength={48} aria-describedby="cd-main-rule" placeholder={data.collections.length?"loadout":"inventory"}/>
+          <button disabled={busy||!/^[A-Za-z0-9_-]{1,48}$/.test(name)} type="submit">{t('Create','Створити')}</button></div>
+        <small id="cd-main-rule">{t('1–48 letters (A–Z, a–z), digits, _ or -','1–48 латинських літер, цифр, _ або -')} · 64 KiB · {t('64 documents, 8 per player','64 документи, 8 на гравця')}</small>
+      </form>}
+    </div>}
+  </>
+}
+function CollectionMeter({c}:{c:Collection}){
+  return <div className="cd-collection">
+    <div className="cd-row"><strong>{c.name}</strong><small>{t('Schema','Схема')} {c.schema}</small></div>
+    <div className="cd-meter">
+      <span>{c.items} / {c.itemLimit} {t('documents','документів')}</span>
+      <span>{c.bytes.toLocaleString()} / {c.byteLimit.toLocaleString()} B</span>
+      <progress aria-label={c.name+' · '+t('Documents','Документи')} value={c.items} max={c.itemLimit}/>
+      <progress aria-label={c.name+' · '+t('Bytes','Байти')} value={c.bytes} max={c.byteLimit}/>
+    </div>
+    <small>{t('Per player','На гравця')}: {c.ownerLimit}</small>
   </div>
 }
 
@@ -80,16 +173,7 @@ function Database({game}:{game:string}){
     {data&&<>
       <div className="cd-card">
         <div className="cd-row"><h4>{t('Collections','Колекції')}</h4><small>{data.collections.length} / {data.collectionLimit}</small></div>
-        {data.collections.map(c=><div className="cd-collection" key={c.name}>
-          <div className="cd-row"><strong>{c.name}</strong><small>{t('Schema','Схема')} {c.schema}</small></div>
-          <div className="cd-meter">
-            <span>{c.items} / {c.itemLimit} {t('documents','документів')}</span>
-            <span>{c.bytes.toLocaleString()} / {c.byteLimit.toLocaleString()} B</span>
-            <progress aria-label={c.name+' · '+t('Documents','Документи')} value={c.items} max={c.itemLimit}/>
-            <progress aria-label={c.name+' · '+t('Bytes','Байти')} value={c.bytes} max={c.byteLimit}/>
-          </div>
-          <small>{t('Per player','На гравця')}: {c.ownerLimit}</small>
-        </div>)}
+        {data.collections.map(c=><CollectionMeter key={c.name} c={c}/>)}
         {full?<p>{reason('quota_collections','create')}</p>:<form onSubmit={e=>{e.preventDefault();if(readyName)void send({action:'create',name})}}>
           <label htmlFor="cd-name">{t('New collection','Нова колекція')}</label>
           <div className="cd-input"><input id="cd-name" autoComplete="off" disabled={busy} value={name} onChange={e=>setName(e.target.value)}

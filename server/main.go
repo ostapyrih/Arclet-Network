@@ -132,6 +132,9 @@ func main() {
 	}
 	go expirePackages(db)
 	handler := http.NewServeMux()
+	if err := mountConfiguredGameCloud(db, handler); err != nil {
+		log.Print("Cloud Data game routes left unmounted: ", err)
+	}
 	canaryCtx, cancelCanary := context.WithTimeout(context.Background(), 2*time.Second)
 	canary, canaryErr := configuredProductionDatabaseCanary(canaryCtx, db)
 	cancelCanary()

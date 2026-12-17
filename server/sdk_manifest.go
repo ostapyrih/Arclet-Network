@@ -115,7 +115,7 @@ func validSDKManifest(raw json.RawMessage) bool {
 						return false
 					}
 				case "features":
-					if !sdkList(val, "audio net sd rumble local match server") {
+					if !sdkList(val, "audio net sd rumble local match server cloud-database") {
 						return false
 					}
 				default:

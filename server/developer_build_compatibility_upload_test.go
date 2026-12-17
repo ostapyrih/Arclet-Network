@@ -90,8 +90,8 @@ func TestDeveloperBuildUploadCompatibility(t *testing.T) {
 		}
 	}
 	for _, useCLI := range []bool{false, true} {
-		retired := post(compatibilityFixture(true, func(b []byte) { le.PutUint16(b[332:], 2) }), useCLI)
-		if retired.Code != 422 || !strings.Contains(retired.Body.String(), "require Arclet SDK 0.1.3") || calls != 0 {
+		retired := post(compatibilityFixture(true, func(b []byte) { le.PutUint16(b[332:], 3) }), useCLI)
+		if retired.Code != 422 || !strings.Contains(retired.Body.String(), "require Arclet SDK 0.1.6") || calls != 0 {
 			t.Fatalf("retired build reached storage via CLI=%v: %d %q", useCLI, retired.Code, retired.Body)
 		}
 	}
@@ -160,7 +160,7 @@ func TestDeveloperBuildUploadCompatibility(t *testing.T) {
 	// Old rows are retained, but a new review or publish may not consume them.
 	oldHash := strings.Repeat("c", 128)
 	if _, err := tx.Exec(`INSERT INTO developer_builds(project,sha512,version,bytes,architectures,compatibility)
-	 VALUES($1,$2,131072,1,'ESP32','{"sdk_version":"0.1.2"}')`, game, oldHash); err != nil {
+	 VALUES($1,$2,131072,1,'ESP32','{"sdk_version":"0.1.3"}')`, game, oldHash); err != nil {
 		t.Fatal(err)
 	}
 	if err := developerProject(ctx, tx, owner, request{Action: "submit", Game: game, Code: oldHash}, &result{}); err != currentGameSDKRequired {

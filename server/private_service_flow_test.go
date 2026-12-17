@@ -286,11 +286,17 @@ func TestPrivateServiceFlow(t *testing.T) {
 	}
 	verifyRetiredGameRecordsAndRuntime(t, control, game, v)
 	t.Log("revocation stopped access; same game/version/key in separate local control database unchanged; no backup or achievement records created")
-	t.Run("single-production-origin-canary", func(t *testing.T) {
-		prod := fresh("arclet")
-		defer prod.Close()
-		verifyProductionCanaryFixture(t, prod, control, blob, seed)
+	primary := fresh("arclet")
+	defer primary.Close()
+	t.Run("single-production-origin-canary", func(t *testing.T) { verifyProductionCanaryFixture(t, primary, control, blob, seed) })
+	t.Run("single-primary-database", func(t *testing.T) { verifyPrimaryGameCloud(t, primary) })
+	uploadLab := fresh("arclet_upload_lab")
+	defer uploadLab.Close()
+	t.Run("latest-only-upload-and-review", func(t *testing.T) {
+		t.Setenv("ARCLET_LISTING_TEST_DSN", "host=127.0.0.1 port=58478 user=arclet_dev_fixture sslmode=disable password="+pw+" dbname=arclet_upload_lab")
+		TestDeveloperBuildUploadCompatibility(t)
 	})
+
 }
 func randBytesForServiceFixture() []byte {
 	b := make([]byte, 32)

@@ -60,8 +60,9 @@ def exercise(directory):
     path = 'services/'+game
     api(path,{},other,404)
     api(path,dict(revision=0,services={'server':'evil'}),cookie,400)
+    api(path,dict(revision=0,services={'storage':True}),cookie,400)
     meta = directory/'game.json'
-    meta.write_text(json.dumps(dict(id=game,name={'uk':'Сад'},services={'storage':True})))
+    meta.write_text(json.dumps(dict(id=game,name={'uk':'Сад'},services={'runtime':True})))
     project = Project(directory,base,start['ticket'])
     project.state = directory/'state'
     with sync_playwright() as pw:
@@ -84,7 +85,7 @@ def exercise(directory):
                 page.screenshot(path='/tmp/services-'+tab+'.png',full_page=True)
         project.sync()
         expect(page.locator('a[href="#storage"]')).to_have_count(0)
-        assert api(path,{},cookie)['services']['storage'] is True
+        assert api(path,{},cookie)['services']['runtime'] is True
         api(path,dict(revision=0,services={'matches':True}),cookie,409)
         page.locator('a[href="#matches"]').click()
         switch.click()
@@ -92,7 +93,7 @@ def exercise(directory):
         page.locator('.match-options button[type=submit]').click()
         expect(page.locator('.match-options [role=status]')).to_be_visible()
         data=json.loads(meta.read_text())
-        data['services']['storage']=False
+        data['services']['runtime']=False
         meta.write_text(json.dumps(data))
         watcher=get_context('spawn').Process(target=project.watch)
         watcher.start()
@@ -105,14 +106,14 @@ def exercise(directory):
             watcher.terminate()
             watcher.join()
         data=json.loads(meta.read_text())
-        assert data['services']==dict(storage=False,matches=True) and data['name']=={'uk':'Сад','en':'Orbital Garden'}
+        assert data['services']==dict(runtime=False,matches=True) and data['name']=={'uk':'Сад','en':'Orbital Garden'}
         assert api(path,{},cookie)['services']==data['services']
         header(data,directory)
         assert 'ARCLET_SERVICE_MATCHES 1' in (directory/'arclet_services.h').read_text()
         data.update(server="server/demo.cpp", achievements=[dict(id="five",goal=5,title="Five")])
         meta.write_text(json.dumps(data))
         project.sync()
-        assert api(path,{},cookie)['services']==dict(matches=True,runtime=True,awards=True,storage=False)
+        assert api(path,{},cookie)['services']==dict(matches=True,runtime=False,awards=True)
         assert json.loads(meta.read_text())['server']=='server/demo.cpp'
         data=json.loads(meta.read_text())
         data.update(display=['mono','color'],requires=dict(buttons=['dpad','a'],axes=2),

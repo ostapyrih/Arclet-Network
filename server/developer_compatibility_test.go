@@ -38,7 +38,7 @@ func compatibilityFixture(certified bool, mutate func([]byte)) []byte {
 	le.PutUint16(b[326:], 60)
 	le.PutUint16(b[328:], 0)
 	le.PutUint16(b[330:], 1)
-	le.PutUint16(b[332:], 3)
+	le.PutUint16(b[332:], 6)
 	le.PutUint16(b[336:], 1)
 	le.PutUint16(b[338:], 37)
 	le.PutUint16(b[342:], 1)
@@ -126,7 +126,7 @@ func TestBuildCompatibilityUpload(t *testing.T) {
 func TestSignedSDKCompatibilityFixture(t *testing.T) {
 	path := os.Getenv("ARCLET_COMPAT_FIXTURE")
 	if path == "" {
-		t.Skip("set ARCLET_COMPAT_FIXTURE to a dev-signed SDK 0.1.3 jumper .arc")
+		t.Skip("set ARCLET_COMPAT_FIXTURE to a dev-signed SDK 0.1.6 jumper .arc")
 	}
 	blob, err := os.ReadFile(path)
 	if err != nil {
@@ -143,11 +143,12 @@ func TestGameSDK013UploadCompatibility(t *testing.T) {
 		name, want      string
 		pin, abi, floor uint16
 	}{
-		{"retired SDK", "require Arclet SDK 0.1.3", 2, 1, 36},
-		{"SDK manager v0.1.4 payload", "", 3, 1, 36},
-		{"mismatched ABI", "ABI does not match", 3, 2, 36},
-		{"unverified floor", "compatibility floor is too low", 3, 1, 35},
-		{"unknown game SDK", "Unsupported pinned SDK version", 4, 1, 36},
+		{"retired SDK", "require Arclet SDK 0.1.6", 2, 1, 36},
+		{"frozen old SDK", "require Arclet SDK 0.1.6", 3, 1, 36},
+		{"latest payload", "", 6, 1, 36},
+		{"mismatched ABI", "ABI does not match", 6, 2, 36},
+		{"unverified floor", "compatibility floor is too low", 6, 1, 35},
+		{"unknown game SDK", "Unsupported pinned SDK version", 7, 1, 36},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			b := compatibilityFixture(true, func(b []byte) {
@@ -177,5 +178,37 @@ func TestRetainedSDKPackageMayBeInspectedButNotUploaded(t *testing.T) {
 	}
 	if _, err = inspectNewBuildUpload("test-game", b); err != currentGameSDKRequired {
 		t.Fatal(err)
+	}
+}
+
+func TestCloudDatabaseRequiresOwnCompatibilityFloor(t *testing.T) {
+	for _, v := range []struct {
+		pin, floor uint16
+		valid      bool
+	}{
+		{3, 43, false}, {6, 36, false}, {6, 42, false}, {6, 43, true}, {6, 44, true},
+	} {
+		for _, required := range []bool{false, true} {
+			b := compatibilityFixture(true, func(b []byte) {
+				le.PutUint16(b[332:], v.pin)
+				le.PutUint16(b[338:], v.floor)
+				le.PutUint16(b[344:], v.floor)
+				le.PutUint16(b[346:], 0)
+				le.PutUint32(b[56:], le.Uint32(b[56:])|cloudDatabaseFeatureBit)
+				if required {
+					le.PutUint32(b[52:], le.Uint32(b[52:])|cloudDatabaseFeatureBit)
+				}
+			})
+			p, e := inspectNewBuildUpload("test-game", b)
+			if !v.valid {
+				if e == nil || !strings.Contains(e.Error(), "Cloud Data Database requires SDK 0.1.6") {
+					t.Fatalf("pin=%d floor=%d: %v", v.pin, v.floor, e)
+				}
+				continue
+			}
+			if e != nil || p.compatibility == nil {
+				t.Fatalf("valid candidate: %v", e)
+			}
+		}
 	}
 }

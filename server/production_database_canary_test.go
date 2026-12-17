@@ -118,7 +118,7 @@ func verifyProductionCanaryFixture(t *testing.T, db, wrongDB *sql.DB, original [
 		must(db.QueryRow("SELECT test_permit,test_signed_at,test_expires_at FROM developer_builds WHERE project=$1 AND sha512=$2", game, hash).Scan(&permit, &begin, &end))
 		_, err = verifyScopedPermit(pub, game, hash, permit, begin, end)
 		must(err)
-		t.Log("normal Developer Console upload accepted the released-SDK 0.1.3 canary, verified ABI 0.1 and issued exact AT28 from the fixture's test signer")
+		t.Log("normal Developer Console upload accepted the current-SDK fixture, verified ABI 0.1 and issued exact AT28 from the fixture's test signer")
 	} else {
 		// Retain a completely self-contained test for ordinary repo checks.
 		var begin, end *time.Time
