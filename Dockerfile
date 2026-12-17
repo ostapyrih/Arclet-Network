@@ -11,10 +11,13 @@ RUN --mount=type=secret,id=ca if [ -f /run/secrets/ca ]; then export SSL_CERT_FI
 COPY server ./server
 ARG TARGETOS TARGETARCH
 RUN CGO_ENABLED=0 go test ./... && CGO_ENABLED=0 GOOS="$TARGETOS" GOARCH="$TARGETARCH" go build -trimpath -o /arclet ./server
+# The scratch image has no /tmp; Cloud Files stages verified bytes there.
+RUN mkdir -p /rootfs/tmp && chmod 1777 /rootfs/tmp
 FROM scratch
 COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 COPY --from=web --chown=65532:65532 /ui/dist /web
 COPY --from=build /arclet /arclet
+COPY --from=build /rootfs/tmp /tmp
 COPY --chown=65532:65532 migrations /migrations
 USER 65532:65532
 ENTRYPOINT ["/arclet"]
