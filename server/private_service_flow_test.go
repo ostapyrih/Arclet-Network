@@ -286,6 +286,11 @@ func TestPrivateServiceFlow(t *testing.T) {
 	}
 	verifyRetiredGameRecordsAndRuntime(t, control, game, v)
 	t.Log("revocation stopped access; same game/version/key in separate local control database unchanged; no backup or achievement records created")
+	t.Run("single-production-origin-canary", func(t *testing.T) {
+		prod := fresh("arclet")
+		defer prod.Close()
+		verifyProductionCanaryFixture(t, prod, control, blob, seed)
+	})
 }
 func randBytesForServiceFixture() []byte {
 	b := make([]byte, 32)

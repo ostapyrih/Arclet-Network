@@ -132,6 +132,15 @@ func main() {
 	}
 	go expirePackages(db)
 	handler := http.NewServeMux()
+	canaryCtx, cancelCanary := context.WithTimeout(context.Background(), 2*time.Second)
+	canary, canaryErr := configuredProductionDatabaseCanary(canaryCtx, db)
+	cancelCanary()
+	if canaryErr != nil {
+		log.Print("Production Database canary left unmounted: ", canaryErr)
+	} else if canary != nil {
+		handler.Handle("GET "+productionDatabaseCanaryPath, canary)
+		handler.Handle("PUT "+productionDatabaseCanaryPath, canary)
+	}
 	handler.Handle("POST /api/v1/id/{op}", identity(db, matches))
 	handler.HandleFunc("GET /api/v1/id/java-cover", javaCoverHTTP(db))
 	builds := developerBuilds(db, make(chan struct{}, 1))
