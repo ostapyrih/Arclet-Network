@@ -17,7 +17,7 @@ FROM scratch
 COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 COPY --from=web --chown=65532:65532 /ui/dist /web
 COPY --from=build /arclet /arclet
-COPY --from=build /rootfs/tmp /tmp
+COPY --from=build --chown=65532:65532 /rootfs/ /
 COPY --chown=65532:65532 migrations /migrations
 USER 65532:65532
 ENTRYPOINT ["/arclet"]
