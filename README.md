@@ -20,7 +20,7 @@ start in [web/](web/). To change how packages are published, use Arclet Store.
 | Queue installs, manage the game library or import Java ME games | [Store and Companion](docs/companion.md) |
 | Manage friendships, presence and private chat | [Social features](docs/social.md) |
 | Upload a build, review a listing without changing the binary or read analytics | [Developer Console](docs/developer.md) |
-| Connect players and run game logic | [HTTPS lobbies](docs/lobby.md), [UDP matches and isolated WebAssembly modules](docs/matches.md), [persistent worlds](docs/matches.md#persistent-worlds) |
+| Connect players and run game logic | [HTTPS lobbies](docs/lobby.md), [UDP matches and isolated WebAssembly modules](docs/matches.md) |
 
 ## Run locally
 

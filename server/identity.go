@@ -85,7 +85,7 @@ type result struct {
 	Overview       json.RawMessage `json:"overview,omitempty"`
 	Capacity       int             `json:"capacity,omitempty"`
 	CanCreate      bool            `json:"canCreate,omitempty"`
-	world, player  int64
+	player         int64
 	session        []byte
 	Lobby          *lobbyView   `json:"lobby,omitempty"`
 	Award          *award       `json:"award,omitempty"`
@@ -329,11 +329,8 @@ func action(ctx context.Context, tx *sql.Tx, op string, in request, out *result)
 				if strings.HasPrefix(in.Action, "session") {
 					return authorizeSession(ctx, tx, uid, in, out)
 				}
-				if strings.HasPrefix(in.Action, "world") {
-					if !slot.Valid {
-						return errConflict
-					}
-					return worldAction(ctx, tx, uid, in, out)
+				if retiredWorldAction(in.Action) {
+					return errWorldRetired
 				}
 				if legacyLobbyAction(in.Action) {
 					return errLobbyRetired
@@ -580,6 +577,8 @@ func identity(db *sql.DB, matches *hub, cloudRPC ...func(context.Context, reques
 				fail(409, err.Error())
 			case errors.Is(err, currentGameSDKRequired), errors.Is(err, errAchievementReviewManifest), errors.Is(err, errAchievementReviewGoal), errors.As(err, &awardGate):
 				fail(422, err.Error())
+			case errors.Is(err, errWorldRetired):
+				fail(http.StatusGone, errWorldRetired.Error())
 			case errors.Is(err, errLobbyRetired):
 				fail(http.StatusGone, errLobbyRetired.Error())
 			case errors.Is(err, errPublishUnavailable):
@@ -624,16 +623,6 @@ func identity(db *sql.DB, matches *hub, cloudRPC ...func(context.Context, reques
 			if out.Ticket != "" {
 				out.MatchHost = matchHost
 			}
-		}
-		if op == "lobby" && in.Action == "worldList" {
-			matches.occupancy(&out)
-		}
-		if op == "lobby" && in.Action == "worldJoin" {
-			if err := matches.reserve(&out, "wasm"); err != nil {
-				fail(409, "match unavailable")
-				return
-			}
-			out.MatchHost = matchHost
 		}
 		if in.Device == "" && (out.Token != "" || op == "logout") {
 			age := 30 * 86400

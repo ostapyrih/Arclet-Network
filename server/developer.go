@@ -199,7 +199,6 @@ func developerProject(ctx context.Context, tx *sql.Tx, uid int64, in request, ou
 		 SELECT $1,$2,$3,$4,$5,$6 WHERE NOT EXISTS(SELECT FROM game_developers WHERE game=$1)
 		  AND NOT EXISTS(SELECT FROM service_usage WHERE game=$1)
 		  AND NOT EXISTS(SELECT FROM match_modules WHERE game=$1)
-		  AND NOT EXISTS(SELECT FROM worlds WHERE game=$1)
 		 RETURNING game`, in.Game, uid, title, description, titleEN, descriptionEN).Scan(&game)
 		if err == sql.ErrNoRows {
 			return errConflict

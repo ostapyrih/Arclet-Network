@@ -132,10 +132,7 @@ with sync_playwright() as pw:
     expect(live).to_contain_text('3 connected players')
     expect(live).to_contain_text('arena')
     expect(live).to_contain_text('2/4 connected · 1 open')
-    expect(live.get_by_text('Persistent worlds · 1',exact=True)).to_be_visible()
-    live.get_by_text('Persistent worlds · 1',exact=True).click()
-    expect(live.get_by_text('Persistent world',exact=True)).to_be_visible()
-    live.get_by_text('Persistent worlds · 1',exact=True).click()
+    expect(live.get_by_text('Persistent worlds',exact=False)).to_have_count(0)
     expect(live).not_to_contain_text('older API')
 
     mode['usage']='ok'

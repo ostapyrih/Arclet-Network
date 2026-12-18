@@ -6,11 +6,11 @@ import {useEffect,useState} from 'react'
 import {t,language} from './language'
 import './live-services.css'
 
-type Room={Mode:string;Kind?:'session'|'world';Tag?:string;Public?:boolean;Joinable?:boolean;Reserved?:number;Version:number;Started:boolean;Players:number;Capacity:number}
+type Room={Mode:string;Kind?:'session';Tag?:string;Public?:boolean;Joinable?:boolean;Reserved?:number;Version:number;Started:boolean;Players:number;Capacity:number}
 type Policy={version:number;wasm:boolean;relay:boolean;capacity:number;player_create:boolean;can_save:boolean}
 type Release=Policy&{
   stage:'production'|'development'|'unregistered';registered:boolean;published:boolean
-  wasm_registered:boolean;rpc:boolean|null;kind:'sessions'|'world'|'unconfigured';registered_from?:'store'|'development';development_build_sha512?:string
+  wasm_registered:boolean;rpc:boolean|null;kind:'sessions'|'unconfigured';registered_from?:'store'|'development';development_build_sha512?:string
 }
 type Collection={kind:string;collection:string;records:number;bytes:number}
 type Usage={
@@ -88,14 +88,13 @@ function Registration({service,services:s,probeGame}:{service:Key;services:Usage
             if(v.kind!=='sessions')details.push(t('RPC requires a Sessions policy.','Для RPC потрібна політика сесій.'))
           }
         }else{
-          details.push(v.kind==='world'?t('Persistent world','Постійний світ'):v.kind==='sessions'?t('Sessions','Сесії'):t('No Sessions policy','Немає політики сесій'))
+          details.push(v.kind==='sessions'?t('Sessions','Сесії'):t('No Sessions policy','Немає політики сесій'))
           if(v.relay)details.push('Relay')
           if(v.wasm)details.push(v.wasm_registered?'WASM':t('Check WASM registration','Перевірте реєстрацію WASM'))
           if(v.capacity)details.push(t('Seats','Місць')+': '+v.capacity)
           if(v.kind!=='unconfigured')details.push(v.player_create?t('Player hosting','Створюють гравці'):t('Owner hosting','Створює власник'))
         }
         const rpcReady=v.kind==='sessions'&&v.wasm_registered&&v.registered&&v.rpc===true
-        const worldReady=v.kind==='world'&&v.wasm_registered&&v.registered
         const matchReady=service==='matches'&&v.registered
         const label=stage+(v.stage==='unregistered'?'':v.published?'':' · '+status)
         return <div key={v.version} className="svc-line svc-version svc-build-row">
@@ -105,7 +104,6 @@ function Registration({service,services:s,probeGame}:{service:Key;services:Usage
             <span data-ready={v.wasm_registered||undefined}>{v.wasm_registered?t('WASM registered','WASM зареєстровано'):
               v.wasm?t('WASM missing','WASM відсутній'):t('No WASM','Без WASM')}</span>
             <span data-ready={rpcReady||undefined}>{rpcReady?t('RPC export verified','Експорт RPC перевірено'):
-              worldReady?t('World module','Модуль світу'):
               v.wasm_registered&&v.kind==='sessions'&&v.rpc==null?t('RPC unknown','RPC не перевірено'):
               t('RPC not ready','RPC не готовий')}</span>
           </div>}
@@ -159,13 +157,12 @@ function When({at}:{at:string}){
 
 function MatchSessions({rows}:{rows:Room[]}){
   const sessions=rows.filter(r=>!r.Kind||r.Kind==='session')
-  const worlds=rows.filter(r=>r.Kind==='world')
   const connected=sessions.reduce((n,r)=>n+r.Players,0)
   const open=sessions.filter(r=>r.Joinable).length
   const roomRows=(items:Room[])=>items.map((r,i)=>{
     const free=Math.max(0,r.Capacity-(r.Reserved??r.Players))
     return <li className="svc-session" key={i}>
-      <strong>{r.Tag|| (r.Kind==='world'?t('Persistent world','Постійний світ'):t('Session','Сесія'))}</strong>
+      <strong>{r.Tag|| t('Session','Сесія')}</strong>
       <small>v{version(r.Version)} · {r.Mode==='wasm'?'WASM':'UDP Relay'}</small>
       <span>{r.Started?t('Playing','У грі'):t('Waiting','Очікування')}{r.Public!==undefined?' · '+(r.Public?t('Public','Публічна'):t('Private','Приватна')):''}</span>
       <span>{r.Players}{r.Capacity?'/'+r.Capacity:''} {t('connected','підключено')}{r.Joinable?' · '+free+' '+t('open','вільно'):''}</span>
@@ -181,10 +178,6 @@ function MatchSessions({rows}:{rows:Room[]}){
     {sessions.length?<ul className="svc-session-list">{roomRows(sessions)}</ul>:
       <p className="svc-muted">{t('No active sessions in this environment. A session appears here when a game creates one.',
         'У цьому середовищі немає активних сесій. Сесія з’явиться тут, коли гра її створить.')}</p>}
-    {worlds.length>0&&<details className="dev-help">
-      <summary>{t('Persistent worlds','Постійні світи')} · {worlds.length}</summary>
-      <ul className="svc-session-list">{roomRows(worlds)}</ul>
-    </details>}
   </section>
 }
 
@@ -222,9 +215,9 @@ export function Services({nick,game,owner}:{nick:string;game:string;owner:boolea
   const cloud=owner&&(page==='cloud-data'||storage)
   const active=tabs.find(id=>id===page)||'matches'
   // Runtime state only: never mix Cloud Data, platform backups or game records.
-  const shared=collections.filter(c=>['shared','world','session'].includes(c.kind))
+  const shared=collections.filter(c=>['shared','session'].includes(c.kind))
   const collectionLabel=(kind:string)=>kind==='shared'?t('Shared RPC','Спільні дані RPC'):
-    kind==='world'?t('World state','Стан світу'):t('Session state','Стан сесії')
+    t('Session state','Стан сесії')
   useEffect(()=>{
     const change=()=>select(location.hash.slice(1))
     window.addEventListener('hashchange',change)

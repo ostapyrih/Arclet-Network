@@ -187,20 +187,23 @@ func inspectUploadedPackage(ctx context.Context, blob []byte, p developerPackage
 		report.Signature = "embedded_key_verified"
 	}
 	uses := le.Uint32(blob[manifest+28:])
-	server, world := uses&packageFeatureServer != 0, uses&packageFeatureWorld != 0
+	if uses&packageFeatureWorld != 0 {
+		return nil, buildCompatibilityError("Arclet Worlds is retired. Remove world from game.json and rebuild for Sessions and Cloud Database.")
+	}
+	server := uses&packageFeatureServer != 0
 	if server != (report.WASM != nil) || (server || p.policy != 0) && uses&packageFeatureMatch == 0 {
 		return nil, buildCompatibilityError("Package multiplayer capabilities do not match its WASM segment or session policy.")
 	}
-	if (uses&packageFeatureSessions != 0) != (p.policy != 0) || world && (report.WASM == nil || p.policy != 0) {
-		return nil, buildCompatibilityError("Package world and Sessions capabilities do not match its server policy.")
+	if (uses&packageFeatureSessions != 0) != (p.policy != 0) {
+		return nil, buildCompatibilityError("Package Sessions capabilities do not match its server policy.")
 	}
 	if p.policy != 0 {
 		persist := p.policy&8 != 0
 		report.Sessions = &inspectedSessions{Capacity: uint8(p.policy >> 8), PlayerCreate: p.policy&1 != 0,
 			Relay: p.policy&2 != 0, WASM: p.policy&4 != 0, Persist: persist}
 	}
-	wantsWorld := world || report.Sessions != nil && report.Sessions.Persist
-	if wantsWorld != (report.WASM != nil && report.WASM.WorldExport) {
+	wantsCheckpoint := report.Sessions != nil && report.Sessions.Persist
+	if wantsCheckpoint != (report.WASM != nil && report.WASM.WorldExport) {
 		return nil, buildCompatibilityError("Package persistence policy does not match the WASM arc_world export.")
 	}
 	var err error

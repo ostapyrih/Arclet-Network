@@ -16,8 +16,7 @@ Using the Sessions actions on the HTTPS API, create or join a room with
 `relay` or `wasm` selected by its signed version policy. Create, join and
 resume issue short-lived UDP credentials. Send an authenticated UDP ping
 within 30 seconds. Only the room owner can start it; ordinary gameplay
-packets are forwarded once it has started. The persistent Worlds API can
-also issue UDP credentials; those worlds do not use the session start flow.
+packets are forwarded once it has started.
 
 UDP keeps the old packet envelope for wire compatibility. Connections are
 authenticated using a per-seat key, a sequence number and a message tag.
@@ -71,51 +70,13 @@ temporary accounts on the local server and measures input to peer delivery
 or authoritative snapshot at five inputs per second per room. It reports
 aggregate UDP payload bytes per room including both directions and tags.
 
-## Persistent worlds
+## Persistent game state
 
-Deploy migration 010 using the normal backup and deploy steps. Use one API
-instance per database. PostgreSQL holds checkpoints and the API owns live
-instances. World instances share the 64-room budget with short matches.
-A world has 1–32 seats, accepts late arrivals, and has no host or match timer.
-After the last participant leaves and outstanding tickets expire, the server
-saves the world and releases its interpreter. It starts again on the next join.
-
-The signed catalog's world object specifies max_players and player_servers.
-Registration atomically creates the official world. When enabled each Arclet
-ID may create one public world per game version. Every version has separate
-worlds and immutable policy. There is no automatic save conversion across
-versions. Back up worlds and match_modules together.
-
-POST /api/v1/id/lobby with the usual credentials, game and packed version.
-The following actions do not require a Sessions room.
-
-- worldList returns capacity, canCreate (omitted when false), and up to eight
-  items with id, text, creator nick and online count (zero when absent).
-  Pass next as cursor for subsequent pages.
-- worldCreate takes text (a title of up to 32 UTF-8 bytes) and returns the
-  new ID in next. Network enforces policy and uniqueness.
-- worldJoin takes the decimal ID as a code string and returns a UDP ticket
-  for a console or Studio. Another ticket for that account in the same world
-  replaces its existing connection. Full worlds return HTTP 409.
-
-The UDP ping reply appends a 32-bit little-endian presence mask.
-ARC_JOIN provides the authenticated account ID as eight little-endian bytes.
-The server module exports arc_world returning a 16 KiB region of linear
-memory. The runtime restores that region before join, checkpoints changes
-every five seconds, and saves on sleep and graceful shutdown. A crash or
-trap may lose uncheckpointed changes. World modules can select one recipient
-by setting the high byte of the return value to seat+1. Zero broadcasts.
-See Arclet sdk/include/arclet/world_server.h for the typed protocol.
-
-### Local test
-
-Follow the disposable integration instructions above. Build pixel-yard for
-the console and Studio alongside online-race and tap-race. Include
-`build/toolchain/sdk/sdk/examples/pixel-yard=build/games/pixel-yard.arc` in the same arccatalog
-command. Run the Go integration tests followed by
-`python3 os/tests/worlds.py` from Arclet. This registers 33 local accounts,
-fills the world, checks the capacity limit, exercises late joins and confirms
-that a Studio command changes the saved board after waking the world.
+Arclet Worlds has been retired. Its old list/create/join operations return HTTP 410.
+For durable game state, a trusted game server or module reads and writes Cloud Database
+under the project's service rules. The server owns simulation and decides when to load
+each sector or room; Cloud Database does not launch a server. Stand-alone Worlds
+snapshots were removed; Sessions checkpoints and Cloud Database are unaffected.
 
 ## Universal sessions, game storage and Cloud
 
@@ -167,13 +128,12 @@ archive and its checksum before publishing the revision. A stale revision
 yields 409. Profile deletion leaves account data intact.
 
 For local integration use the signed catalog recipe above, adding
-`build/toolchain/sdk/sdk/examples/session-lab=build/games/session-lab.arc` and Pixel Yard.
+`build/toolchain/sdk/sdk/examples/session-lab=build/games/session-lab.arc`.
 Build the simulator for each example, then run these in the Arclet checkout.
 
     python3 os/tests/sessions.py
     python3 os/tests/services.py
     python3 os/tests/cloud_sync.py
-    python3 os/tests/worlds.py
     python3 os/tests/online_match.py
 
 These tests register disposable users. Never seed the development key or

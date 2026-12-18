@@ -63,7 +63,7 @@ export function useSettings(game:string,owner:boolean){
 
 // Keep only the edited controls in this tab, never listing contents or an entire manifest.
 // Service flags, the SDK manifest and Store listing share one optimistic revision.
-type PolicyEdit=Pick<Manifest,'world'|'sessions'>
+type PolicyEdit=Pick<Manifest,'sessions'>
 type Pending={revision:number;flags:Config['services'];policy?:PolicyEdit}
 function restore(key:string):Pending|undefined{
   try{
@@ -74,9 +74,8 @@ function restore(key:string):Pending|undefined{
     p.flags=Object.fromEntries(flags)
     if(!flags.length&&!p.policy)return
     if(p.policy){
-      const world=!!p.policy.world
-      const value=p.policy.world||p.policy.sessions
-      const fields=world?['player_servers']:['player_create','relay','wasm','save']
+      const value=p.policy.sessions
+      const fields=['player_create','relay','wasm','save']
       if(!value||Object.keys(p.policy).length!==1||!Number.isFinite(value.max_players)||
         Object.keys(value).length!==fields.length+1||!fields.every(f=>typeof (value as Record<string,unknown>)[f]==='boolean'))return
     }
@@ -114,7 +113,7 @@ export function useServiceDraft(nick:string,game:string,owner:boolean){
     }
     if(policy){
       const same=(a?:object,b?:object)=>a===b||!!a&&!!b&&Object.entries(a).every(([k,v])=>v===Reflect.get(b,k))
-      if(same(policy.world,config.manifest.world)&&same(policy.sessions,config.manifest.sessions))policy=undefined
+      if(same(policy.sessions,config.manifest.sessions))policy=undefined
     }
     const dirty=!!policy||!!Object.keys(changes).length
     remember(dirty?{revision:config.revision,flags:changes,policy}:undefined)
@@ -123,7 +122,7 @@ export function useServiceDraft(nick:string,game:string,owner:boolean){
   async function save(id:Key){
     if(!owner||!config||!pending||busy||stale||!changed.includes(id))return
     const policy=id==='matches'?pending.policy:undefined
-    const seats=manifest.sessions?.max_players??manifest.world?.max_players??0
+    const seats=manifest.sessions?.max_players??0
     if(policy&&(!Number.isInteger(seats)||seats<1||seats>32))return
     fail(undefined)
     // Only the active service is saved. After our own success, rebase pending
@@ -166,7 +165,7 @@ export function ServiceHeader({game,id,state,owner}:{game:string;id:Key;state:Re
   const dirty=changed.includes(id)
   const enabled=flags[id]
   const network=location.origin==='https://arclet.ostapyrih.com'?'':' --network '+location.origin
-  const limit=manifest.sessions?.max_players??manifest.world?.max_players??1
+  const limit=manifest.sessions?.max_players??1
   const badLimit=id==='matches'&&(!Number.isInteger(limit)||limit<1||limit>32)
   return <>
     <form className="match-options svc-draft" onSubmit={e=>{e.preventDefault();void state.save(id)}}>

@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"encoding/binary"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -48,7 +49,7 @@ func verifyCatalog(root ed25519.PublicKey, data, sig []byte) bool {
 
 type catalogGame struct {
 	Sessions            *sessionPolicy
-	World               *worldPolicy
+	World               json.RawMessage `json:"world,omitempty"`
 	ID, Version, SHA512 string
 	Server, Size        int
 	BuildHash           string `json:"build_sha512"`
@@ -109,6 +110,9 @@ func syncModules(ctx context.Context, db *sql.DB, root ed25519.PublicKey, get fe
 			continue
 		}
 		version := major<<16 | minor<<8 | patch
+		if len(g.World) != 0 && string(g.World) != "null" {
+			continue // Retired catalog entry; do not activate it.
+		}
 		if g.Sessions != nil {
 			if !g.Sessions.valid(g) {
 				continue
@@ -159,15 +163,8 @@ func syncModules(ctx context.Context, db *sql.DB, root ed25519.PublicKey, get fe
 			continue
 		}
 		if g.Sessions != nil && g.Sessions.Save {
-			if _, e = vm.worldBuffer(); e != nil {
+			if _, e = vm.checkpointBuffer(); e != nil {
 				vm.close()
-				continue
-			}
-		} else if g.World != nil {
-			_, e = vm.worldBuffer()
-			if e != nil || g.World.Capacity < 1 || g.World.Capacity > 32 {
-				vm.close()
-				log.Print(invalidModule)
 				continue
 			}
 		} else if vm.module.ExportedFunction("arc_world") != nil {
@@ -176,7 +173,7 @@ func syncModules(ctx context.Context, db *sql.DB, root ed25519.PublicKey, get fe
 		}
 		hasRPC := vm.hasRPC()
 		vm.close()
-		if err := registerModule(db, g, v, wasm, hasRPC); err != nil {
+		if err := registerStoreSessionModule(db, g, v, wasm, hasRPC); err != nil {
 			return err
 		}
 		log.Printf("registered %s %s", g.ID, g.Version)
@@ -202,16 +199,16 @@ func watchStore(db *sql.DB) {
 }
 
 type vm struct {
-	measure    func(time.Duration)
-	worldPtr   uint32
-	persistent bool
-	target     int
-	rt         wazero.Runtime
-	module     api.Module
-	event      api.Function
-	ptr        uint32
-	window     time.Time
-	spent      time.Duration
+	measure       func(time.Duration)
+	checkpointPtr uint32
+	persistent    bool
+	target        int
+	rt            wazero.Runtime
+	module        api.Module
+	event         api.Function
+	ptr           uint32
+	window        time.Time
+	spent         time.Duration
 }
 
 func (v *vm) hasRPC() bool {
@@ -363,4 +360,21 @@ func (v *vm) hook(name string, args ...uint64) error {
 		return errConflict
 	}
 	return nil
+}
+
+func registerStoreSessionModule(db *sql.DB, g catalogGame, v int, code []byte, rpc bool) error {
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec("INSERT INTO match_modules(game,version,wasm,rpc) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING", g.ID, v, code, rpc); err != nil {
+		return err
+	}
+	if g.Sessions != nil {
+		if err := installPolicy(tx, g, v); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }

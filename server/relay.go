@@ -36,7 +36,6 @@ type seat struct {
 type match struct {
 	config  *sessionConfig
 	sealed  bool
-	world   int64
 	saved   []byte
 	room    lobbyView
 	players [maxPlayers]*seat
@@ -92,17 +91,11 @@ func (h *hub) listen() {
 	}
 }
 
-func (h *hub) reserve(reply *result, mode string) error {
-	// Do not block packet routing during database access or instantiation.
-	h.creation.Lock()
-	defer h.creation.Unlock()
-	return h.reserveLocked(reply, mode, true)
-}
 func (h *hub) reserveLocked(reply *result, mode string, create bool) error {
 	room := reply.Lobby
 	pos := -1
 	key, err := hex.DecodeString(reply.Ticket)
-	if err != nil || len(key) != 32 || room == nil || reply.world == 0 && reply.config == nil ||
+	if err != nil || len(key) != 32 || room == nil || reply.config == nil ||
 		reply.Capacity < 1 || reply.Capacity > maxPlayers || (mode != "relay" && mode != "wasm") {
 		return errConflict
 	}
@@ -121,7 +114,7 @@ func (h *hub) reserveLocked(reply *result, mode string, create bool) error {
 		if full || !create {
 			return errConflict
 		}
-		r = &match{config: reply.config, world: reply.world, room: *room, queue: make(chan packet, 96)}
+		r = &match{config: reply.config, room: *room, queue: make(chan packet, 96)}
 		if mode == "wasm" {
 			var code []byte
 			if err = h.db.QueryRow("SELECT wasm FROM match_modules WHERE game=$1 AND version=$2", room.Game, room.Version).Scan(&code); err != nil {
@@ -134,7 +127,7 @@ func (h *hub) reserveLocked(reply *result, mode string, create bool) error {
 		if r.machine != nil {
 			r.machine.measure = func(cost time.Duration) { h.usage.record(r.room.Game, 0, consumption{calls: 1, cpu: int64(cost)}) }
 		}
-		if r.world != 0 || r.config != nil && r.config.save != "" {
+		if r.config.save != "" {
 			if err = h.restore(r); err != nil {
 				r.machine.close()
 				return err
@@ -342,7 +335,7 @@ func (h *hub) tick(r *match, now time.Time) error {
 func (h *hub) refresh(r *match) error {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
-	return h.refreshWorld(ctx, r)
+	return h.refreshSession(ctx, r)
 }
 
 func (h *hub) shutdown() {
@@ -390,9 +383,9 @@ func (h *hub) run(r *match) {
 				if !r.machine.module.IsClosed() {
 					h.dispatch(r, 5, 0, nil)
 				}
-				if (r.world != 0 || r.config != nil && r.config.save != "") && err == asleep && !r.machine.module.IsClosed() {
+				if (r.config.save != "") && err == asleep && !r.machine.module.IsClosed() {
 					if e := h.checkpoint(r); e != nil {
-						log.Print("world checkpoint: ", e)
+						log.Print("session checkpoint: ", e)
 					}
 				}
 				r.machine.close()

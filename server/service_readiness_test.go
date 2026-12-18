@@ -28,12 +28,11 @@ func TestLiveSessionsSeparateFromLegacyLobbies(t *testing.T) {
 		"sealed":     session(true, true, false, false),
 		"late":       session(true, true, true, false),
 		"legacy":     {room: lobbyView{Game: "garden", Public: true}},
-		"world":      {room: lobbyView{Game: "garden", Public: true}, world: 1},
 		"other-game": {room: lobbyView{Game: "other", Public: true}},
 	}}
 	g := gameUsage{Game: "garden", Services: &gameServices{UsageMonth: "2026-07"}}
 	h.liveServices(&g)
-	if len(g.Rooms) != 6 || g.Services.JoinablePublicSessionCount != 2 ||
+	if len(g.Rooms) != 5 || g.Services.JoinablePublicSessionCount != 2 ||
 		g.Services.SnapshotAt.IsZero() || g.Services.UsageMonth != "2026-07" {
 		t.Fatalf("invalid independent time scopes: %+v %+v", g, g.Services)
 	}
@@ -50,7 +49,7 @@ func TestLiveSessionsSeparateFromLegacyLobbies(t *testing.T) {
 			t.Fatal("reserved seat counted as available", r)
 		}
 	}
-	if kinds["session"] != 5 || kinds["legacy"] != 0 || kinds["world"] != 1 {
+	if kinds["session"] != 5 || kinds["legacy"] != 0 || kinds["world"] != 0 {
 		t.Fatal(kinds)
 	}
 
@@ -82,9 +81,39 @@ func TestServiceReleaseReadinessOnPostgres(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		if strings.HasSuffix(file, "054_retire_worlds.sql") {
+			if _, err := tx.ExecContext(ctx, `
+INSERT INTO accounts(nick,salt,password_hash,recovery_hash) VALUES ('OldWorldFixture','a','b','c');
+INSERT INTO developer_projects(game,owner_id,title,sdk_manifest,services_revision) VALUES
+ ('old-world',1,'Old world','{"world":{"max_players":4},"version":"1.0.0"}',9);
+INSERT INTO match_modules(game,version,wasm,capacity) VALUES ('old-world',1,'12345678',4),('still-a-session',1,'12345678',0);
+INSERT INTO worlds(game,version,title,state) VALUES ('old-world',1,'Demo',decode(repeat('00',16384),'hex'));
+INSERT INTO session_saves(game,owner_id,name,state) VALUES ('still-a-session',1,'slot',decode(repeat('00',16384),'hex'));
+`); err != nil {
+				t.Fatal(err)
+			}
+		}
 		if _, err := tx.ExecContext(ctx, string(raw)); err != nil {
 			t.Fatalf("%s: %v", file, err)
 		}
+		if strings.HasSuffix(file, "054_retire_worlds.sql") {
+			var passed bool
+			if err := tx.QueryRowContext(ctx, `
+SELECT to_regclass('worlds') IS NULL
+ AND NOT EXISTS(SELECT FROM match_modules WHERE game='old-world')
+ AND EXISTS(SELECT FROM match_modules WHERE game='still-a-session')
+ AND EXISTS(SELECT FROM session_saves WHERE game='still-a-session' AND name='slot')
+ AND EXISTS(SELECT FROM developer_projects WHERE game='old-world' AND services_revision=10 AND sdk_manifest='{"version":"1.0.0"}')
+`).Scan(&passed); err != nil || !passed {
+				t.Fatal("retirement did not preserve all unrelated data", err)
+			}
+			if _, err := tx.ExecContext(ctx, `DELETE FROM session_saves WHERE game='still-a-session';
+              DELETE FROM match_modules WHERE game='still-a-session'; DELETE FROM developer_projects WHERE game='old-world';
+              DELETE FROM accounts WHERE nick='OldWorldFixture'; ALTER SEQUENCE accounts_id_seq RESTART WITH 1`); err != nil {
+				t.Fatal(err)
+			}
+		}
+
 	}
 	if _, err := tx.ExecContext(ctx, `
 INSERT INTO accounts(nick,salt,password_hash,recovery_hash) VALUES
@@ -96,9 +125,8 @@ INSERT INTO developer_builds(project,sha512,version,bytes,architectures,policy,o
  ('garden',repeat('3',128),3,1000,'ESP32 + WASM',1392576517,false),
  ('garden',repeat('4',128),4,1000,'ESP32',1392576515,true),
  ('garden',repeat('5',128),5,1000,'ESP32 + WASM',1392576517,true);
-INSERT INTO match_modules(game,version,wasm,capacity,player_servers,rpc) VALUES
- ('garden',1,'12345678',0,false,true),('garden',2,'12345678',8,true,false),
- ('garden',5,'12345678',0,false,true);
+INSERT INTO match_modules(game,version,wasm,rpc) VALUES
+ ('garden',1,'12345678',true),('garden',5,'12345678',true);
 INSERT INTO session_policy VALUES('garden',1,8,true,false,true,false);
 INSERT INTO development_modules VALUES('garden',1,repeat('1',128));
 `); err != nil {
@@ -140,8 +168,8 @@ INSERT INTO development_modules VALUES('garden',1,repeat('1',128));
 	if r := d[5]; r.Kind != "sessions" || r.Registered || !r.Published {
 		t.Fatalf("WASM without its required sessions policy is not ready: %+v", r)
 	}
-	if r := read(false, 2)[2]; !r.Registered || r.Stage != "production" || r.Kind != "world" || !r.PlayerCreate || r.RPC == nil || *r.RPC {
-		t.Fatalf("registered production world: %+v", r)
+	if r := read(false, 2)[2]; r.Registered || r.Kind != "unconfigured" || r.PlayerCreate || r.RPC != nil {
+		t.Fatalf("legacy world module appeared active: %+v", r)
 	}
 	if _, visible := read(false, 2)[3]; visible {
 		t.Fatal("unregistered private upload is owner-only")

@@ -78,31 +78,25 @@ func (h *hub) liveServices(g *gameUsage) {
 	g.Services.SnapshotAt = time.Now().UTC()
 	for _, r := range rooms {
 		r.mu.Lock()
-		if !r.closed && (r.world != 0 || r.config != nil) {
+		if !r.closed && r.config != nil {
 			room := liveRoom{Version: r.room.Version, Mode: "relay", Players: bits.OnesCount32(r.mask()),
-				Started: true, Kind: "world", Public: r.room.Public}
+				Kind: "session", Public: r.room.Public}
 			if r.machine != nil {
 				room.Mode = "wasm"
 			}
-			if r.config != nil {
-				room.Kind = "session"
-				room.Capacity = r.config.capacity
-				room.Started = r.sealed
-				for _, s := range r.players {
-					if s != nil {
-						room.Reserved++
-					}
+			room.Capacity = r.config.capacity
+			room.Started = r.sealed
+			for _, s := range r.players {
+				if s != nil {
+					room.Reserved++
 				}
-				room.Joinable = room.Public && r.joinable(room.Reserved)
-				if room.Public {
-					room.Tag = r.config.tag
-				}
-				if room.Joinable {
-					g.Services.JoinablePublicSessionCount++
-				}
-			} else if r.world != 0 {
-				room.Kind = "world"
-				room.Capacity = 0
+			}
+			room.Joinable = room.Public && r.joinable(room.Reserved)
+			if room.Public {
+				room.Tag = r.config.tag
+			}
+			if room.Joinable {
+				g.Services.JoinablePublicSessionCount++
 			}
 			g.Rooms = append(g.Rooms, room)
 		}
@@ -152,11 +146,11 @@ type gameServices struct {
 
 const serviceReleasesSQL = `WITH registered AS (
  SELECT coalesce(s.version,m.version) AS version, coalesce(s.wasm,m.wasm IS NOT NULL) AS wasm,
-  coalesce(s.relay,false) AS relay, coalesce(s.capacity,m.capacity,0) AS capacity,
-  coalesce(s.player_create,m.player_servers,false) AS player_create,
-  coalesce(s.can_save,m.capacity>0,false) AS can_save,
+  coalesce(s.relay,false) AS relay, coalesce(s.capacity,0) AS capacity,
+  coalesce(s.player_create,false) AS player_create,
+  coalesce(s.can_save,false) AS can_save,
   m.rpc,m.version IS NOT NULL AS wasm_registered,s.version IS NOT NULL AS has_policy,
-  CASE WHEN s.version IS NOT NULL THEN 'sessions' WHEN m.capacity>0 THEN 'world' ELSE 'unconfigured' END AS kind
+  CASE WHEN s.version IS NOT NULL THEN 'sessions' ELSE 'unconfigured' END AS kind
  FROM (SELECT * FROM session_policy WHERE game=$1) s
  FULL JOIN (SELECT * FROM match_modules WHERE game=$1) m USING(version)
 ), builds AS (
@@ -204,12 +198,11 @@ func services(ctx context.Context, tx *sql.Tx, g *gameUsage, month string, uid i
 	err := tx.QueryRowContext(ctx, `SELECT json_build_object(
  'versions',(SELECT json_agg(v ORDER BY v.version DESC) FROM (
  SELECT version,wasm,relay,capacity,player_create,can_save FROM session_policy WHERE game=$1
- UNION ALL SELECT version,true,false,capacity,player_servers,capacity>0 FROM match_modules m WHERE game=$1 AND NOT EXISTS(SELECT FROM session_policy s WHERE s.game=m.game AND s.version=m.version)) v),
+ UNION ALL SELECT version,true,false,0,false,false FROM match_modules m WHERE game=$1 AND NOT EXISTS(SELECT FROM session_policy s WHERE s.game=m.game AND s.version=m.version)) v),
  'collections',(SELECT json_agg(c ORDER BY c.bytes DESC) FROM (
  SELECT 'shared' AS kind,'' AS collection,count(*) AS records,sum(octet_length(value)) AS bytes FROM shared_rpc WHERE game=$1 HAVING count(*)>0
  UNION ALL SELECT 'cloud','',count(*),sum(size_bytes) FROM cloud_saves WHERE game=$1 HAVING count(*)>0
- UNION ALL SELECT 'session','',count(*),sum(octet_length(state)) FROM session_saves WHERE game=$1 HAVING count(*)>0
- UNION ALL SELECT 'world','',count(*),sum(octet_length(state)) FROM worlds WHERE game=$1 HAVING count(*)>0) c),
+ UNION ALL SELECT 'session','',count(*),sum(octet_length(state)) FROM session_saves WHERE game=$1 HAVING count(*)>0) c),
  'achievements',(SELECT count(*) FROM achievements WHERE game=$1 AND progress=goal)
  )`, g.Game).Scan(&b)
 	if err != nil {

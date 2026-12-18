@@ -80,15 +80,11 @@ func validSDKManifest(raw json.RawMessage) bool {
 				return false
 			}
 		case "sessions":
-			if m["world"] != nil || !sdkPolicy(v, []string{"relay", "wasm", "player_create", "save"}) {
+			if !sdkPolicy(v, []string{"relay", "wasm", "player_create", "save"}) {
 				return false
 			}
 			s := v.(map[string]any)
 			if s["wasm"] != (server != "") || s["wasm"] == false && (s["save"] == true || s["relay"] == false) {
-				return false
-			}
-		case "world":
-			if server == "" || !sdkPolicy(v, []string{"player_servers"}) {
 				return false
 			}
 		case "ram", "ram_wanted":

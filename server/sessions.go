@@ -29,7 +29,7 @@ func (r *match) joinable(used int) bool {
 var sessionName = regexp.MustCompile("^[A-Za-z0-9_-]{0,24}$")
 
 func (p sessionPolicy) valid(g catalogGame) bool {
-	return g.World == nil && p.Max >= 1 && p.Max <= 32 && (p.Relay || p.WASM) && p.WASM == (g.Server == 1) && (!p.Save || p.WASM)
+	return p.Max >= 1 && p.Max <= 32 && (p.Relay || p.WASM) && p.WASM == (g.Server == 1) && (!p.Save || p.WASM)
 }
 
 type policyWriter interface {

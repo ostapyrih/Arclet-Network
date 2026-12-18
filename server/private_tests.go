@@ -134,7 +134,7 @@ func activateTest(ctx context.Context, tx *sql.Tx, uid int64, in request, fetch 
 			}
 			defer vm.close()
 			if flags&8 != 0 {
-				if _, e = vm.worldBuffer(); e != nil {
+				if _, e = vm.checkpointBuffer(); e != nil {
 					return errConflict
 				}
 			}

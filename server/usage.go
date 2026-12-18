@@ -173,7 +173,7 @@ func usageReport(ctx context.Context, tx *sql.Tx, uid int64, in request, out *re
 	rows, err := tx.QueryContext(ctx, `SELECT d.game,coalesce(sum(u.player_ns),0),coalesce(max(u.peak),0),
  coalesce(sum(u.ingress),0),coalesce(sum(u.egress),0),coalesce(sum(u.calls),0),coalesce(sum(u.compute_ns),0),
  coalesce(sum(u.reads),0),coalesce(sum(u.writes),0),
- (SELECT coalesce(sum(octet_length(w.state)),0) FROM worlds w WHERE w.game=d.game)+(SELECT coalesce(sum(octet_length(s.state)),0) FROM session_saves s WHERE s.game=d.game)+(SELECT coalesce(sum(octet_length(value)),0) FROM game_records WHERE game=d.game AND collection='rpc') +
+ (SELECT coalesce(sum(octet_length(s.state)),0) FROM session_saves s WHERE s.game=d.game)+(SELECT coalesce(sum(octet_length(value)),0) FROM game_records WHERE game=d.game AND collection='rpc') +
  (SELECT coalesce(sum(octet_length(value)),0) FROM shared_rpc WHERE game=d.game) +
  (SELECT coalesce(sum(size_bytes),0) FROM cloud_saves WHERE game=d.game)
  FROM (SELECT game FROM game_developers WHERE account_id=$1

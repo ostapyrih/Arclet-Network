@@ -228,7 +228,7 @@ Run python3 tests/usage.py against disposable local Compose only.
 The Matchmaking overview shows current Sessions rooms, connected seats,
 reserved seats, and public rooms that allow new players. UDP traffic, player
 minutes, and CCU are historical multiplayer activity, not matchmaking search
-counts or queue duration. Persistent worlds are shown separately. The retired four-player lobby API
+counts or queue duration. The retired four-player lobby API
 is not part of Sessions matchmaking.
 
 Runtime shows registration and WASM/RPC export readiness per build. On

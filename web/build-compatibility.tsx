@@ -9,7 +9,7 @@ const labels:Record<string,string>={
  mono:t('Monochrome','Монохромний'),color:t('Color','Кольоровий'),audio:t('Audio','Звук'),
  net:t('Network access','Доступ до мережі'),sd:t('SD card','Карта SD'),rumble:t('Vibration','Вібрація'),
  local:t('Nearby multiplayer','Локальна мережева гра'),match:t('Online matchmaking','Пошук онлайн-матчів'),
- server:t('Server logic','Серверна логіка'),world:t('Persistent worlds','Постійні світи'),sessions:t('Multiplayer sessions','Мережеві сесії')
+ server:t('Server logic','Серверна логіка'),sessions:t('Multiplayer sessions','Мережеві сесії')
 }
 const words=(items:string[])=>items.map(x=>labels[x]??x.toUpperCase()).join(', ')
 function capabilities(c:Capabilities){

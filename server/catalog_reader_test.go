@@ -71,7 +71,7 @@ func TestVerifiedV1StoreSnapshot(t *testing.T) {
 		})
 		games, err := readStoreGames(context.Background(), pub, get, isOnline)
 		if err != nil || len(games) != 2 || games[0].Sessions == nil || !games[0].Sessions.valid(games[0]) ||
-			games[1].World == nil || !games[1].World.Create {
+			!strings.Contains(string(games[1].World), "player_servers") {
 			t.Fatalf("service policies: %+v %v", games, err)
 		}
 	})

@@ -62,7 +62,11 @@ func verifySessionOnlyMatchmaking(t *testing.T, db *sql.DB) {
 			t.Fatalf("%s status %d want %d: %s", action, w.Code, expected, w.Body.String())
 		}
 		if expected == http.StatusGone {
-			if !strings.Contains(w.Body.String(), "Legacy lobbies retired") {
+			reason := "Legacy lobbies retired"
+			if retiredWorldAction(action) {
+				reason = "Arclet Worlds retired"
+			}
+			if !strings.Contains(w.Body.String(), reason) {
 				t.Fatal(w.Body.String())
 			}
 			return result{}
@@ -73,7 +77,7 @@ func verifySessionOnlyMatchmaking(t *testing.T, db *sql.DB) {
 		}
 		return out
 	}
-	for _, old := range []string{"create", "quick", "join", "current", "leave", "ready", "unready", "start", "ticket"} {
+	for _, old := range []string{"create", "quick", "join", "current", "leave", "ready", "unready", "start", "ticket", "worldCreate", "worldList", "worldJoin"} {
 		call(a, old, http.StatusGone)
 	}
 	a.Limit, a.Public, a.Operation, a.Text = 4, true, "relay", "arena"
