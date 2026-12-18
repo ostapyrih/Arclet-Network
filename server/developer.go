@@ -129,6 +129,8 @@ func developerProject(ctx context.Context, tx *sql.Tx, uid int64, in request, ou
 		return editTestGroup(ctx, tx, uid, in, out)
 	case "activateTest":
 		return activateTest(ctx, tx, uid, in, fetchTest)
+	case "probeRuntime":
+		return probeRuntime(ctx, tx, uid, in, out)
 	case "cliApprove", "cliTokens", "cliRevoke":
 		return cliBrowser(ctx, tx, uid, in, out)
 	}

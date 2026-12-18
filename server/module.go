@@ -23,6 +23,12 @@ const storeRoot = "2a67f38d44bf158962546fff58574ce6c5daf0ea778f523fd1d4b5e3e737d
 const storeSite = "https://ostapyrih.github.io/Arclet-Store/"
 
 var invalidModule = errors.New("invalid match module")
+var (
+	errRuntimeDeadline    = errors.New("WASM call deadline exceeded")
+	errRuntimeBudget      = errors.New("WASM execution budget exceeded")
+	errRuntimeUnavailable = errors.New("WASM module unavailable")
+	errRuntimeReply       = errors.New("invalid WASM reply")
+)
 var le = binary.LittleEndian
 
 // A catalog signed directly by the root or by the certified Store key
@@ -285,8 +291,10 @@ func execute(parent context.Context, fn api.Function, args ...uint64) ([]uint64,
 	if before >= 0 && after >= before {
 		cost = after - before
 	}
-	if err == nil && cost > 5*time.Millisecond {
-		err = errors.New("WASM call exceeded CPU budget")
+	if ctx.Err() == context.DeadlineExceeded {
+		err = errRuntimeDeadline
+	} else if err == nil && cost > 5*time.Millisecond {
+		err = errRuntimeBudget
 	}
 	return result, cost, err
 }
@@ -302,7 +310,7 @@ func (v *vm) call(kind, seat int, data []byte) ([]byte, error) {
 		v.spent = 0
 	}
 	if v.spent >= 35*time.Millisecond {
-		return nil, errors.New("match execution budget exceeded")
+		return nil, errRuntimeBudget
 	}
 	result, cost, err := execute(context.Background(), v.event, uint64(kind), uint64(seat), uint64(len(data)))
 	v.spent += cost

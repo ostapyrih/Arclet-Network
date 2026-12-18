@@ -12,23 +12,22 @@ does not check UDP. A restart ends active games.
 
 ## Session
 
-After start, request a lobby ticket with operation `relay` or `wasm`.
-The server binds the mode to the game ID and exact version. A missing
-WASM module gives HTTP 409. A legacy ticket without operation has no UDP route.
-The 32-byte key is hex encoded over HTTPS. Send a ping within 30 seconds.
+Using the Sessions actions on the HTTPS API, create or join a room with
+`relay` or `wasm` selected by its signed version policy. Create, join and
+resume issue short-lived UDP credentials. Send an authenticated UDP ping
+within 30 seconds. Only the room owner can start it; ordinary gameplay
+packets are forwarded once it has started. The persistent Worlds API can
+also issue UDP credentials; those worlds do not use the session start flow.
 
-UDP fields in order are the first eight bytes of SHA-512(key), little-endian
-uint32 sequence starting at one per direction, kind, sender, connected seat
-mask (one byte each), 0–230 payload bytes, then the first 16 bytes of
-HMAC-SHA512(key, all preceding bytes). Kinds 1/2/3 are ping, data and leave.
-Server replies set bit 7 and supply the sender and mask. Seat zero hosts.
-Sender 255 denotes WASM. The relay excludes the sender. Packets have integrity
-and replay protection but no encryption. Keep private data out of game messages.
+UDP keeps the old packet envelope for wire compatibility. Connections are
+authenticated using a per-seat key, a sequence number and a message tag.
+These packets have integrity and replay protection, not encryption. Keep
+private data out of game messages.
 
-The service allows 64 concurrent rooms of 2–4 players, up to 8 packets per
-seat per 100 ms including ping, 15 seconds of inactivity and 30 minutes per
-match. Session and lobby membership are checked every five seconds. Host
-departure closes the match. These limits are configuration choices.
+The hub supports up to 64 simultaneously active rooms. Sessions can reserve
+up to 32 seats, with up to 8 incoming packets per seat per 100 ms. Identity
+session validity is checked every five seconds. The retired four-player
+lobby actions cannot create or join any room now.
 
 ## Publisher workflow
 
@@ -88,7 +87,7 @@ worlds and immutable policy. There is no automatic save conversion across
 versions. Back up worlds and match_modules together.
 
 POST /api/v1/id/lobby with the usual credentials, game and packed version.
-The following actions do not require a match lobby.
+The following actions do not require a Sessions room.
 
 - worldList returns capacity, canCreate (omitted when false), and up to eight
   items with id, text, creator nick and online count (zero when absent).
@@ -128,7 +127,7 @@ disposable instance. The Studio development endpoint uses loopback HTTP
 
 The signed catalog sets sessions per game and release. A game can allow
 relay, WASM or both. player_create=false restricts creation to the project
-owner. A legacy lobby cannot bypass this policy. Live rooms reserve 1–32
+owner. The retired lobby actions are not an alternate admission path. Live rooms reserve 1–32
 seats. Reconnect within 30 seconds after the 15 second inactivity timeout.
 Explicit leave releases the seat immediately. A keyed WASM session has a
 single writer for (game, creator, key) across releases. Restore happens

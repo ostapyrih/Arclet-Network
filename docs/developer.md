@@ -28,7 +28,7 @@ duration uses completed reports only. A lost connection or reset may leave a
 launch without duration. Console reports are client supplied.
 
 **Services** separates UTC monthly usage from current rooms, available session
-policies, public waiting lobbies, collection sizes and unlocked achievement
+policies, joinable public sessions, collection sizes and unlocked achievement
 counts. Diagnostics show up to 12 recent error categories for a game from a
 process-local buffer of 256 events. Restarting clears it. The API omits save
 contents, messages, credentials and player identifiers. Set
@@ -207,8 +207,10 @@ or payment rules are applied. Measurement starts with this deployment.
 - Ingress counts authenticated, accepted UDP datagrams in bytes. Egress counts
   successful outgoing UDP writes per recipient. Both include the match header,
   tag and heartbeat traffic. IP, UDP headers and HTTPS are excluded.
-- Calls and ComputeSeconds cover WASM arc_event invocations and execution
-  time, including failed calls. Compilation, SQL and client work are excluded.
+- Calls and ComputeSeconds combine measured match WASM callbacks (including
+  failed callbacks) with successful RPC execution. A retried RPC served from
+  its receipt is not a new invocation. Compilation, SQL, and client work
+  are excluded. The isolated Development RPC check is not counted.
 - Reads and Writes count successful shared-state loads and changed checkpoints.
   Stored is the current byte count of saved regions, even for historical
   reports. Personal Cloud Save and historical GiB-months are future work.
@@ -221,16 +223,32 @@ The implementations and thresholds are independent.
 
 Run python3 tests/usage.py against disposable local Compose only.
 
+### Live sessions and build readiness
+
+The Matchmaking overview shows current Sessions rooms, connected seats,
+reserved seats, and public rooms that allow new players. UDP traffic, player
+minutes, and CCU are historical multiplayer activity, not matchmaking search
+counts or queue duration. Persistent worlds are shown separately. The retired four-player lobby API
+is not part of Sessions matchmaking.
+
+Runtime shows registration and WASM/RPC export readiness per build. On
+Development, an owner can run a smoke check against the exact registered
+build. This invokes the fixed `health` RPC method in a fresh sandbox with
+empty input and state, checks the reply envelope, and discards it. It does
+not query or persist game records, attest a gameplay result, or run in
+Production. Recent diagnostics show bounded reason categories since restart;
+they contain no game data or raw exception messages.
+
 ## Live SDK settings
 
-Migration 024 stores a per-project draft and revision. All four Services pages
-are visible even for empty projects. The owner can change a flag with an Arclet
+Migration 024 stores a per-project draft and revision. SDK draft settings
+are available before uploading a build. The owner can change a flag with an Arclet
 ID browser session or CLI login. Each POST to
 `/api/v1/developer/services/{game}` uses JSON. Send `{}` to read or
 `{"revision":0,"services":{"runtime":true}}` to patch. Refresh on HTTP 409.
-The boolean flags are matches, runtime, storage and awards. Old cloud hints
-are ignored. Console saves are reported under Storage and synchronized by
-Arclet OS for linked players.
+The boolean draft flags are matches, runtime and awards. Legacy cloud hints
+are ignored. Matchmaking and Runtime save their own changes independently;
+a revision conflict still requires reloading the project draft.
 The SDK syncs these flags into game.json and generates arclet_services.h
 for the next compilation. A toggle cannot publish a module, change an
 installed game or disable cloud sync for players.

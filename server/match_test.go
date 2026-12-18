@@ -38,7 +38,7 @@ func TestMatchProof(t *testing.T) {
 	fingerprint := sha512.Sum512(key)
 	now := time.Now()
 	s := &seat{key: key, last: now, id: le.Uint64(fingerprint[:8])}
-	r := &match{start: now}
+	r := &match{world: 1}
 	r.players[0] = s
 	b := make([]byte, 31)
 	copy(b, fingerprint[:8])

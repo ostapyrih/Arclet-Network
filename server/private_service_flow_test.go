@@ -89,6 +89,12 @@ func TestPrivateServiceFlow(t *testing.T) {
 		sqlRun(db, "INSERT INTO developer_projects(game,owner_id,title) VALUES('garden',1,'Garden')")
 		return db
 	}
+	t.Run("sessions-only-matchmaking", func(t *testing.T) {
+		db := fresh("arclet_sessions_only")
+		defer db.Close()
+		verifySessionOnlyMatchmaking(t, db)
+	})
+
 	dev := fresh("arclet_development")
 	defer dev.Close()
 	control := fresh("arclet_testers_lab")

@@ -174,7 +174,7 @@ export function DeveloperAchievements({game,settings,unlocks,refreshUsage}:{
  const [selected,select]=useState('')
  const [locked,setLocked]=useState(false)
  const pendingAwards=settings.changed.includes('awards')
- const otherPending=settings.changed.some(k=>k!=='awards')
+ const savedAwards=settings.saved==='awards'
  useEffect(()=>{
   const controller=new AbortController()
   setFailed(false);setLoading(true)
@@ -201,15 +201,15 @@ export function DeveloperAchievements({game,settings,unlocks,refreshUsage}:{
    <div className="award-draft-options">
     {settings.config&&<><button className="award-switch" type="button" role="switch" aria-checked={!!settings.flags.awards}
       title={t('SDK draft only. Published versions do not change.','Лише чернетка SDK. Опубліковані версії не змінюються.')}
-      disabled={settings.busy||settings.stale||otherPending} onClick={()=>settings.edit('awards')}>
+      disabled={settings.busy||settings.stale} onClick={()=>settings.edit('awards')}>
       <span>{t('In the next build','У наступній збірці')}</span><span className="cd-switch-track" aria-hidden="true"/>
      </button>
-     {(pendingAwards||settings.saved&&!otherPending)&&<button type="button" className="dev-secondary"
-      data-success={settings.saved&&!pendingAwards||undefined} aria-live="polite"
-      disabled={!pendingAwards||settings.busy||settings.stale||otherPending} onClick={()=>void settings.save()}>
-      {!pendingAwards&&settings.saved?t('✓ Saved','✓ Збережено'):t('Save','Зберегти')}
+     {(pendingAwards||savedAwards)&&<button type="button" className="dev-secondary"
+      data-success={savedAwards&&!pendingAwards||undefined} aria-live="polite"
+      disabled={!pendingAwards||settings.busy||settings.stale} onClick={()=>void settings.save('awards')}>
+      {!pendingAwards&&savedAwards?t('✓ Saved','✓ Збережено'):t('Save','Зберегти')}
      </button>}
-     {pendingAwards&&settings.stale&&!otherPending&&<button type="button" className="dev-secondary" onClick={()=>void settings.cancel()}>
+     {pendingAwards&&settings.stale&&<button type="button" className="dev-secondary" onClick={()=>void settings.cancel('awards')}>
        {t('Reload settings','Оновити налаштування')}
      </button>}
     </>}
@@ -221,7 +221,6 @@ export function DeveloperAchievements({game,settings,unlocks,refreshUsage}:{
    </div>
   </header>
   {settings.readError&&!settings.config&&<p role="alert">{settings.readError}</p>}
-  {otherPending&&<p>{t('Save or discard the draft in the other service before changing this switch.','Збережіть або скасуйте чернетку в іншому сервісі перед зміною перемикача.')}</p>}
   {pendingAwards&&settings.failure!==undefined&&<p role="alert">{settings.stale?t('Settings changed elsewhere. Reload before saving.','Налаштування змінилися деінде. Оновіть перед збереженням.'):t('Could not save settings. Try again.','Налаштування не збережено. Спробуйте ще раз.')}</p>}
   {failed&&<p role="alert">{t('Could not load drafts. Refresh to retry.','Не вдалося завантажити чернетки. Натисніть «Оновити».')}</p>}
   {loading&&!data&&<p role="status">{t('Loading drafts…','Завантажуємо чернетки…')}</p>}

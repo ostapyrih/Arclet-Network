@@ -335,7 +335,10 @@ func action(ctx context.Context, tx *sql.Tx, op string, in request, out *result)
 					}
 					return worldAction(ctx, tx, uid, in, out)
 				}
-				return lobby(ctx, tx, uid, in, out)
+				if legacyLobbyAction(in.Action) {
+					return errLobbyRetired
+				}
+				return errConflict
 			}
 			if op == "links" || op == "detach" {
 				return unlink(ctx, tx, uid, device, op, in, out)
@@ -515,7 +518,7 @@ func identity(db *sql.DB, matches *hub, cloudRPC ...func(context.Context, reques
 			fail(429, "busy")
 			return
 		}
-		if op == "lobby" && (in.Action == "join" || in.Action == "sessionJoin") && !joins.allow() {
+		if op == "lobby" && in.Action == "sessionJoin" && !joins.allow() {
 			fail(429, "busy")
 			return
 		}
@@ -577,6 +580,8 @@ func identity(db *sql.DB, matches *hub, cloudRPC ...func(context.Context, reques
 				fail(409, err.Error())
 			case errors.Is(err, currentGameSDKRequired), errors.Is(err, errAchievementReviewManifest), errors.Is(err, errAchievementReviewGoal), errors.As(err, &awardGate):
 				fail(422, err.Error())
+			case errors.Is(err, errLobbyRetired):
+				fail(http.StatusGone, errLobbyRetired.Error())
 			case errors.Is(err, errPublishUnavailable):
 				fail(503, "GitHub Store publishing is not configured")
 			case errors.Is(err, errDenied) || errors.Is(err, sql.ErrNoRows):
@@ -623,11 +628,8 @@ func identity(db *sql.DB, matches *hub, cloudRPC ...func(context.Context, reques
 		if op == "lobby" && in.Action == "worldList" {
 			matches.occupancy(&out)
 		}
-		if op == "lobby" && (in.Action == "worldJoin" || in.Action == "ticket" && in.Operation != "") {
-			if out.world != 0 {
-				in.Operation = "wasm"
-			}
-			if err := matches.reserve(&out, in.Operation); err != nil {
+		if op == "lobby" && in.Action == "worldJoin" {
+			if err := matches.reserve(&out, "wasm"); err != nil {
 				fail(409, "match unavailable")
 				return
 			}

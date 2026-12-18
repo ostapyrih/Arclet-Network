@@ -23,7 +23,7 @@ samples = [
          wasm=True, wasm_registered=False, rpc=None, capacity=4, player_create=False, relay=True, can_save=False),
 ]
 mode = dict(usage='fail', write=200, reads=0, nick='Sample', environment='Production')
-held, writes, errors = [], [], []
+held, writes, errors, probes = [], [], [], []
 
 
 def route(r):
@@ -40,6 +40,11 @@ def route(r):
         return r.fulfill(json={'nick':mode['nick']})
     if u.endswith('/id/developer'):
         body = r.request.post_data_json
+        if body['action']=='probeRuntime':
+            assert mode['environment']=='Development'
+            assert body==dict(action='probeRuntime',game=game,version=0x10001,code='a'*128)
+            probes.append(body)
+            return r.fulfill(json={'code':'ok'})
         assert body['action'] in ('list', 'get'), body
         data = [project] if body['action']=='list' else dict(project, assets={}, builds=[], submissions=[], testers=[])
         return r.fulfill(json=dict(developer=data))
@@ -65,11 +70,15 @@ def route(r):
                             dict(kind='cloud', collection='', records=2, bytes=96),
                             dict(kind='record', collection='inventory', records=1, bytes=48),
                             dict(kind='shared', collection='', records=1, bytes=25)],
-                        legacyPublicLobbyCount=3, queue=3, joinablePublicSessionCount=7, achievements=10,
+                        joinablePublicSessionCount=1, achievements=10,
                         maxRecords=5, usageMonth=period, snapshotAt='2026-12-16T19:11:10Z', releases=samples)
         data = dict(Game=game, Environment=mode['environment'], Minutes=23 if period=='2023-02' else 12, AvgCCU=1,
                     Peak=3, Ingress=12000, Egress=21000, Calls=12, ComputeSeconds=0.1,
-                    Stored=169, Reads=8, Writes=17, StorageBudget=500, Rooms=[], Errors=[], Services=services)
+                    Stored=169, Reads=8, Writes=17, StorageBudget=500, Rooms=[
+                        dict(Kind='session',Tag='arena',Mode='wasm',Version=0x10001,Started=True,Players=2,Reserved=3,Capacity=4,Public=True,Joinable=True),
+                        dict(Kind='session',Mode='relay',Version=0x10001,Started=False,Players=1,Reserved=1,Capacity=2,Public=False,Joinable=False),
+                        dict(Kind='world',Mode='wasm',Version=0x10000,Started=True,Players=3,Capacity=0)],
+                    Errors=[dict(Kind='rpc',Reason='timeout',Version=0x10001,At='2026-12-16T18:10:00Z')],Services=services)
         if mode['usage']=='hold':
             held.append((r, data))
             return
@@ -78,7 +87,7 @@ def route(r):
 
 
 with sync_playwright() as pw:
-    browser = pw.chromium.launch(executable_path=os.getenv('CHROMIUM','/usr/bin/chromium'), args=['--no-sandbox'])
+    browser = pw.chromium.launch(executable_path=os.getenv('CHROMIUM','/usr/bin/chromium'), args=['--no-sandbox','--disable-gpu','--no-zygote','--single-process'])
     p = browser.new_page(viewport=dict(width=390, height=900))
     p.set_default_timeout(5000)
     p.route('**/*', route)
@@ -90,145 +99,156 @@ with sync_playwright() as pw:
     limit = settings.locator('[name=max_players]')
     switch = settings.get_by_role('switch')
     submit = settings.locator('button[type=submit]')
-    refresh = svc.locator('.svc-heading button')
+    refresh = svc.get_by_role('button',name='Refresh',exact=True)
     def tab(key):
         svc.locator(f'a[href="#{key}"]').click()
-    expect(svc.get_by_role('alert')).to_contain_text('Could not update usage')
+    expect(svc.get_by_role('alert')).to_contain_text('Could not update live data')
     expect(limit).to_have_value('4')
-    limit.fill('12')
-    expect(switch).not_to_be_checked()
+    limit.fill('33')
+    expect(submit).to_be_disabled()
     tab('runtime')
     switch.click()
     assert not writes
+    expect(submit).to_be_enabled()
+    submit.click()
+    expect(settings.get_by_role('status')).to_contain_text('Saved')
+    assert writes==[dict(revision=3,services=dict(runtime=True))]
     tab('matches')
-    expect(limit).to_have_value('12')
-    mode['usage'] = 'hold'
+    expect(limit).to_have_value('33')
+    expect(submit).to_be_disabled()
+    limit.fill('12')
+
+    mode['usage']='hold'
     refresh.click()
-    expect(svc).to_contain_text('Updating usage')
-    expect(limit).to_have_value('12')
+    expect(refresh).to_be_disabled()
     assert held
-    req, data = held.pop()
+    req,data=held.pop()
     req.fulfill(json=dict(usage=[data]))
     expect(svc.locator('.svc-time')).to_contain_text('19:11:10 UTC')
-    mode['usage'] = 'ok'
+    expect(refresh).to_be_enabled()
+    live=svc.locator('.svc-live-sessions')
+    expect(live.locator('.svc-session-list:visible li')).to_have_count(2)
+    expect(live).to_contain_text('2 sessions')
+    expect(live).to_contain_text('3 connected players')
+    expect(live).to_contain_text('arena')
+    expect(live).to_contain_text('2/4 connected · 1 open')
+    expect(live.get_by_text('Persistent worlds · 1',exact=True)).to_be_visible()
+    live.get_by_text('Persistent worlds · 1',exact=True).click()
+    expect(live.get_by_text('Persistent world',exact=True)).to_be_visible()
+    live.get_by_text('Persistent worlds · 1',exact=True).click()
+    expect(live).not_to_contain_text('older API')
+
+    mode['usage']='ok'
+    svc.get_by_text('Multiplayer traffic and activity',exact=True).click()
+    expect(svc.locator('.svc-usage')).to_contain_text('Not matchmaking searches')
     svc.locator('input[type=month]').fill('2023-02')
     expect(svc.locator('.svc-stats dd').first).to_have_text('23')
-    expect(limit).to_have_value('12')
     p.reload()
     expect(limit).to_have_value('12')
     expect(switch).not_to_be_checked()
     submit.click()
     expect(settings.get_by_role('status')).to_contain_text('Saved')
-    assert len(writes)==1 and writes[0]['services']==dict(matches=False, runtime=True)
-    assert writes[0]['manifest']['sessions']['max_players']==12
-    assert writes[0]['manifest']['version']=='1.0.1'
-    assert 'listing' not in writes[0]
+    assert writes[-1]['services']==dict(matches=False)
+    assert writes[-1]['manifest']['sessions']['max_players']==12
+    assert writes[-1]['manifest']['version']=='1.0.1'
+    assert 'listing' not in writes[-1]
+
+    # Cancel only this draft; leave the independently edited one available.
+    tab('runtime')
     switch.click()
+    tab('matches')
     limit.fill('15')
     settings.get_by_role('button', name='Cancel').click()
-    expect(switch).not_to_be_checked()
     expect(limit).to_have_value('12')
-    assert len(writes)==1
-    limit.fill('33')
     tab('runtime')
-    expect(submit).to_be_disabled()
+    expect(switch).not_to_be_checked()
+    settings.get_by_role('button', name='Cancel').click()
+    expect(switch).to_be_checked()
+
     tab('matches')
     limit.fill('13')
-    mode['write'] = 503
+    mode['write']=503
     submit.click()
     expect(settings.get_by_role('alert')).to_contain_text('Change not saved')
-    before = mode['reads']
+    before=mode['reads']
     p.wait_for_timeout(4300)
     assert mode['reads']>before
     expect(settings.get_by_role('alert')).to_contain_text('Change not saved')
-    mode['write'] = 409
+    mode['write']=409
     submit.click()
-    config['revision'] += 1
-    config['manifest']['sessions']['max_players'] = 8
-    expect(settings.get_by_role('alert')).to_contain_text('changed elsewhere')
-    before = mode['reads']
-    p.wait_for_timeout(4300)
-    assert mode['reads']>before
+    config['revision']+=1
+    config['manifest']['sessions']['max_players']=8
+    expect(settings.get_by_role('alert')).to_contain_text('Settings changed elsewhere')
     expect(limit).to_have_value('13')
-    expect(settings.get_by_role('alert')).to_contain_text('changed elsewhere')
     expect(submit).to_be_disabled()
-    settings.get_by_role('button', name='Discard and reload').click()
+    settings.get_by_role('button',name='Discard and reload').click()
     expect(limit).to_have_value('8')
-    mode['write'] = 200
+    mode['write']=200
+
     limit.fill('16')
-    mode['nick'] = 'AnotherOwner'
+    mode['nick']='AnotherOwner'
     p.reload()
     expect(limit).to_have_value('8')
-    mode['nick'] = 'Sample'
+    mode['nick']='Sample'
     p.reload()
     expect(limit).to_have_value('16')
-    settings.get_by_role('button', name='Cancel').click()
-    tab('matches')
-    expect(svc.locator('.svc-stats').nth(1).locator('dd')).to_have_text(['0','7','3'])
-    expect(svc.locator('.svc-version').nth(1)).to_contain_text('Player hosting')
-    expect(svc.locator('.svc-version').last).to_contain_text('WASM module missing')
+    settings.get_by_role('button',name='Cancel').click()
     tab('runtime')
     expect(svc.locator('.svc-version').first).to_contain_text('RPC unknown')
-    expect(svc.locator('.svc-version').nth(1)).to_contain_text('arc_rpc exported')
     expect(svc.locator('.svc-version').nth(1)).to_contain_text('RPC requires a Sessions policy')
-    expect(svc).to_contain_text('25 B')
-    for retired in ('48 B', '96 B', '169 B', 'Game records', 'backup'):
-        expect(svc).not_to_contain_text(retired)
-    expect(svc.get_by_role('progressbar')).to_have_count(0)
-    expect(svc.locator('a[href="#storage"]')).to_have_count(0)
-    # A mix of old and live draft fields keeps the latter, and never saves storage.
-    p.evaluate("([key,rev])=>sessionStorage.setItem(key,JSON.stringify({revision:rev,flags:{storage:false,runtime:true}}))",
-               ['arclet:services:v1:Sample:'+game,config['revision']])
+    expect(svc.locator('.svc-version').last).to_contain_text('WASM module missing')
+    expect(svc.get_by_text('Execution timed out',exact=True)).to_be_visible()
+    svc.get_by_text('Runtime execution metrics',exact=True).click()
+    expect(svc.locator('.svc-usage')).to_contain_text('WASM calls')
+    expect(svc.locator('.svc-usage')).not_to_contain_text('Inbound')
+    svc.get_by_text('Server state',exact=True).click()
+    expect(svc.get_by_text('25 B',exact=True)).to_be_visible()
+    assert svc.get_by_text('96 B',exact=True).count()==0
+
+    # An obsolete stored toggle cannot bleed into separate SDK drafts.
+    old=config['revision']
+    p.evaluate("([key,rev])=>sessionStorage.setItem(key,JSON.stringify({revision:rev,flags:{storage:false,runtime:false}}))",
+               ['arclet:services:v1:Sample:'+game,old])
     p.reload()
     expect(settings.locator('.svc-dirty')).to_have_text('Unsaved: Runtime')
     submit.click()
     expect(settings.get_by_role('status')).to_contain_text('Saved')
-    assert writes[-1]['services']==dict(runtime=True)
-    tab('cloud-data')
-    expect(svc.locator('.cd-root')).to_contain_text('Cloud Data is not enabled for this project.')
-    expect(svc.locator('.cd-root form')).to_have_count(0)
-    tab('awards')
-    expect(svc.locator('input[type=month]')).to_have_count(0)
-    expect(svc).to_contain_text('Unlocks · all time')
-    expect(svc.locator('.svc-test a').first).to_have_attribute('href','?view=builds#build-upload')
-    expect(svc.locator('.svc-test a').last).to_have_attribute('href','?view=access')
+    assert writes[-1]['services']==dict(runtime=False)
+
+    samples[0].update(rpc=True,development_build_sha512='a'*128)
+    p.reload()
+    expect(svc.get_by_role('button',name='Check RPC',exact=True)).to_have_count(0)
+    mode['environment']='Development'
+    p.reload()
+    svc.get_by_role('button',name='Check RPC',exact=True).click()
+    expect(svc.get_by_role('status')).to_contain_text('No game state was read or saved.')
+    assert len(probes)==1
     for locale in ('en','uk'):
-        mode['environment'] = 'Development' if locale=='uk' else 'Production'
+        mode['environment']='Development' if locale=='uk' else 'Production'
         p.evaluate("lang=>localStorage.setItem('arclet-language',lang)", locale)
         p.goto(url+'#matches')
         p.reload()
         expect(svc.locator('.env')).to_have_text(mode['environment'])
-        limit.fill('14')
         for width in (320,390,1280):
             p.set_viewport_size(dict(width=width,height=920))
-            for key in ('runtime','awards','matches'):
+            for key in ('runtime','matches'):
                 tab(key)
-                svc.locator('summary').click()
                 assert p.evaluate("document.documentElement.scrollWidth <= innerWidth"), (locale,width,key)
-                assert svc.locator('nav').evaluate("""nav=>{
-                  const links=[...nav.children], pos=links.map(x=>x.getBoundingClientRect())
-                  return links.every(a=>a.scrollWidth<=a.clientWidth+1) && (innerWidth>760 ||
-                    pos[0].y===pos[1].y&&pos[2].y===pos[3].y&&pos[2].y>pos[0].y&&pos.every(b=>b.height>=44))
-                }"""), (locale,width,key)
-                svc.locator('summary').click()
-                if os.getenv('ARCLET_SCREENSHOTS') and key in ('matches','runtime') and width in (320,1280):
-                    p.screenshot(path=f'/tmp/services-ui-{key}-{locale}-{width}.png', full_page=True)
-        expect(limit).to_have_value('14')
-    # A new Sessions policy must not implicitly enable an absent SDK flag.
-    config.update(revision=12, services={}, manifest={})
+                if width in (390,1280) and os.getenv('ARCLET_SCREENSHOTS'):
+                    svc.screenshot(path=f'/tmp/services-next-{key}-{locale}-{width}.png')
+
+    config.update(revision=30,services={},manifest={})
     p.evaluate("localStorage.setItem('arclet-language','en')")
     p.reload()
-    settings.get_by_role('button', name='Discard and reload').click()
-    settings.get_by_role('button', name='Use defaults').click()
+    settings.get_by_role('button',name='Use defaults').click()
     submit.click()
     expect(settings.get_by_role('status')).to_contain_text('Saved')
     assert writes[-1]['services']==dict(matches=False)
     assert writes[-1]['manifest']['sessions']['max_players']==4
-    # Active user opted into matchmaking; no manifest should be sent for just a flag.
     switch.click()
     submit.click()
     expect(settings.get_by_role('status')).to_contain_text('Saved')
-    assert writes[-1]==dict(revision=13, services=dict(matches=True))
-    assert not errors, errors
+    assert writes[-1]==dict(revision=31,services=dict(matches=True))
+    assert not errors,errors
     browser.close()
-    print('ok  Services: draft/cancel/reload, 409 and 503 across polls, partial outage, scoped usage, readiness, en+uk 320/390/1280')
+    print('ok  Runtime and Matchmaking: independent drafts, live sessions, scoped usage, readiness and EN/UK mobile/desktop')

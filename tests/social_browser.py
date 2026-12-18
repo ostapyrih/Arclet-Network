@@ -73,10 +73,9 @@ with sync_playwright() as pw:
     p.set_viewport_size(dict(width=1200,height=800))
     assert not p.locator('.lobby').count()
     assert not p.get_by_text('Запросити до гри').count()
-    room=send('lobby',pad|dict(action='create',game='snake',version=256))['lobby']
-    send('social',pad|dict(nick=name,action='invite',text='snake',code=room['code']))
-    p.locator('.conversation code').filter(has_text=room['code']).wait_for()
-    assert len(send('lobby',pad|dict(action='current'))['items'])==1
+    send('lobby',pad|dict(action='create',game='snake',version=256),410)
+    send('social',pad|dict(nick=name,action='invite',text='snake'))
+    p.locator('.conversation').get_by_text('snake',exact=True).wait_for()
     p.once('dialog',lambda dialog:dialog.accept())
     p.get_by_label('Дії з контактом').click()
     click('Заблокувати')

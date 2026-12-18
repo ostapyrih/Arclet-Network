@@ -22,8 +22,6 @@ type sessionConfig struct {
 	late            bool
 }
 
-func (r *match) flexible() bool { return r.world != 0 || r.config != nil }
-
 func (r *match) joinable(used int) bool {
 	return r.config != nil && used > 0 && (!r.sealed || r.config.late) && used < r.config.capacity
 }

@@ -586,7 +586,7 @@ export function DeveloperProjects({game,analytics,nick}:{game:string;nick:string
             <p className="release-info">{t('An upload stays private. Share it from Testers or submit it separately for Store review.','Завантажена збірка лишається приватною. Надішліть її у вкладці «Тестувальники» або окремо подайте на перевірку в магазин.')}</p>
           </>}
         </section>
-        <section className="release-card">
+        <section className="release-card" id="service-test-builds">
           <div className="release-card-head">
             <h2>{detail.owned?t('Versions and review','Версії та рев’ю'):t('Shared test builds','Збірки для тестування')}</h2>
             {detail.owned&&<button type="button" className="release-action" disabled={busy} onClick={()=>setRevision(n=>n+1)}>{t('Refresh','Оновити')}</button>}

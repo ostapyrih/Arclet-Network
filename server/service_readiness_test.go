@@ -4,15 +4,17 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
 func TestLiveSessionsSeparateFromLegacyLobbies(t *testing.T) {
 	session := func(isPublic, sealed, late, full bool) *match {
-		r := &match{room: lobbyView{Game: "garden", Version: 1, Public: isPublic}, config: &sessionConfig{capacity: 2, late: late}, sealed: sealed}
+		r := &match{room: lobbyView{Game: "garden", Version: 1, Public: isPublic}, config: &sessionConfig{capacity: 2, late: late, tag: "arena"}, sealed: sealed}
 		r.players[0] = &seat{addr: &net.UDPAddr{Port: 1234}}
 		if full {
 			r.players[1] = &seat{}
@@ -29,12 +31,29 @@ func TestLiveSessionsSeparateFromLegacyLobbies(t *testing.T) {
 		"world":      {room: lobbyView{Game: "garden", Public: true}, world: 1},
 		"other-game": {room: lobbyView{Game: "other", Public: true}},
 	}}
-	g := gameUsage{Game: "garden", Services: &gameServices{LegacyPublicLobbyCount: 3, UsageMonth: "2026-07"}}
+	g := gameUsage{Game: "garden", Services: &gameServices{UsageMonth: "2026-07"}}
 	h.liveServices(&g)
-	if len(g.Rooms) != 7 || g.Services.JoinablePublicSessionCount != 2 ||
-		g.Services.LegacyPublicLobbyCount != 3 || g.Services.SnapshotAt.IsZero() || g.Services.UsageMonth != "2026-07" {
+	if len(g.Rooms) != 6 || g.Services.JoinablePublicSessionCount != 2 ||
+		g.Services.SnapshotAt.IsZero() || g.Services.UsageMonth != "2026-07" {
 		t.Fatalf("invalid independent time scopes: %+v %+v", g, g.Services)
 	}
+	kinds := map[string]int{}
+	for _, r := range g.Rooms {
+		kinds[r.Kind]++
+		if r.Kind != "session" {
+			continue
+		}
+		if r.Public != (r.Tag == "arena") {
+			t.Fatal("private tag leaked or public tag missing", r)
+		}
+		if r.Reserved == 2 && (r.Players != 1 || r.Joinable) {
+			t.Fatal("reserved seat counted as available", r)
+		}
+	}
+	if kinds["session"] != 5 || kinds["legacy"] != 0 || kinds["world"] != 1 {
+		t.Fatal(kinds)
+	}
+
 }
 
 // Optional real PostgreSQL fixture. Use only a newly started local cluster
@@ -126,5 +145,51 @@ INSERT INTO development_modules VALUES('garden',1,repeat('1',128));
 	}
 	if _, visible := read(false, 2)[3]; visible {
 		t.Fatal("unregistered private upload is owner-only")
+	}
+	digest := strings.Repeat("1", 128)
+	if _, err := tx.ExecContext(ctx, "UPDATE match_modules SET wasm=$1 WHERE game='garden' AND version=1", serviceWASMFixture(true, false)); err != nil {
+		t.Fatal(err)
+	}
+	number := 1
+	in := request{Game: "garden", Version: &number, Code: digest}
+	call := func(who int64, q request, want string, wantErr error) {
+		t.Helper()
+		var out result
+		if err := probeRuntime(ctx, tx, who, q, &out); !errors.Is(err, wantErr) || out.Code != want {
+			t.Fatalf("probe result %q, err=%v; want %q / %v", out.Code, err, want, wantErr)
+		}
+	}
+	t.Setenv("ARCLET_ENV", "production")
+	call(1, in, "", errDenied)
+	t.Setenv("ARCLET_ENV", "development")
+	call(2, in, "", errDenied)
+	wrong := in
+	wrong.Code = strings.Repeat("2", 128)
+	call(1, wrong, "", errDenied)
+	device := in
+	device.Device = "not a web owner"
+	call(1, device, "", errDenied)
+	call(1, in, "ok", nil)
+	var writes int
+	if err := tx.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM game_records)+(SELECT count(*) FROM shared_rpc)+(SELECT count(*) FROM rpc_receipts)`).Scan(&writes); err != nil || writes != 0 {
+		t.Fatal("probe touched persistent RPC state", writes, err)
+	}
+
+}
+
+func TestRuntimeDiagnosticsAreCategorizedWithoutPayload(t *testing.T) {
+	game := "runtime-diagnostic-fixture"
+	for _, err := range []error{errRuntimeDeadline, errRuntimeBudget, errRuntimeUnavailable, errRuntimeReply, errors.New("private payload")} {
+		reportFailure(game, 42, "rpc", err)
+	}
+	g := gameUsage{Game: game, Services: &gameServices{}}
+	(&hub{}).liveServices(&g)
+	if len(g.Errors) != 5 {
+		t.Fatal(g.Errors)
+	}
+	for i, reason := range []string{"execution", "invalid_reply", "module_unavailable", "cpu_budget", "timeout"} {
+		if g.Errors[i].Reason != reason || g.Errors[i].Version != 42 {
+			t.Fatal(g.Errors)
+		}
 	}
 }

@@ -17,7 +17,6 @@ const maxPlayers = 32
 const maxRooms = 64
 const packetLimit = 230
 const idleLimit = 15 * time.Second
-const matchLimit = 30 * time.Minute
 const tickPeriod = 100 * time.Millisecond
 
 type packet struct {
@@ -40,7 +39,6 @@ type match struct {
 	world   int64
 	saved   []byte
 	room    lobbyView
-	start   time.Time
 	players [maxPlayers]*seat
 	queue   chan packet
 	machine *vm
@@ -103,13 +101,9 @@ func (h *hub) reserve(reply *result, mode string) error {
 func (h *hub) reserveLocked(reply *result, mode string, create bool) error {
 	room := reply.Lobby
 	pos := -1
-	for _, i := range reply.Items {
-		if i.Nick == reply.Nick {
-			pos = int(i.ID) - 1
-		}
-	}
 	key, err := hex.DecodeString(reply.Ticket)
-	if err != nil || len(key) != 32 || (reply.world == 0 && reply.config == nil && (pos < 0 || pos >= 4)) {
+	if err != nil || len(key) != 32 || room == nil || reply.world == 0 && reply.config == nil ||
+		reply.Capacity < 1 || reply.Capacity > maxPlayers || (mode != "relay" && mode != "wasm") {
 		return errConflict
 	}
 	fingerprint := sha512.Sum512(key)
@@ -127,7 +121,7 @@ func (h *hub) reserveLocked(reply *result, mode string, create bool) error {
 		if full || !create {
 			return errConflict
 		}
-		r = &match{config: reply.config, world: reply.world, room: *room, start: time.Now(), queue: make(chan packet, 96)}
+		r = &match{config: reply.config, world: reply.world, room: *room, queue: make(chan packet, 96)}
 		if mode == "wasm" {
 			var code []byte
 			if err = h.db.QueryRow("SELECT wasm FROM match_modules WHERE game=$1 AND version=$2", room.Game, room.Version).Scan(&code); err != nil {
@@ -164,49 +158,37 @@ func (h *hub) reserveLocked(reply *result, mode string, create bool) error {
 	if r.closed || r.config != reply.config || (r.machine != nil) != (mode == "wasm") || r.room.Game != room.Game || r.room.Version != room.Version {
 		return errConflict
 	}
-	if r.flexible() {
-		for i, s := range r.players[:reply.Capacity] {
-			if s == nil && pos < 0 {
-				pos = i
-			}
-			if s != nil && s.player == reply.player {
-				pos = i
-				break
-			}
+	for i, s := range r.players[:reply.Capacity] {
+		if s == nil && pos < 0 {
+			pos = i
 		}
-		if pos < 0 {
-			return errConflict
+		if s != nil && s.player == reply.player {
+			pos = i
+			break
 		}
-		if r.config != nil && r.machine != nil && r.players[pos] == nil {
-			if err = h.loadAdmission(r, reply.player); err != nil {
-				return err
-			}
-			if err = r.machine.hook("arc_accept", uint64(reply.player), uint64(pos)); err != nil {
-				return err
-			}
+	}
+	if pos < 0 {
+		return errConflict
+	}
+	if r.config != nil && r.machine != nil && r.players[pos] == nil {
+		if err = h.loadAdmission(r, reply.player); err != nil {
+			return err
 		}
-		if old := r.players[pos]; old != nil {
-			if old.addr != nil {
-				h.send(r, old, 3, byte(pos), nil)
-			}
-			if err = h.drop(r, pos); err != nil {
-				return err
-			}
+		if err = r.machine.hook("arc_accept", uint64(reply.player), uint64(pos)); err != nil {
+			return err
+		}
+	}
+	if old := r.players[pos]; old != nil {
+		if old.addr != nil {
+			h.send(r, old, 3, byte(pos), nil)
+		}
+		if err = h.drop(r, pos); err != nil {
+			return err
 		}
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if old := r.players[pos]; old != nil {
-		if old.addr != nil {
-			h.usage.record(r.room.Game, -1, consumption{})
-		}
-		delete(h.routes, old.id)
-	}
-	r.players[pos] = &seat{id: id, key: key, hash: digest(reply.Ticket), last: time.Now()}
-	if r.flexible() {
-		r.players[pos].player = reply.player
-		r.players[pos].hash = reply.session
-	}
+	r.players[pos] = &seat{id: id, key: key, hash: reply.session, last: time.Now(), player: reply.player}
 	h.routes[id] = r
 	return nil
 }
@@ -284,11 +266,7 @@ func (h *hub) handle(r *match, p packet, now time.Time) error {
 			}
 			s.addr = p.addr
 			h.usage.record(r.room.Game, 1, consumption{})
-			var player []byte
-			if r.flexible() {
-				player = le.AppendUint64(nil, uint64(s.player))
-			}
-			if err := h.dispatch(r, 1, i, player); err != nil {
+			if err := h.dispatch(r, 1, i, le.AppendUint64(nil, uint64(s.player))); err != nil {
 				return err
 			}
 		}
@@ -296,14 +274,11 @@ func (h *hub) handle(r *match, p packet, now time.Time) error {
 		s.last, s.in, s.addr = now, seq, p.addr
 		switch b[12] {
 		case 1:
-			var presence []byte
-			if r.flexible() {
-				presence = le.AppendUint32(nil, r.mask())
-				if r.config != nil {
-					presence = append(presence, 0)
-					if r.sealed {
-						presence[4] = 1
-					}
+			presence := le.AppendUint32(nil, r.mask())
+			if r.config != nil {
+				presence = append(presence, 0)
+				if r.sealed {
+					presence[4] = 1
 				}
 			}
 			h.send(r, s, 1, byte(i), presence)
@@ -331,16 +306,10 @@ func (h *hub) drop(r *match, i int) error {
 			return err
 		}
 	}
-	if i == 0 && !r.flexible() {
-		return errors.New("host left")
-	}
 	return nil
 }
 
 func (h *hub) tick(r *match, now time.Time) error {
-	if !r.flexible() && now.Sub(r.start) > matchLimit {
-		return errors.New("match limit")
-	}
 	for i, s := range r.players {
 		if s == nil {
 			continue
@@ -360,12 +329,8 @@ func (h *hub) tick(r *match, now time.Time) error {
 			}
 		}
 	}
-	if r.flexible() {
-		if r.players == [maxPlayers]*seat{} {
-			return asleep
-		}
-	} else if now.Sub(r.start) > 30*time.Second && r.mask()&1 == 0 {
-		return errors.New("host absent")
+	if r.players == [maxPlayers]*seat{} {
+		return asleep
 	}
 	if r.mask() != 0 && (r.config == nil || r.sealed) {
 		return h.dispatch(r, 3, 0, nil)
@@ -373,31 +338,11 @@ func (h *hub) tick(r *match, now time.Time) error {
 	return nil
 }
 
-// Refresh only seats which proved possession of a ticket. A logout, ticket
-// rotation or closed lobby stops forwarding even if packets are still flowing.
+// A logout or expired identity session stops a connected seat.
 func (h *hub) refresh(r *match) error {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
-	if r.flexible() {
-		return h.refreshWorld(ctx, r)
-	}
-	for i, s := range r.players {
-		if s == nil || s.addr == nil {
-			continue
-		}
-		res, err := h.db.ExecContext(ctx, `UPDATE lobby_members m SET expires=now()+interval '90 seconds'
- FROM sessions s WHERE room=$1 AND seat=$2 AND ticket_digest=$3 AND s.digest=m.session_digest
- AND s.expires>now() AND m.expires>now()`, r.room.Code, i, s.hash)
-		if err != nil {
-			return err
-		}
-		if n, _ := res.RowsAffected(); n == 0 {
-			if err := h.drop(r, i); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
+	return h.refreshWorld(ctx, r)
 }
 
 func (h *hub) shutdown() {
@@ -437,8 +382,8 @@ func (h *hub) run(r *match) {
 		}
 		if err != nil {
 			r.closed = true
-			if r.machine != nil && (r.machine.module.IsClosed() || err == invalidModule) {
-				reportFailure(r.room.Game, r.room.Version, "match")
+			if r.machine != nil && (r.machine.module.IsClosed() || err == invalidModule || errors.Is(err, errRuntimeBudget) || errors.Is(err, errRuntimeDeadline)) {
+				reportFailure(r.room.Game, r.room.Version, "match", err)
 				log.Printf("game %s stopped: %v", r.room.Game, err)
 			}
 			if r.machine != nil {
@@ -467,12 +412,7 @@ func (h *hub) run(r *match) {
 			}
 			delete(h.rooms, r.room.Code)
 			h.mu.Unlock()
-			if r.flexible() {
-				return
-			}
-			if _, e := h.db.Exec("DELETE FROM lobbies WHERE code=$1 AND started IS NOT NULL", r.room.Code); e != nil {
-				log.Print("match cleanup failed")
-			}
+
 			return
 		}
 		r.mu.Unlock()

@@ -56,6 +56,9 @@ func rpc(ctx context.Context, tx *sql.Tx, uid int64, in request, data []byte, ou
 	}
 	var code, stored []byte
 	if err = tx.QueryRowContext(ctx, "SELECT wasm FROM match_modules WHERE game=$1 AND version=$2", in.Game, *in.Version).Scan(&code); err != nil {
+		if err == sql.ErrNoRows {
+			reportFailure(in.Game, *in.Version, "rpc", errRuntimeUnavailable)
+		}
 		return errConflict
 	}
 	shared := strings.HasPrefix(in.Text, "shared_")
@@ -83,11 +86,13 @@ func rpc(ctx context.Context, tx *sql.Tx, uid int64, in request, data []byte, ou
 	}
 	v, err := newVM(code)
 	if err != nil {
+		reportFailure(in.Game, *in.Version, "rpc", invalidModule)
 		return errConflict
 	}
 	defer v.close()
 	f := v.module.ExportedFunction("arc_rpc")
-	if f == nil {
+	if !v.hasRPC() {
+		reportFailure(in.Game, *in.Version, "rpc", errRuntimeUnavailable)
 		return errConflict
 	}
 	var input [230]byte
@@ -102,7 +107,10 @@ func rpc(ctx context.Context, tx *sql.Tx, uid int64, in request, data []byte, ou
 	}
 	result, cost, err := execute(context.Background(), f)
 	if err != nil || len(result) != 1 || result[0] > 128 {
-		reportFailure(in.Game, *in.Version, "rpc")
+		if err == nil {
+			err = errRuntimeReply
+		}
+		reportFailure(in.Game, *in.Version, "rpc", err)
 		log.Printf("RPC failed game=%s version=%d function=%s", in.Game, *in.Version, in.Text)
 		return errConflict
 	}
