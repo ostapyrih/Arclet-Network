@@ -53,13 +53,16 @@ func (e buildCompatibilityError) Error() string {
 
 const currentGameSDK = "0.1.6"
 const cloudFilesSDK = "0.1.7"
+const runtimeGameSDK = "0.1.8"
 const cloudFilesFeatureBit = uint32(1 << 10)
 const cloudFilesOSFloor = uint64(1<<16 | 48)
 const cloudDatabaseFeatureBit = uint32(1 << 9)
 const cloudDatabaseOSFloor = uint64(1<<16 | 43)
-const currentGameSDKRequired buildCompatibilityError = "New uploads and build releases require Arclet SDK " + currentGameSDK + " or " + cloudFilesSDK + "."
+const currentGameSDKRequired buildCompatibilityError = "New uploads and build releases require Arclet SDK " + currentGameSDK + ", " + cloudFilesSDK + " or " + runtimeGameSDK + "."
 
-func acceptedGameSDK(sdk string) bool { return sdk == currentGameSDK || sdk == cloudFilesSDK }
+func acceptedGameSDK(sdk string) bool {
+	return sdk == currentGameSDK || sdk == cloudFilesSDK || sdk == runtimeGameSDK
+}
 
 const missingCompatibility buildCompatibilityError = "Missing build compatibility metadata (minimum OS, SDK version, and capabilities)."
 
@@ -73,6 +76,7 @@ var supportedBuildSDK = map[string]struct {
 	"0.1.3":        {1<<16 | 36, 1 << 16}, // Already-published artifacts remain readable, not uploadable.
 	currentGameSDK: {1<<16 | 36, 1 << 16},
 	cloudFilesSDK:  {1<<16 | 36, 1 << 16},
+	runtimeGameSDK: {1<<16 | 36, 1 << 16},
 }
 
 func readBuildCompatibility(blob []byte, end int, manifest []byte, abi uint32) (*buildCompatibility, error) {
@@ -112,10 +116,10 @@ func readBuildCompatibility(blob []byte, end int, manifest []byte, abi uint32) (
 	aReq, aUse := manifest[14], manifest[15]
 	bReq, bUse := le.Uint32(manifest[16:]), le.Uint32(manifest[20:])
 	fReq, fUse := le.Uint32(manifest[24:]), le.Uint32(manifest[28:])
-	if fUse&cloudDatabaseFeatureBit != 0 && ((sdk != currentGameSDK && sdk != cloudFilesSDK) || floorInt < cloudDatabaseOSFloor) {
+	if fUse&cloudDatabaseFeatureBit != 0 && (!acceptedGameSDK(sdk) || floorInt < cloudDatabaseOSFloor) {
 		return nil, buildCompatibilityError("Cloud Data Database requires SDK 0.1.6 and an Arclet OS compatibility floor of at least 0.1.43.")
 	}
-	if fUse&cloudFilesFeatureBit != 0 && (sdk != cloudFilesSDK || floorInt < cloudFilesOSFloor) {
+	if fUse&cloudFilesFeatureBit != 0 && ((sdk != cloudFilesSDK && sdk != runtimeGameSDK) || floorInt < cloudFilesOSFloor) {
 		return nil, buildCompatibilityError("Cloud Data Files requires SDK 0.1.7 and an Arclet OS compatibility floor of at least 0.1.48.")
 	}
 	if mode == 0 || mode&^3 != 0 || aReq != 0 && aReq != 2 && aReq != 4 || bReq&^0xffff != 0 || fReq&^0x7ff != 0 {

@@ -148,7 +148,7 @@ func TestGameSDK013UploadCompatibility(t *testing.T) {
 		{"latest payload", "", 6, 1, 36},
 		{"mismatched ABI", "ABI does not match", 6, 2, 36},
 		{"unverified floor", "compatibility floor is too low", 6, 1, 35},
-		{"unknown game SDK", "Unsupported pinned SDK version", 8, 1, 36},
+		{"unknown game SDK", "Unsupported pinned SDK version", 99, 1, 36},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			b := compatibilityFixture(true, func(b []byte) {
@@ -186,7 +186,7 @@ func TestCloudDatabaseRequiresOwnCompatibilityFloor(t *testing.T) {
 		pin, floor uint16
 		valid      bool
 	}{
-		{3, 43, false}, {6, 36, false}, {6, 42, false}, {6, 43, true}, {6, 44, true},
+		{3, 43, false}, {6, 36, false}, {6, 42, false}, {6, 43, true}, {6, 44, true}, {8, 42, false}, {8, 43, true},
 	} {
 		for _, required := range []bool{false, true} {
 			b := compatibilityFixture(true, func(b []byte) {
@@ -209,6 +209,22 @@ func TestCloudDatabaseRequiresOwnCompatibilityFloor(t *testing.T) {
 			if e != nil || p.compatibility == nil {
 				t.Fatalf("valid candidate: %v", e)
 			}
+		}
+	}
+}
+
+func TestSDK018PackagesKeepFilesAndMatchmakingCompatibility(t *testing.T) {
+	for _, patch := range []uint16{48, 50} {
+		b := compatibilityFixture(true, func(b []byte) {
+			le.PutUint16(b[332:], 8)
+			le.PutUint16(b[338:], patch)
+			le.PutUint16(b[344:], patch)
+			le.PutUint16(b[346:], 0)
+			le.PutUint32(b[56:], le.Uint32(b[56:])|cloudFilesFeatureBit)
+		})
+		p, e := inspectNewBuildUpload("test-game", b)
+		if e != nil || p.compatibility == nil || p.compatibility.SDKVersion != runtimeGameSDK {
+			t.Fatalf("pin=%d runtime SDK refused: %v", patch, e)
 		}
 	}
 }
