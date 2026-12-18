@@ -67,6 +67,23 @@ const reviewAchievementBuild = `SELECT s.id,s.sha512,b.version,f.declarations
   AND NOT EXISTS(SELECT FROM developer_submissions newer WHERE newer.project=s.project
    AND newer.id>s.id AND newer.status='published' AND NOT newer.listing_only)`
 
+// Compare effective content, not draft revisions: saving the same text or
+// toggling unrelated settings must not create another Store publication.
+const achievementPresentationChanged = `EXISTS(
+ SELECT FROM jsonb_to_recordset(%s) AS a(id text,goal int)
+ JOIN developer_achievement_drafts d ON d.project=$1 AND d.code=a.id AND d.goal=a.goal
+ LEFT JOIN developer_achievement_publications p ON p.project=$1 AND p.submission_id=%s
+ LEFT JOIN current_achievement_presentation v ON v.project=p.project AND v.code=a.id
+ WHERE v.code IS NULL OR (v.name_en,v.name_uk,v.description_en,v.description_uk,v.secret,v.icon)
+ IS DISTINCT FROM (d.name_en,d.name_uk,d.description_en,d.description_uk,d.secret,d.icon)
+)`
+
+const achievementPresentationIncomplete = `EXISTS(
+ SELECT FROM jsonb_to_recordset(%s) AS a(id text,goal int)
+ JOIN developer_achievement_drafts d ON d.project=$1 AND d.code=a.id AND d.goal=a.goal
+ WHERE coalesce(octet_length(d.icon),0)=0 OR (btrim(d.description_en)='' AND btrim(d.description_uk)='')
+)`
+
 func achievementPublication(db *sql.DB, readCatalog achievementCatalogReader) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		uid, ok := developerAccount(w, r, db)
@@ -126,6 +143,7 @@ func achievementPublication(db *sql.DB, readCatalog achievementCatalogReader) ht
 				return
 			}
 			var presentation []byte
+			var canPublish, incomplete bool
 			err := db.QueryRowContext(ctx, `WITH latest AS (`+reviewAchievementBuild+`)
  SELECT latest.id,latest.sha512,latest.version,latest.declarations,
     coalesce((SELECT p.revision FROM developer_achievement_publications p WHERE p.project=$1),0),
@@ -133,7 +151,9 @@ func achievementPublication(db *sql.DB, readCatalog achievementCatalogReader) ht
        'name_en',a.name_en,'name_uk',a.name_uk,'description_en',a.description_en,
        'description_uk',a.description_uk,'has_icon',a.icon IS NOT NULL,'secret',a.secret))
        `+published+` WHERE a.project=$1 AND p.submission_id=latest.id),'{}'::jsonb)
- FROM latest`, game).Scan(&id, &digest, &version, &snapshot, &revision, &presentation)
+ , `+fmt.Sprintf(achievementPresentationChanged, "latest.declarations", "latest.id")+`,
+ `+fmt.Sprintf(achievementPresentationIncomplete, "latest.declarations")+`
+ FROM latest`, game).Scan(&id, &digest, &version, &snapshot, &revision, &presentation, &canPublish, &incomplete)
 			if errors.Is(err, sql.ErrNoRows) {
 				http.NotFound(w, r)
 				return
@@ -143,7 +163,7 @@ func achievementPublication(db *sql.DB, readCatalog achievementCatalogReader) ht
 				return
 			}
 			writeAwardDraftJSON(w, map[string]any{"review_id": id, "build_sha512": digest, "version": version,
-				"publication_revision": revision, "declarations": json.RawMessage(snapshot), "presentation": json.RawMessage(presentation)})
+				"publication_revision": revision, "can_publish": canPublish && !incomplete, "needs_presentation": incomplete, "declarations": json.RawMessage(snapshot), "presentation": json.RawMessage(presentation)})
 			return
 		}
 		if r.Header.Get("Content-Type") != "application/json" {
@@ -252,20 +272,43 @@ func achievementPublication(db *sql.DB, readCatalog achievementCatalogReader) ht
 				return
 			}
 		}
+		var incomplete bool
+		err = tx.QueryRowContext(ctx, `SELECT `+fmt.Sprintf(achievementPresentationChanged, "$3::jsonb", "$2")+
+			`, `+fmt.Sprintf(achievementPresentationIncomplete, "$3::jsonb"), game, id, string(snapshot)).Scan(&changed, &incomplete)
+		if err != nil {
+			unavail()
+			return
+		}
+		if !changed {
+			http.Error(w, "No changes to publish", http.StatusConflict)
+			return
+		}
+		if incomplete {
+			http.Error(w, "Add an icon and description to each achievement draft", http.StatusUnprocessableEntity)
+			return
+		}
+		if _, err = tx.ExecContext(ctx, `DELETE FROM developer_published_achievement_presentation a
+            USING developer_achievement_publications p WHERE a.project=$1 AND p.project=a.project AND p.submission_id<>$2`, game, id); err != nil {
+			unavail()
+			return
+		}
 		_, err = tx.ExecContext(ctx, `INSERT INTO developer_achievement_publications VALUES($1,$2,1) ON CONFLICT(project) DO UPDATE
     SET submission_id=excluded.submission_id,revision=developer_achievement_publications.revision+1`, game, id)
 		if err != nil {
 			unavail()
 			return
 		}
-		if _, err = tx.ExecContext(ctx, "DELETE FROM developer_published_achievement_presentation WHERE project=$1", game); err != nil {
-			unavail()
-			return
-		}
-		_, err = tx.ExecContext(ctx, `INSERT INTO developer_published_achievement_presentation
+		_, err = tx.ExecContext(ctx, `INSERT INTO developer_published_achievement_presentation(project,code,goal,name_en,name_uk,description_en,description_uk,secret,icon)
    SELECT $1,a.id,a.goal,coalesce(d.name_en,a.title),coalesce(d.name_uk,''),coalesce(d.description_en,''),coalesce(d.description_uk,''),
     coalesce(d.secret,false),d.icon FROM jsonb_to_recordset($2::jsonb) AS a(id text,goal int,title text)
-    LEFT JOIN developer_achievement_drafts d ON d.project=$1 AND d.code=a.id AND d.goal=a.goal`, game, string(snapshot))
+    LEFT JOIN developer_achievement_drafts d ON d.project=$1 AND d.code=a.id AND d.goal=a.goal
+    ON CONFLICT(project,code) DO UPDATE SET
+     name_en=excluded.name_en,name_uk=excluded.name_uk,description_en=excluded.description_en,
+     description_uk=excluded.description_uk,secret=excluded.secret,icon=excluded.icon
+    WHERE EXISTS(SELECT FROM developer_achievement_drafts d WHERE d.project=$1 AND d.code=excluded.code AND d.goal=excluded.goal)`, game, string(snapshot))
+		if err == nil {
+			err = storeAwardDeviceArt(ctx, tx, game)
+		}
 		if err == nil {
 			_, err = tx.ExecContext(ctx, `INSERT INTO developer_secret_achievement_codes(project,code)
 			 SELECT project,code FROM developer_published_achievement_presentation WHERE project=$1 AND secret

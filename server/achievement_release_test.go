@@ -8,6 +8,7 @@ import (
 	"crypto/sha512"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -202,6 +203,25 @@ func TestAchievementReleasePublisherHTTP(t *testing.T) {
 	view := "/api/v1/id/game-achievements/"
 	route.HandleFunc("GET "+view+"{game}", playerAchievementPresentation(db))
 	route.HandleFunc("GET "+view+"{game}/{code}/icon", playerAchievementPresentation(db))
+	route.Handle("POST /api/v1/id/{op}", identity(db, nil))
+	device := secret(32)
+	txn, e := db.Begin()
+	if e != nil {
+		t.Fatal(e)
+	}
+	var pair result
+	if e = issue(t.Context(), txn, request{Device: device, Slot: 1}, player, &pair); e != nil {
+		txn.Rollback()
+		t.Fatal(e)
+	}
+	if e = txn.Commit(); e != nil {
+		t.Fatal(e)
+	}
+	defer func() {
+		do("DELETE FROM sessions WHERE device=$1", digest(device))
+		do("DELETE FROM profile_links WHERE device=$1", digest(device))
+		do("DELETE FROM consoles WHERE device=$1", digest(device))
+	}()
 	call := func(method, path, token string, body any, code int) *httptest.ResponseRecorder {
 		t.Helper()
 		var b []byte
@@ -246,6 +266,17 @@ func TestAchievementReleasePublisherHTTP(t *testing.T) {
 	intent.DraftRevisions["surprise"] = 2
 	call("POST", path, ownerToken, intent, 200)
 	call("POST", path, ownerToken, intent, 409)
+	noOp := intent
+	noOp.Revision = 1
+	do("UPDATE developer_achievement_drafts SET revision=3 WHERE project=$1 AND code='surprise'", game)
+	noOp.DraftRevisions = map[string]int64{"surprise": 3}
+	if w := call("POST", path, ownerToken, noOp, 409); !strings.Contains(w.Body.String(), "No changes to publish") {
+		t.Fatal(w.Body.String())
+	}
+	if w := call("GET", path, ownerToken, nil, 200); !strings.Contains(w.Body.String(), `"can_publish":false`) {
+		t.Fatal(w.Body.String())
+	}
+
 	adminView := call("GET", path, ownerToken, nil, 200)
 	for _, expected := range []string{"Hidden cave", "description_en", "Spoiler", "has_icon"} {
 		if !strings.Contains(adminView.Body.String(), expected) {
@@ -269,6 +300,20 @@ func TestAchievementReleasePublisherHTTP(t *testing.T) {
 		t.Fatal("wrong progress view", r.Body.String())
 	}
 	call("GET", view+game+"/surprise/icon", playerToken, nil, 404)
+	art := func(kind, token string, slot, want int) result {
+		path := "/api/v1/id/award-art"
+		r := call("POST", path, "", map[string]any{"device": device, "slot": slot, "token": token, "game": game, "code": "surprise", "operation": kind}, want)
+		var out result
+		if err := json.Unmarshal(r.Body.Bytes(), &out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	if x := art("mono", pair.Token, 1, 200); x.Code != "hidden" || x.Value != "" {
+		t.Fatal("locked secret leaked device artwork")
+	}
+	art("mono", pair.Token, 0, 401)
+	art("mono", playerToken, 1, 401)
 	profile := func(want bool) {
 		t.Helper()
 		var raw []byte
@@ -305,6 +350,11 @@ func TestAchievementReleasePublisherHTTP(t *testing.T) {
 	}
 	do("UPDATE achievements SET goal=8,progress=8 WHERE account_id=$1 AND game=$2 AND code='surprise'", player, game)
 	profile(true)
+	for kind, size := range map[string]int{"mono": 64, "color": 1024} {
+		if x := art(kind, pair.Token, 1, 200); x.Code != "visible" || len(x.Value) != size {
+			t.Fatal("wrong compact artwork", kind, len(x.Value))
+		}
+	}
 	r = call("GET", view+game, playerToken, nil, 200)
 	if !strings.Contains(r.Body.String(), "Hidden cave") {
 		t.Fatal(r.Body.String())
@@ -319,8 +369,59 @@ func TestAchievementReleasePublisherHTTP(t *testing.T) {
 	}
 	call("GET", view+game+"/surprise/icon", playerToken, nil, 404)
 	profile(false)
+	if x := art("color", pair.Token, 1, 200); x.Code != "hidden" || x.Value != "" {
+		t.Fatal("baseline-hidden artwork leaked")
+	}
 	// A listing-only review must not retire the same released binary.
 	do(`INSERT INTO developer_submissions(project,listing_only,title,description,title_en,description_en,assets,status)
   VALUES($1,true,'','','','','{}','published')`, game)
 	call("GET", view+game, playerToken, nil, 200)
+	// A fresh binary may not enter Store review with incomplete appearance;
+	// signed reconciliation must use the review snapshot, not later edits.
+	var next int64
+	if err := db.QueryRow(`INSERT INTO developer_submissions(project,sha512,title,description,title_en,description_en,assets,status)
+      VALUES($1,$2,'','','','','{}','approved') RETURNING id`, game, buildHash).Scan(&next); err != nil {
+		t.Fatal(err)
+	}
+	freeze := func() error {
+		tx, err := db.Begin()
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback()
+		if err = freezeAchievementReview(t.Context(), tx, next, game); err != nil {
+			return err
+		}
+		return tx.Commit()
+	}
+	for _, field := range []string{"missing icon", "missing description"} {
+		if field == "missing description" {
+			do(`INSERT INTO developer_achievement_drafts(project,code,name_en,name_uk,description_en,description_uk,secret,goal,icon,revision)
+              VALUES($1,'first','First','Перше','','',false,1,$2,1)`, game, pngFixture(t, 12, 12))
+		} else {
+			do(`INSERT INTO developer_achievement_drafts(project,code,name_en,name_uk,description_en,description_uk,secret,goal,revision)
+              VALUES($1,'first','First','Перше','Description','Опис',false,1,1)`, game)
+		}
+		var gate *achievementReviewIncomplete
+		if err := freeze(); !errors.As(err, &gate) || gate.codes != "first" {
+			t.Fatalf("%s: %v", field, err)
+		}
+		do("DELETE FROM developer_achievement_drafts WHERE project=$1 AND code='first'", game)
+	}
+	do(`INSERT INTO developer_achievement_drafts(project,code,name_en,name_uk,description_en,description_uk,secret,goal,icon,revision)
+     VALUES($1,'first','First','Перше','Frozen description','',false,1,$2,1)`, game, pngFixture(t, 12, 12))
+	if err := freeze(); err != nil {
+		t.Fatal(err)
+	}
+	do("UPDATE developer_achievement_drafts SET description_en='Later draft' WHERE project=$1 AND code='first'", game)
+	if err := markCatalogPublication(t.Context(), db, game, buildHash, next, 0); err != nil {
+		t.Fatal(err)
+	}
+	var desc string
+	var mono, color int
+	if err := db.QueryRow(`SELECT description_en,octet_length(icon_mono),octet_length(icon_color) FROM developer_published_achievement_presentation
+      WHERE project=$1 AND code='first'`, game).Scan(&desc, &mono, &color); err != nil || desc != "Frozen description" || mono != 32 || color != 512 {
+		t.Fatal(desc, mono, color, err)
+	}
+
 }

@@ -4,7 +4,7 @@ import {ModalFrame} from './modal-frame'
 import {formatGameVersion} from './game-version'
 
 type Presentation={name_en:string;name_uk:string;description_en:string;description_uk:string;has_icon:boolean;secret:boolean}
-type Release={review_id:number;build_sha512:string;publication_revision:number;version:number;
+type Release={can_publish:boolean;needs_presentation?:boolean;review_id:number;build_sha512:string;publication_revision:number;version:number;
  declarations:{id:string;goal:number;title:string}[];presentation?:Record<string,Presentation>}
 export function AchievementPublisher({game,drafts,editing,fallback}:{game:string;editing:boolean;
  drafts:{code:string;goal:number;revision:number}[];fallback:string}){
@@ -32,7 +32,7 @@ export function AchievementPublisher({game,drafts,editing,fallback}:{game:string
   }).catch(()=>{if(!ac.signal.aborted)setStatus(t('Could not load the release. Refresh drafts to retry.',
    'Не вдалося отримати реліз. Оновіть чернетки, щоб спробувати ще раз.'))})
   return ()=>ac.abort()
- },[url,reload])
+ },[url,reload,draftRevisions])
  useEffect(()=>{check(false)},[editing])
  if(!release)return <p className="award-draft-publish">{status||fallback}</p>
  const selected=Object.fromEntries(drafts.filter(d=>release.declarations.some(a=>a.id===d.code&&a.goal===d.goal)).map(d=>[d.code,d.revision]))
@@ -43,9 +43,17 @@ export function AchievementPublisher({game,drafts,editing,fallback}:{game:string
     body:JSON.stringify({review_id:release.review_id,build_sha512:release.build_sha512,
       publication_revision:release.publication_revision,draft_revisions:selected})})
    if(!r.ok){
+    if(r.status===422){
+     check(false);retry(n=>n+1)
+     setStatus(t('Add an icon and description before publishing.','Додайте іконку й опис перед публікацією.'));return
+    }
     if(r.status===409){
      check(false)
-     if((await r.text()).includes('different goal')){
+     const detail=await r.text()
+     if(detail.includes('No changes to publish')){
+      retry(n=>n+1);setStatus(t('No changes to publish.','Немає змін для публікації.'));return
+     }
+     if(detail.includes('different goal')){
       setStatus(t('An achievement ID has a different goal. Check the draft or use a new ID for a new goal.',
        'Ціль досягнення відрізняється. Перевірте чернетку або задайте новий ID для нової цілі.'));return
      }
@@ -54,7 +62,7 @@ export function AchievementPublisher({game,drafts,editing,fallback}:{game:string
     throw Error()
    }
    const next=await r.json()
-   setRelease({...release,publication_revision:next.publication_revision})
+   setRelease({...release,publication_revision:next.publication_revision,can_publish:false})
    check(false);setPublished(true);retry(n=>n+1)
   }catch{setStatus(t('Could not verify or publish the presentation.','Не вдалося перевірити або опублікувати оформлення.'))}
   finally{lock(false)}
@@ -64,9 +72,11 @@ export function AchievementPublisher({game,drafts,editing,fallback}:{game:string
    <div className="award-store-head">
     <div><h4 id={titleId+'-store'}>{t('Achievements in Store','Досягнення у Store')}</h4>
      <small>Store v{formatGameVersion(release.version)} · {t('Review','Рев’ю')} #{release.review_id} · {release.declarations.length} {t('in build','у збірці')} · {Object.keys(selected).length} {t('matching drafts','відповідних чернеток')}</small></div>
-    <button className="dev-secondary" disabled={editing} data-success={published||undefined} aria-live="polite"
+    <button className="dev-secondary" disabled={editing||!release.can_publish} data-success={published||undefined} aria-live="polite"
      onClick={()=>{setStatus('');check(true)}}>
-     {published?t('✓ Presentation published','✓ Оформлення опубліковано'):t('Review publication','Перевірити публікацію')}
+     {published?t('✓ Presentation published','✓ Оформлення опубліковано'):release.can_publish?
+      t('Review appearance changes','Переглянути зміни оформлення'):release.needs_presentation?
+      t('Icon and description required','Потрібні іконка й опис'):t('No changes to publish','Немає змін для публікації')}
     </button>
    </div>
    {release.declarations.length>0?<><div className="award-draft-options award-store-sizes" role="group" aria-label={t('Icon size','Розмір іконок')}>
@@ -76,7 +86,7 @@ export function AchievementPublisher({game,drafts,editing,fallback}:{game:string
     {release.declarations.map(a=>{
      const p=release.presentation?.[a.id]
      const name=(language==='uk'?p?.name_uk:undefined)||p?.name_en||a.title
-     const description=(language==='uk'?p?.description_uk:undefined)||p?.description_en
+     const description=(language==='uk'?p?.description_uk:p?.description_en)||p?.description_en||p?.description_uk
      return <li key={a.id}>
       <span className="award-icon" aria-hidden="true">{p?.has_icon?
         <img loading="lazy" decoding="async" alt="" src={url+'/'+encodeURIComponent(a.id)+'/icon?r='+release.publication_revision}/>:p?.secret?'◈':'✦'}</span>
@@ -89,12 +99,12 @@ export function AchievementPublisher({game,drafts,editing,fallback}:{game:string
    </ul></>:<small>{t('No achievements declared in this build.','У цій збірці досягнення не задекларовано.')}</small>}
   </div>
   {status&&<p role="alert">{status}</p>}
-  <ModalFrame open={review&&!editing} className="award-dialog" labelledBy={titleId} blockDismiss={pending} onDismiss={()=>check(false)}>
+  <ModalFrame open={review&&!editing&&release.can_publish} className="award-dialog" labelledBy={titleId} blockDismiss={pending} onDismiss={()=>check(false)}>
    {close=><>
     <h3 id={titleId}>{t('Publish the presentation?','Опублікувати оформлення?')}</h3>
     <small>Store v{formatGameVersion(release.version)} · #{release.review_id} · <code>{release.build_sha512.slice(0,12)}</code></small>
-    <p>{t('IDs without a draft use the public title from the build. Other drafts stay private. Player progress does not change.',
-      'Для ID без чернетки лишиться назва зі збірки. Інші чернетки приватні. Прогрес гравців не зміниться.')}</p>
+    <p>{t('Only appearance changes for achievements in this Store build will be published. This does not submit a new build or change player progress.',
+      'Опублікуються лише зміни оформлення досягнень із цієї збірки Store. Нову збірку не буде подано, а прогрес гравців не зміниться.')}</p>
     <div className="award-draft-options">
       <button className="dev-secondary" type="button" disabled={pending} onClick={close} data-dialog-focus>{t('Cancel','Скасувати')}</button>
       <button type="button" disabled={pending} onClick={()=>void publish(release)}>{t('Publish presentation','Опублікувати оформлення')}</button>

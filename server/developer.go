@@ -300,6 +300,10 @@ func developerProject(ctx context.Context, tx *sql.Tx, uid int64, in request, ou
 			in.Game, uid, in.Code); err != nil {
 			return err
 		}
+		var owned bool
+		if err := tx.QueryRowContext(ctx, `SELECT true FROM developer_projects WHERE game=$1 AND owner_id=$2 FOR UPDATE`, in.Game, uid).Scan(&owned); err != nil {
+			return err
+		}
 		var id int64
 		err = tx.QueryRowContext(ctx, `INSERT INTO developer_submissions(project,sha512,title,description,title_en,description_en,assets,genre)
 		 SELECT p.game,b.sha512,p.title,p.description,p.title_en,p.description_en,p.assets,p.genre
@@ -313,6 +317,10 @@ func developerProject(ctx context.Context, tx *sql.Tx, uid int64, in request, ou
 		if err == sql.ErrNoRows {
 			return errConflict
 		}
+		if err == nil {
+			err = freezeAchievementReview(ctx, tx, id, in.Game)
+		}
+
 	case "submitListing":
 		// Freeze the saved draft, not a local form or a later SDK edit.
 		var id int64
@@ -363,6 +371,9 @@ func developerProject(ctx context.Context, tx *sql.Tx, uid int64, in request, ou
 		if err := requireCurrentBuildSDK(ctx, tx, `SELECT b.compatibility->>'sdk_version' FROM developer_submissions s
 		 JOIN developer_builds b ON b.project=s.project AND b.sha512=s.sha512
 		 WHERE s.id=$1 AND NOT s.listing_only AND s.status IN ('review','approved')`, in.Job); err != nil {
+			return err
+		}
+		if err := checkAchievementReview(ctx, tx, in.Job); err != nil {
 			return err
 		}
 		err = tx.QueryRowContext(ctx, `UPDATE developer_submissions SET status='approved',reviewer_id=$2,

@@ -253,7 +253,7 @@ func action(ctx context.Context, tx *sql.Tx, op string, in request, out *result)
 			return errDenied
 		}
 		return issue(ctx, tx, in, uid, out)
-	case "developer", "usage", "store-analytics", "store-analytics-overview", "profile-activity", "me", "approve", "logout", "devices", "console-name", "enqueue", "accept", "reject", "cancel", "sync", "pending", "import", "package", "social", "links", "detach", "lobby":
+	case "developer", "usage", "store-analytics", "store-analytics-overview", "profile-activity", "me", "approve", "logout", "devices", "console-name", "enqueue", "accept", "reject", "cancel", "sync", "pending", "import", "package", "social", "links", "detach", "lobby", "award-art":
 		if op == "links" && in.Device != "" {
 			var linked bool
 			if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT FROM profile_links WHERE device=$1 AND slot=$2)", digest(in.Device), in.Slot).Scan(&linked); err != nil || !linked {
@@ -278,6 +278,12 @@ func action(ctx context.Context, tx *sql.Tx, op string, in request, out *result)
 			}
 		} else if in.Device != "" {
 			return errDenied
+		}
+		if op == "award-art" {
+			if !slot.Valid || in.Device == "" {
+				return errDenied
+			}
+			return deviceAwardArt(ctx, tx, uid, in, out)
 		}
 		if op == "profile-activity" {
 			if slot.Valid || in.Nick != "" {
@@ -477,6 +483,9 @@ func identity(db *sql.DB, matches *hub, cloudRPC ...func(context.Context, reques
 			}
 		} else {
 			limit := int64(16 << 10)
+			if op == "award-art" {
+				limit = 512
+			}
 			if op == "lobby" {
 				limit = 28 << 10
 			}
@@ -562,10 +571,11 @@ func identity(db *sql.DB, matches *hub, cloudRPC ...func(context.Context, reques
 		}
 		if err != nil {
 			var pg *pq.Error
+			var awardGate *achievementReviewIncomplete
 			switch {
 			case errors.Is(err, errJavaMediaCapacity), errors.Is(err, errTesterCapacity), errors.Is(err, errTesterInvite), errors.Is(err, errTestInviteLimit), errors.Is(err, errTestBuildSigning):
 				fail(409, err.Error())
-			case errors.Is(err, currentGameSDKRequired):
+			case errors.Is(err, currentGameSDKRequired), errors.Is(err, errAchievementReviewManifest), errors.Is(err, errAchievementReviewGoal), errors.As(err, &awardGate):
 				fail(422, err.Error())
 			case errors.Is(err, errPublishUnavailable):
 				fail(503, "GitHub Store publishing is not configured")

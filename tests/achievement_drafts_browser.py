@@ -63,7 +63,8 @@ with sync_playwright() as pw:
                                                'description_uk':'Це опис зі збірки Store.',
                                                'has_icon':True}} if mode.get('published_art') else {}
                 return r.fulfill(json=dict(review_id=55,build_sha512='a'*128,version=257,
-                                           publication_revision=0,declarations=definitions,presentation=presentation))
+                                           publication_revision=0,declarations=definitions,presentation=presentation,
+                                           can_publish=not mode.get('sdk_empty') and not publications))
             if u.endswith('/developer/achievement-drafts/'+game):
                 if r.request.method=='POST':
                     d=r.request.post_data_json
@@ -139,22 +140,22 @@ with sync_playwright() as pw:
         button('Cancel','Скасувати').click()
         mode['published_build']=True
         p.reload()
-        expect(button('Review publication','Перевірити публікацію')).to_be_visible()
+        expect(button('Review appearance changes','Переглянути зміни оформлення')).to_be_visible()
         if output := os.getenv('AWARDS_SCREENSHOTS'):
             p.screenshot(path=Path(output)/f'achievements-{lang}-{width}.png',full_page=True)
-        button('Review publication','Перевірити публікацію').click()
+        button('Review appearance changes','Переглянути зміни оформлення').click()
         assert not publications
         expect(area.get_by_role('dialog')).to_be_visible()
         p.keyboard.press('Escape')
         expect(area.get_by_role('dialog')).to_be_hidden()
         assert not publications
-        button('Review publication','Перевірити публікацію').click()
+        button('Review appearance changes','Переглянути зміни оформлення').click()
         mode['wrong_goal']=True
         button('Publish presentation','Опублікувати оформлення').click()
         expect(area).to_contain_text(word('different goal','Ціль досягнення відрізняється'))
         assert not publications
         mode['wrong_goal']=False
-        button('Review publication','Перевірити публікацію').click()
+        button('Review appearance changes','Переглянути зміни оформлення').click()
         button('Publish presentation','Опублікувати оформлення').click()
         expect(area).to_contain_text(word('Presentation published','Оформлення опубліковано'))
         assert len(publications)==1
@@ -179,7 +180,7 @@ with sync_playwright() as pw:
         mode['sdk_error']=True
         p.reload()
         expect(release.locator('li')).to_have_count(2)
-        expect(button('Review publication','Перевірити публікацію')).to_be_disabled()
+        expect(button('No changes to publish','Немає змін для публікації')).to_be_disabled()
         assert len(publications)==1
         assert not errors, errors
         p.close()
