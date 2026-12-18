@@ -1,9 +1,10 @@
+import {ServicesMenu,ServiceDocs,type ServicePage} from './services-menu'
 import {RuntimeInstances} from './runtime-instances'
 import {MatchQueue,type QueueView} from './match-queue'
 import {CloudData} from './cloud-data'
 import {DeveloperAchievements} from './developer-achievements'
 import {formatGameVersion as version} from './game-version'
-import {guides,useServiceDraft,ServiceHeader,type Key} from './service-settings'
+import {guides,useServiceDraft,ServiceHeader} from './service-settings'
 import {useEffect,useState} from 'react'
 import {t,language} from './language'
 import './live-services.css'
@@ -187,10 +188,10 @@ export function Services({nick,game,owner}:{nick:string;game:string;owner:boolea
   const runtimeView=owner?runtimeTab:'diagnostics'
   const u=last?.data,s=u?.Services,rooms=u?.Rooms||[],collections=s?.collections||[]
   const settings=useServiceDraft(nick,game,owner)
-  const tabs=Object.keys(guides) as Key[]
-  const storage=owner&&page==='cloud-storage'
-  const cloud=owner&&(page==='cloud-data'||storage)
-  const active=tabs.find(id=>id===page)||'matches'
+  const visiblePage:ServicePage=page==='runtime'||page==='awards'||owner&&(page==='cloud-data'||page==='cloud-storage')?page:'matches'
+  const storage=visiblePage==='cloud-storage'
+  const cloud=visiblePage==='cloud-data'||storage
+  const active=cloud?'matches':visiblePage
   // Runtime state only: never mix Cloud Data, platform backups or game records.
   const shared=collections.filter(c=>c.kind==='shared')
   const emptyDiagnostics=!!u&&!!s&&s.releases!==undefined&&!s.releases?.length&&!s.versions?.length&&!shared.length&&
@@ -201,19 +202,13 @@ export function Services({nick,game,owner}:{nick:string;game:string;owner:boolea
     return ()=>window.removeEventListener('hashchange',change)
   },[])
   const live=!cloud&&(active==='matches'||active==='runtime')
-  return <div className={'dev-panel services'+(live?' svc-workbench':'')}>
+  return <div className={'dev-panel services svc-workbench'+(live?' svc-operational':'')}>
     <header className="dev-heading"><h2>{t('Services','Сервіси')}</h2>
       {u&&<small className="env">{u.Environment}</small>}
-      {active==='runtime'&&<a className="svc-runtime-docs" href={t(
-        'https://ostapyrih.github.io/Arclet-Docs/matchmaking/#runtime-instances',
-        'https://ostapyrih.github.io/Arclet-Docs/uk/matchmaking/#runtime-інстанси')}>{t('Docs','Документація')}</a>}
+      <ServiceDocs page={visiblePage}/>
     </header>
     <div className="svc-layout">
-      <nav aria-label={t('Game services','Сервіси гри')}>{tabs.map(id=>
-        <a key={id} href={'#'+id} aria-current={!cloud&&active===id?'page':undefined}
-          data-pending={owner&&id==='awards'&&settings.changed.includes(id)||undefined}>{guides[id][0]}</a>)}
-        {owner&&<><a href="#cloud-data" aria-current={cloud&&!storage?'page':undefined}>Cloud Database</a><a href="#cloud-storage" aria-current={storage?'page':undefined}>Cloud Storage</a></>}
-      </nav>
+      <ServicesMenu page={visiblePage} owner={owner} awardsPending={settings.changed.includes('awards')}/>
       {cloud?<CloudData key={game+':'+page} storage={storage} game={game} environment={u?.Environment} failed={failed} retry={retry}/>:active==='awards'&&owner?<DeveloperAchievements key={game} game={game} settings={settings} unlocks={s?.achievements} refreshUsage={retry}/>:<div className="svc-data">
       <header className="svc-live-header">
         <div><h3>{guides[active][0]}</h3>

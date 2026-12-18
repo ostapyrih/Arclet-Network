@@ -1,3 +1,4 @@
+import {Dropdown} from './dropdown'
 import {useEffect,useRef,useState} from 'react'
 import {formatGameVersion} from './game-version'
 import {t} from './language'
@@ -140,12 +141,12 @@ function PrimaryRealm({game,realm,kind,selectRealm}:{game:string;realm:Realm;kin
     <StorageTitle kind={kind} enabled={data?.enabled} busy={busy} refreshing={refreshing} realm={realm} refresh={()=>void send('status',undefined,true)} access={()=>{if(data)void send(data.enabled?'disable':'enable')}}/>
     {error&&!create&&<p role="alert">{error}</p>}
     <div className="cd-file-toolbar">
-      <label>{t('Environment','Середовище')}<select id="cd-files-environment" value={realm} onChange={e=>{
-        const next=e.currentTarget.value
-        if(next==='development'||next==='testers'||next==='production'){selectRealm?.(next);requestAnimationFrame(()=>document.getElementById('cd-files-environment')?.focus({preventScroll:true}))}
-      }}>
-        {(['development','testers','production'] as const).map(env=><option key={env} value={env}>{realmLabel(env)}</option>)}
-      </select></label>
+      <div className="svc-select-field"><span>{t('Environment','Середовище')}</span>
+        <Dropdown id="cd-files-environment" label={t('Environment','Середовище')} value={realm} onChange={next=>{
+          if(next==='development'||next==='testers'||next==='production'){
+            selectRealm?.(next);requestAnimationFrame(()=>document.getElementById('cd-files-environment')?.focus({preventScroll:true}))
+          }
+        }} options={(['development','testers','production'] as const).map(env=>({value:env,label:realmLabel(env)}))}/></div>
     </div>
     {message&&!create&&<p className="cd-storage-feedback" role="status">{message}</p>}
     {data&&<>

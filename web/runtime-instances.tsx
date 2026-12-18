@@ -1,3 +1,4 @@
+import {Dropdown} from './dropdown'
 import {useEffect,useState} from 'react'
 import {t,language} from './language'
 import {formatGameVersion} from './game-version'
@@ -101,10 +102,10 @@ export function RuntimeInstances({game,releases,view,selectView,revision}:{game:
       <fieldset disabled={busy}>
         <label>{t('Template','Шаблон')} <input value={editing.template} maxLength={24} pattern="[A-Za-z0-9_\-]+" required readOnly={!create}
           onChange={e=>edit({...editing,template:e.currentTarget.value})}/></label>
-        <label>{t('Build','Збірка')} <select value={editing.version}
-          onChange={e=>{const version=Number(e.currentTarget.value);const r=available.find(r=>r.version===version);edit({...editing,version,seats:r?.capacity||1})}}>
-          {available.map(r=><option key={r.version} value={r.version}>v{formatGameVersion(r.version)}</option>)}
-        </select></label>
+        <div className="svc-select-field"><span>{t('Build','Збірка')}</span>
+          <Dropdown label={t('Build','Збірка')} value={String(editing.version)} disabled={busy}
+            onChange={value=>{const build=available.find(r=>String(r.version)===value);if(build)edit({...editing,version:build.version,seats:build.capacity})}}
+            options={available.map(r=>({value:String(r.version),label:'v'+formatGameVersion(r.version)}))}/></div>
         {([['seats',t('Seats','Місць'),1,available.find(r=>r.version===editing.version)?.capacity||32],
           ['limit',t('Active instance limit','Ліміт активних інстансів'),1,4],
           ['idleSeconds',t('Sleep after (seconds)','Сон після (секунд)'),60,3600]] as const).map(([field,title,min,max])=>
@@ -122,17 +123,19 @@ export function RuntimeInstances({game,releases,view,selectView,revision}:{game:
       e.preventDefault();if(await change({action:'start',template:selectedTemplate.template,key})){name('');showStart(false)}
     }}>
       <fieldset disabled={busy||!data.workerReady}>
-        <label>{t('Template','Шаблон')} <select value={selectedTemplate.template} onChange={e=>pick(e.currentTarget.value)}>
-          {data.templates.map(s=><option key={s.template} value={s.template}>{s.template}</option>)}
-        </select></label>
+        <div className="svc-select-field"><span>{t('Template','Шаблон')}</span>
+          <Dropdown label={t('Template','Шаблон')} value={selectedTemplate.template} disabled={busy||!data.workerReady} onChange={pick}
+            options={data.templates.map(s=>({value:s.template,label:s.template}))}/></div>
         <label>{t('Instance key','Ключ інстансу')} <input autoFocus value={key} required maxLength={64} onChange={e=>name(e.currentTarget.value)}/></label>
         <button type="submit" className="dev-secondary">{t('Start server','Запустити сервер')}</button>
         <button type="button" className="dev-secondary" onClick={()=>showStart(false)}>{t('Cancel','Скасувати')}</button>
       </fieldset>
     </form>}
     {view==='servers'&&data&&<>
-      {data.templates.length>1&&<label>{t('Filter by template','Фільтр за шаблоном')} <select value={filter} onChange={e=>{filterBy(e.currentTarget.value);open(undefined);showEvents(undefined)}}>
-        <option value="">{t('All templates','Усі шаблони')}</option>{data.templates.map(s=><option key={s.template}>{s.template}</option>)}</select></label>}
+      {data.templates.length>1&&<div className="svc-select-field svc-template-filter"><span>{t('Filter by template','Фільтр за шаблоном')}</span>
+        <Dropdown label={t('Filter by template','Фільтр за шаблоном')} value={filter}
+          onChange={value=>{filterBy(value);open(undefined);showEvents(undefined)}}
+          options={[{value:'',label:t('All templates','Усі шаблони')},...data.templates.map(s=>({value:s.template,label:s.template}))]}/></div>}
       {!rows.length&&<div className="svc-section svc-empty"><h3>{t('No servers','Немає серверів')}</h3>
         {!data.templates.length?<><p>{t('Create a template from a registered WASM build first.','Спочатку створи шаблон із зареєстрованою WASM-збіркою.')}</p>
           <button type="button" onClick={()=>selectView('templates')}>{t('Open templates','До шаблонів')}</button></>:

@@ -49,9 +49,6 @@
 .cd-root .cd-file-actions .cd-danger{color:#ffb5a7}
 
 .cd-root .cd-file-toolbar{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:6px 12px;padding:0 0 9px;border-bottom:1px solid #333b49}
-.cd-root .cd-file-toolbar label{display:flex;align-items:center;gap:8px;color:#b9c5d5;font-size:12px}
-.cd-file-toolbar select{color:#eef2f8;background:#212936;border:1px solid #414c5b;border-radius:8px;font:650 13px system-ui;min-height:36px;padding:5px 8px;cursor:pointer}
-.cd-file-toolbar select:focus-visible{outline:2px solid #bcfa75;outline-offset:3px}
 .cd-file-access{display:flex;align-items:center;flex-wrap:wrap;gap:4px}
 .cd-fileworkspace .cd-card{margin-top:10px}
 .cd-root .cd-collection-count{font:500 11px/1.5 ui-monospace,monospace;color:#a9b5c6;white-space:nowrap}
@@ -108,7 +105,7 @@
 .cd-db-field-head,.cd-db-field{display:grid;grid-template-columns:minmax(0,1.05fr) minmax(74px,.8fr) minmax(0,1.4fr) 27px;align-items:start;gap:5px}
 .cd-db-field-head{color:#aab8ca;font-size:11px;margin:7px 0 4px}
 .cd-db-field{margin:0 0 5px}
-.cd-root .cd-db-field input,.cd-root .cd-db-field select,.cd-root .cd-db-value textarea,.cd-root .cd-db-doc-key input{width:100%;min-width:0;background:#101319;color:#f4f6fb;border:1px solid #3b4658;border-radius:6px;height:31px;min-height:31px;padding:4px 6px;margin:0;font:12px/1.35 ui-monospace,monospace}
+.cd-root .cd-db-field input,.cd-root .cd-db-value textarea,.cd-root .cd-db-doc-key input{width:100%;min-width:0;background:#101319;color:#f4f6fb;border:1px solid #3b4658;border-radius:6px;height:31px;min-height:31px;padding:4px 6px;margin:0;font:12px/1.35 ui-monospace,monospace}
 .cd-root .cd-db-value textarea{display:block;resize:vertical}
 .cd-root .cd-db-doc-key input{margin-top:4px;max-width:245px}
 .cd-db-index,.cd-db-null{font:12px/31px ui-monospace,monospace;color:#aab8ca}
@@ -126,3 +123,6 @@
  .cd-db-field>.cd-db-remove,.cd-db-field:has(>.cd-db-value>.cd-db-children)>.cd-db-remove{grid-row:1;grid-column:3}
  .cd-db-field:has(>.cd-db-value>.cd-db-children)>.cd-db-value>.cd-db-expand{grid-column:1/3;grid-row:2}
 }
+
+.cd-root .cd-db-field .arc-dropdown{min-width:0;min-height:31px;padding:4px 6px;gap:4px;font-size:12px}
+.cd-root .cd-db-field .arc-dropdown svg{width:14px;height:14px}

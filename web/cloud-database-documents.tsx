@@ -1,3 +1,4 @@
+import {Dropdown} from './dropdown'
 import {useEffect,useRef,useState} from 'react'
 import {t} from './language'
 import {ModalFrame} from './modal-frame'
@@ -32,7 +33,8 @@ function ValueCell({value,change,disabled,depth}:{value:Value;change:(v:Value)=>
  switch(value.kind){
  case 'string':return <textarea rows={1} aria-label={label} disabled={disabled} value={value.text} onChange={e=>change({kind:'string',text:e.target.value})}/>
  case 'number':return <input aria-label={label} inputMode="decimal" spellCheck={false} disabled={disabled} value={value.text} onChange={e=>change({kind:'number',text:e.target.value})}/>
- case 'boolean':return <select aria-label={label} disabled={disabled} value={String(value.value)} onChange={e=>change({kind:'boolean',value:e.target.value==='true'})}><option>true</option><option>false</option></select>
+ case 'boolean':return <Dropdown label={label} disabled={disabled} value={String(value.value)}
+  onChange={value=>change({kind:'boolean',value:value==='true'})} options={[{value:'true',label:'true'},{value:'false',label:'false'}]}/>
  case 'null':return <span className="cd-db-null">null</span>
  case 'object':
  case 'array':
@@ -49,9 +51,8 @@ function Fields({rows,change,disabled,array=false,depth=0}:{rows:Field[];change:
   {rows.length>0&&<div className="cd-db-field-head" aria-hidden="true"><span>{array?t('Index','Індекс'):t('Field','Поле')}</span><span>{t('Type','Тип')}</span><span>{t('Value','Значення')}</span></div>}
   {rows.map((row,i)=><div className="cd-db-field" key={row.id}>
    {array?<span className="cd-db-index">{i}</span>:<input aria-label={t('Field key','Ключ поля')} placeholder={t('Field key','Ключ поля')} value={row.key} disabled={disabled} onChange={e=>replace(row.id,{key:e.target.value})}/>}
-   <select aria-label={t('Field type','Тип поля')} value={row.value.kind} disabled={disabled} onChange={e=>replace(row.id,{value:emptyValue(e.target.value as FieldKind)})}>
-    {kinds().map(([value,label])=><option key={value} value={value}>{label}</option>)}
-   </select>
+   <Dropdown label={t('Field type','Тип поля')} value={row.value.kind} disabled={disabled}
+     onChange={value=>replace(row.id,{value:emptyValue(value as FieldKind)})} options={kinds().map(([value,label])=>({value,label}))}/>
    <div className="cd-db-value"><ValueCell key={row.value.kind} value={row.value} disabled={disabled} depth={depth} change={value=>replace(row.id,{value})}/></div>
    <button type="button" className="dev-secondary cd-db-remove" aria-label={array?t('Remove array item','Прибрати елемент масиву'):t('Remove field','Прибрати поле')} disabled={disabled} onClick={()=>change(rows.filter(x=>x.id!==row.id))}>×</button>
   </div>)}

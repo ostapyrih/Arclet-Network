@@ -5,10 +5,10 @@ import {language} from './language'
 type Option={value:string; label:string; lang?:string}
 type Props={
  label:string; value:string; options:Option[]; onChange:(value:string)=>void
- disabled?:boolean; required?:boolean; className?:string; align?:'start'|'end'
+ id?:string; disabled?:boolean; required?:boolean; className?:string; align?:'start'|'end'
 }
 
-export function Dropdown({label,value,options,onChange,disabled,required,className='',align='start'}:Props){
+export function Dropdown({label,value,options,onChange,disabled,required,className='',align='start',id:triggerId}:Props){
  const id=useId()
  const trigger=useRef<HTMLButtonElement>(null)
  const menu=useRef<HTMLDivElement>(null)
@@ -112,7 +112,7 @@ export function Dropdown({label,value,options,onChange,disabled,required,classNa
  }
 
  return <>
-  <button ref={trigger} type="button" className={`arc-dropdown ${className}`} role="combobox"
+  <button id={triggerId} ref={trigger} type="button" className={`arc-dropdown ${className}`} role="combobox"
    aria-label={label} aria-required={required||undefined} aria-haspopup="listbox" aria-expanded={open} aria-controls={open?id:undefined}
    aria-activedescendant={open?optionId(index):undefined}
    disabled={inactive} onBlur={close} onClick={()=>open?close():setActive(selected)} onKeyDown={onKey}>

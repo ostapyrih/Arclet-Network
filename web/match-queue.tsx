@@ -1,3 +1,4 @@
+import {Dropdown} from './dropdown'
 import {useEffect,useState} from 'react'
 import {t,language} from './language'
 import {formatGameVersion} from './game-version'
@@ -15,9 +16,10 @@ export function MatchQueue({game,versions,queues,refresh,owner}:{owner:boolean;g
     {!v?<section className="svc-section svc-empty"><h3>{t('No eligible builds','Немає сумісних збірок')}</h3>
       <p>{t('Register a signed Sessions build with at least two seats and Relay or a registered WASM module.','Зареєструй підписану збірку Sessions принаймні на двох гравців із Relay або зареєстрованим WASM-модулем.')}</p>
       {owner&&<a href="?view=builds#service-test-builds">{t('Open builds','Відкрити збірки')}</a>}</section>:<>
-      {eligible.length>1?<label className="svc-queue-build">{t('Build','Збірка')} <select value={v.version} onChange={e=>pick(Number(e.currentTarget.value))}>
-        {eligible.map(v=><option key={v.version} value={v.version}>{buildLabel(v)}</option>)}
-      </select></label>:<div className="svc-queue-build">{t('Build','Збірка')} <span className="svc-build-pill">{buildLabel(v)}</span></div>}
+      <div className="svc-queue-build">{t('Build','Збірка')} {eligible.length>1?
+        <Dropdown label={t('Build','Збірка')} value={String(v.version)} onChange={value=>pick(Number(value))}
+          options={eligible.map(v=>({value:String(v.version),label:buildLabel(v)}))}/>:
+        <span className="svc-build-pill">{buildLabel(v)}</span>}</div>
       <QueueCard key={v.version} game={game} version={v.version} q={q} refresh={refresh} owner={owner}/>
     </>}
   </div>

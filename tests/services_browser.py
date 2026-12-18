@@ -1,5 +1,6 @@
 """Run after (cd web && npm run build); intercept every request, including catalog."""
 import os
+import re
 from pathlib import Path
 from catalog_browser_fixture import use_v1_catalog
 from playwright.sync_api import expect, sync_playwright
@@ -22,9 +23,9 @@ samples = [
     dict(version=0x10002, kind='sessions', stage='unregistered', registered=False, published=False,
          wasm=True, wasm_registered=False, rpc=None, capacity=4, player_create=False, relay=True, can_save=False),
 ]
-mode = dict(usage='fail', queue_write=204, write=200, reads=0, nick='Sample', environment='Production')
+mode = dict(usage='fail', queue_write=204, write=200, reads=0, nick='Sample', environment='Production', worker_ready=True)
 held, writes, errors, probes, queue_writes = [], [], [], [], []
-queues = []
+queues, cloud_calls = [], []
 runtime_templates, runtime_servers, runtime_calls = [], [], []
 
 
@@ -35,10 +36,32 @@ def route(r):
         return r.fulfill(path=web/'index.html')
     if u in (base+'/id/app.js', base+'/id/app.css'):
         return r.fulfill(path=web/'dist'/u.split('/')[-1])
-    assert not u.endswith('/id/cloud-data-console'), 'Production attempted a Development request'
+    if u.endswith('/id/cloud-data-console'):
+        assert mode['environment']=='Development'
+        return r.fulfill(json=dict(game=game,environment='development',builds=[],collections=[],collectionLimit=8))
     if '/api/v1/developer/cloud-data/' in u:
-        assert r.request.post_data_json==dict(environment='testers',action='status')
-        return r.fulfill(status=404,json={'error':'disabled'})
+        body=r.request.post_data_json
+        env, action=body['environment'],body['action']
+        assert env in ('testers','production','development')
+        cloud_calls.append(body)
+        if action=='status':
+            kind=body.get('kind','database')
+            return r.fulfill(json=dict(game=game,environment=env,kind=kind,enabled=True,collectionLimit=8,
+                collections=[dict(name='inventory',items=1,itemLimit=64,bytes=64,shared=False,rulesRevision=0)]))
+        if action=='list':
+            files=[] if r.request.headers.get('arclet-console-files')=='1' else [dict(key='loadout',size=11,revision='1')]
+            return r.fulfill(json=dict(files=files))
+        if action=='download':
+            assert body['key']=='loadout'
+            return r.fulfill(json=dict(documentText='{"flag":true}',revision='1'))
+        if action=='upload':
+            assert body['document']=={'flag':False}
+            return r.fulfill(json=dict(revision='2'))
+        assert False, body
+    if u.endswith('/developer/achievement-drafts/'+game):
+        return r.fulfill(json=dict(declarations=[dict(id='arrival',title='First arrival',goal=1)],drafts=[]))
+    if u.endswith('/developer/achievement-publication/'+game):
+        return r.fulfill(status=404)
     if u.endswith('/id/me'):
         return r.fulfill(json={'nick':mode['nick']})
     if u.endswith('/id/developer'):
@@ -55,10 +78,10 @@ def route(r):
         body=r.request.post_data_json
         action=body['action']
         if action=='list':
-            return r.fulfill(json=dict(workerReady=True,environment=mode['environment'],templates=runtime_templates,instances=runtime_servers))
+            return r.fulfill(json=dict(workerReady=mode['worker_ready'],environment=mode['environment'],templates=runtime_templates,instances=runtime_servers))
         runtime_calls.append(body)
         if action=='configure':
-            runtime_templates[:]=[body['spec']]
+            runtime_templates[:]=[t for t in runtime_templates if t['template']!=body['spec']['template']]+[body['spec']]
         if action=='start':
             runtime_servers[:]=[dict(id=13,key=body['key'],template=body['template'],version=0x10001,
                                     desired='running',state='ready',generation=1,players=0,seats=4,cpuMillis=2)]
@@ -185,17 +208,28 @@ with sync_playwright() as pw:
     # build is no longer eligible to create a fresh queue.
     samples[2]['queue_eligible']=True
     refresh.click()
-    picker=svc.locator('.svc-queue-build select')
-    expect(picker.locator('option')).to_have_count(2)
-    picker.select_option(str(0x10002))
+    picker=svc.get_by_role('combobox',name='Build',exact=True)
+    expect(picker).to_be_visible()
+    picker.focus()
+    picker.press('Enter')
+    expect(p.get_by_role('listbox',name='Build').get_by_role('option')).to_have_count(2)
+    picker.press('Escape')
+    expect(picker).to_be_focused()
+    expect(picker).to_have_attribute('aria-expanded','false')
+    picker.press('Enter')
+    picker.press('ArrowDown')
+    picker.press('Enter')
+    expect(picker).to_contain_text('1.0.2')
+    expect(picker).to_be_focused()
     wait_for=p.expect_response('**/api/v1/id/usage')
     with wait_for:
         queue.check()
     samples[2]['queue_eligible']=False
     refresh.click()
-    expect(picker).to_have_value(str(0x10002))
+    expect(picker).to_contain_text('1.0.2')
     expect(queue).to_be_checked()
-    picker.select_option(str(0x10001))
+    picker.click()
+    p.get_by_role('listbox',name='Build').get_by_role('option',name='1.0.1',exact=False).click()
     expect(queue).not_to_be_checked()
     tab('runtime')
     servers=svc.get_by_role('region',name='Servers')
@@ -273,29 +307,87 @@ with sync_playwright() as pw:
     expect(svc.get_by_role('heading',name='No eligible builds')).to_be_visible()
     expect(svc.get_by_role('link',name='Open builds')).to_have_attribute('href','?view=builds#service-test-builds')
     samples[:]=saved_samples
+    docs={
+        'matches':('matchmaking/#automatic-matchmaking','uk/matchmaking/#автоматичний-підбір'),
+        'runtime':('matchmaking/#runtime-instances','uk/matchmaking/#runtime-інстанси'),
+        'awards':('sdk-api/#online-and-local-boundaries','uk/sdk-api/#межі-мережі-й-локальних-функцій'),
+        'cloud-data':('cloud-database/','uk/cloud-database/'),
+        'cloud-storage':('cloud-files/','uk/cloud-files/'),
+    }
     for locale in ('en','uk'):
-        mode['environment']='Development' if locale=='uk' else 'Production'
+        mode['environment']='Production'
         p.evaluate("lang=>localStorage.setItem('arclet-language',lang)", locale)
         p.goto(url+'#matches')
         p.reload()
         expect(svc.locator('.env')).to_have_text(mode['environment'])
+        menu=svc.locator('.svc-menu')
+        menu.evaluate("(el)=>el.dataset.testIdentity='one'")
         for width in (320,390,1280):
             p.set_viewport_size(dict(width=width,height=920))
-            for key in ('runtime','matches'):
+            menu_style=menu.evaluate("(el)=>[getComputedStyle(el).flexDirection,getComputedStyle(el).borderRightWidth]")
+            for index,(key,urls) in enumerate(docs.items()):
                 tab(key)
-                assert p.evaluate("document.documentElement.scrollWidth <= innerWidth"), (locale,width,key)
+                expect(menu).to_have_attribute('data-test-identity','one')
+                expect(menu.locator('a')).to_have_count(5)
+                expect(menu.locator('[aria-current=page]')).to_have_attribute('href','#'+key)
+                assert menu.evaluate("(el)=>[getComputedStyle(el).flexDirection,getComputedStyle(el).borderRightWidth]")==menu_style
+                expect(svc.get_by_role('link',name='Docs' if locale=='en' else 'Документація',exact=True)).to_have_attribute(
+                    'href','https://ostapyrih.github.io/Arclet-Docs/'+urls[locale=='uk'])
                 if key=='runtime':
-                    link=svc.get_by_role('link',name='Docs' if locale=='en' else 'Документація',exact=True)
-                    expect(link).to_have_attribute('href', 'https://ostapyrih.github.io/Arclet-Docs/'+
-                        ('matchmaking/#runtime-instances' if locale=='en' else 'uk/matchmaking/#runtime-інстанси'))
                     expect(svc.locator('.svc-sdk-toggle, .svc-draft, #service-sdk-settings')).to_have_count(0)
                     for panel in (('Servers','Templates','Diagnostics') if locale=='en' else ('Сервери','Шаблони','Діагностика')):
                         section(panel)
                         assert p.evaluate("document.documentElement.scrollWidth <= innerWidth"),(locale,width,panel)
-                else:
+                elif key=='matches':
                     expect(svc.locator('.svc-live-sessions, .svc-usage, input[type=month]')).to_have_count(0)
+                elif key.startswith('cloud-'):
+                    expect(svc.locator('.cd-filecollection')).to_contain_text('inventory')
+                    env=svc.get_by_role('combobox',name='Environment' if locale=='en' else 'Середовище',exact=True)
+                    expect(env).to_have_class(re.compile(r'arc-dropdown'))
+                    env.click()
+                    expect(p.get_by_role('listbox').get_by_role('option')).to_have_count(3)
+                    bounds=p.get_by_role('listbox').bounding_box()
+                    assert bounds['x']>=0 and bounds['x']+bounds['width']<=width
+                    env.press('Escape')
+                expect(svc.get_by_role('alert')).to_have_count(0)
+                assert p.evaluate("document.documentElement.scrollWidth <= innerWidth"),(locale,width,key)
                 if width in (390,1280) and os.getenv('ARCLET_SCREENSHOTS'):
-                    svc.screenshot(path=f'/tmp/services-next-{key}-{locale}-{width}.png')
+                    svc.screenshot(path=Path(os.environ['ARCLET_SCREENSHOTS'])/f'{key}-{locale}-{width}.png')
+
+    # A realm switch must reach the backend unchanged and restore focus to the
+    # replacement control after the collection editor for the old realm unmounts.
+    p.evaluate("localStorage.setItem('arclet-language','en')")
+    p.reload()
+    tab('cloud-data')
+    control=svc.get_by_role('combobox',name='Environment',exact=True)
+    control.click()
+    p.get_by_role('listbox').get_by_role('option',name='Store',exact=True).click()
+    expect(control).to_contain_text('Store')
+    expect(control).to_be_focused()
+    expect(svc.locator('.cd-filecollection')).to_contain_text('inventory')
+    assert dict(environment='production',action='status') in cloud_calls
+    svc.get_by_role('button',name='loadout',exact=False).click()
+    field=svc.get_by_role('combobox',name='Field type',exact=True)
+    expect(field).to_contain_text('Boolean')
+    field.press('Enter')
+    field.press('Escape')
+    expect(field).to_be_focused()
+    value=svc.get_by_role('combobox',name='Field value',exact=True)
+    value.click()
+    p.get_by_role('listbox').get_by_role('option',name='false',exact=True).click()
+    expect(value).to_contain_text('false')
+    with p.expect_response('**/api/v1/developer/cloud-data/'+game):
+        svc.get_by_role('button',name='Save document',exact=True).click()
+    expect(svc.get_by_role('button',name='Save document',exact=True)).to_be_disabled()
+    assert any(body.get('document')=={'flag':False} for body in cloud_calls)
+    tab('cloud-storage')
+    control=svc.get_by_role('combobox',name='Environment',exact=True)
+    control.click()
+    p.get_by_role('listbox').get_by_role('option',name='Development',exact=True).click()
+    expect(control).to_contain_text('Development')
+    expect(control).to_be_focused()
+    expect(svc.locator('.cd-filecollection')).to_contain_text('inventory')
+    assert dict(environment='development',kind='files',action='status') in cloud_calls
 
     p.evaluate("localStorage.setItem('arclet-language','en')")
     p.reload()
@@ -314,6 +406,7 @@ with sync_playwright() as pw:
         assert p.evaluate("document.documentElement.scrollWidth <= innerWidth")
     # A fresh project offers a real build/template path, never simulated metrics.
     mode['usage']='empty'
+    prior_templates=runtime_templates[:]
     runtime_templates.clear()
     runtime_servers.clear()
     p.goto(url+'#matches')
@@ -329,6 +422,43 @@ with sync_playwright() as pw:
     expect(svc.get_by_role('heading',name='No data yet')).to_be_visible()
     expect(svc.locator('.svc-stats')).to_have_count(0)
     expect(svc.locator('input[type=month]')).to_be_visible()
+    # Runtime dropdowns use real signed WASM choices and pass the chosen
+    # packed build and template key to the unchanged action contracts.
+    mode['usage']='ok'
+    runtime_templates[:]=prior_templates
+    samples.append(dict(samples[0],version=0x10003,capacity=6))
+    tab('runtime')
+    refresh.click()
+    section('Templates')
+    templates.get_by_role('button',name='New template').click()
+    build=templates.get_by_role('combobox',name='Build',exact=True)
+    build.click()
+    p.get_by_role('listbox').get_by_role('option',name='v1.0.3',exact=True).click()
+    expect(templates.get_by_role('spinbutton',name='Seats',exact=True)).to_have_value('6')
+    templates.get_by_role('textbox',name='Template').fill('outpost')
+    templates.get_by_role('button',name='Save template').click()
+    expect(templates.locator('.svc-template-card').filter(has_text='outpost')).to_be_visible()
+    assert any(call['action']=='configure' and call['spec']['version']==0x10003 for call in runtime_calls)
+    section('Servers')
+    template_filter=servers.get_by_role('combobox',name='Filter by template',exact=True)
+    template_filter.click()
+    p.get_by_role('listbox').get_by_role('option',name='outpost',exact=True).click()
+    expect(servers).to_contain_text('No servers for this template.')
+    servers.get_by_role('button',name='Start server',exact=True).click()
+    start_template=servers.get_by_role('combobox',name='Template',exact=True)
+    start_template.click()
+    p.get_by_role('listbox').get_by_role('option',name='outpost',exact=True).click()
+    mode['worker_ready']=False
+    refresh.click()
+    expect(start_template).to_be_disabled()
+    mode['worker_ready']=True
+    refresh.click()
+    expect(start_template).to_be_enabled()
+    expect(start_template).to_contain_text('outpost')
+    servers.get_by_role('textbox',name='Instance key').fill('region-9')
+    servers.get_by_role('button',name='Start server',exact=True).click()
+    expect(servers.locator('.svc-instance-row')).to_contain_text('region-9')
+    assert dict(action='start',template='outpost',key='region-9') in runtime_calls
     assert not errors,errors
     browser.close()
-    print('ok  Runtime and Matchmaking: localized docs link and no editor, live sessions, scoped usage, readiness and EN/UK mobile/desktop')
+    print('ok  All five Services: shared navigation, localized docs, dropdown keyboard/focus, Runtime and cloud APIs, EN/UK mobile/desktop')
