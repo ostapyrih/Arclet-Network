@@ -73,3 +73,9 @@
 .award-store-list li:last-child{padding-bottom:0}
 .award-store-list li>span{min-width:0}
 .award-store-list .award-store-goal{flex:none}
+.award-store-sizes{margin-top:7px}
+.award-store-list li{justify-content:flex-start}
+.award-store-list .award-store-copy{flex:1}
+.award-store-list .award-icon{inline-size:32px;block-size:32px;flex-basis:32px}
+.award-store-list[data-large=true] .award-icon{inline-size:64px;block-size:64px;flex-basis:64px}
+.award-store-description{margin-top:2px;white-space:pre-wrap}

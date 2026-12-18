@@ -1,9 +1,11 @@
 import {useEffect,useId,useState} from 'react'
-import {t} from './language'
+import {language,t} from './language'
 import {ModalFrame} from './modal-frame'
 import {formatGameVersion} from './game-version'
 
-type Release={review_id:number;build_sha512:string;publication_revision:number;version:number;declarations:{id:string;goal:number;title:string}[]}
+type Presentation={name_en:string;name_uk:string;description_en:string;description_uk:string;has_icon:boolean;secret:boolean}
+type Release={review_id:number;build_sha512:string;publication_revision:number;version:number;
+ declarations:{id:string;goal:number;title:string}[];presentation?:Record<string,Presentation>}
 export function AchievementPublisher({game,drafts,editing,fallback}:{game:string;editing:boolean;
  drafts:{code:string;goal:number;revision:number}[];fallback:string}){
  const url='/api/v1/developer/achievement-publication/'+encodeURIComponent(game)
@@ -12,6 +14,7 @@ export function AchievementPublisher({game,drafts,editing,fallback}:{game:string
  const [status,setStatus]=useState('')
  const [pending,lock]=useState(false)
  const [published,setPublished]=useState(false)
+ const [large,setLarge]=useState(false)
  const titleId=useId()
  const [reload,retry]=useState(0)
  const draftRevisions=drafts.map(d=>d.code+':'+d.revision).sort().join(',')
@@ -52,7 +55,7 @@ export function AchievementPublisher({game,drafts,editing,fallback}:{game:string
    }
    const next=await r.json()
    setRelease({...release,publication_revision:next.publication_revision})
-   check(false);setPublished(true)
+   check(false);setPublished(true);retry(n=>n+1)
   }catch{setStatus(t('Could not verify or publish the presentation.','Не вдалося перевірити або опублікувати оформлення.'))}
   finally{lock(false)}
  }
@@ -66,12 +69,24 @@ export function AchievementPublisher({game,drafts,editing,fallback}:{game:string
      {published?t('✓ Presentation published','✓ Оформлення опубліковано'):t('Review publication','Перевірити публікацію')}
     </button>
    </div>
-   {release.declarations.length>0?<ul className="award-store-list">
-    {release.declarations.map(a=><li key={a.id}>
-     <span><strong>{a.title}</strong><small><code>{a.id}</code></small></span>
-     <small className="award-store-goal">{t('Goal','Ціль')}: {a.goal}</small>
-    </li>)}
-   </ul>:<small>{t('No achievements declared in this build.','У цій збірці досягнення не задекларовано.')}</small>}
+   {release.declarations.length>0?<><div className="award-draft-options award-store-sizes" role="group" aria-label={t('Icon size','Розмір іконок')}>
+    <button className="dev-secondary" type="button" aria-pressed={!large} onClick={()=>setLarge(false)}>{t('Compact','Компактно')}</button>
+    <button className="dev-secondary" type="button" aria-pressed={large} onClick={()=>setLarge(true)}>{t('Large icons','Великі іконки')}</button>
+   </div><ul className="award-store-list" data-large={large}>
+    {release.declarations.map(a=>{
+     const p=release.presentation?.[a.id]
+     const name=(language==='uk'?p?.name_uk:undefined)||p?.name_en||a.title
+     const description=(language==='uk'?p?.description_uk:undefined)||p?.description_en
+     return <li key={a.id}>
+      <span className="award-icon" aria-hidden="true">{p?.has_icon?
+        <img loading="lazy" decoding="async" alt="" src={url+'/'+encodeURIComponent(a.id)+'/icon?r='+release.publication_revision}/>:p?.secret?'◈':'✦'}</span>
+      <span className="award-store-copy"><strong>{name}</strong><small><code>{a.id}</code>{p?.secret?' · '+t('Secret','Секретне'):''}</small>
+       <small className="award-store-description">{description||t('No published description','Опис ще не опубліковано')}</small>
+      </span>
+      <small className="award-store-goal">{t('Goal','Ціль')}: {a.goal}</small>
+     </li>
+    })}
+   </ul></>:<small>{t('No achievements declared in this build.','У цій збірці досягнення не задекларовано.')}</small>}
   </div>
   {status&&<p role="alert">{status}</p>}
   <ModalFrame open={review&&!editing} className="award-dialog" labelledBy={titleId} blockDismiss={pending} onDismiss={()=>check(false)}>

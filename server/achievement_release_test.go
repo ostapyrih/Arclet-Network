@@ -198,6 +198,7 @@ func TestAchievementReleasePublisherHTTP(t *testing.T) {
 	publish := achievementPublication(db, func(ctx context.Context, game string) (catalogGame, error) { return fetch(ctx, game) })
 	route.HandleFunc("GET "+base+"{game}", publish)
 	route.HandleFunc("POST "+base+"{game}", publish)
+	route.HandleFunc("GET "+base+"{game}/{code}/icon", publish)
 	view := "/api/v1/id/game-achievements/"
 	route.HandleFunc("GET "+view+"{game}", playerAchievementPresentation(db))
 	route.HandleFunc("GET "+view+"{game}/{code}/icon", playerAchievementPresentation(db))
@@ -245,6 +246,19 @@ func TestAchievementReleasePublisherHTTP(t *testing.T) {
 	intent.DraftRevisions["surprise"] = 2
 	call("POST", path, ownerToken, intent, 200)
 	call("POST", path, ownerToken, intent, 409)
+	adminView := call("GET", path, ownerToken, nil, 200)
+	for _, expected := range []string{"Hidden cave", "description_en", "Spoiler", "has_icon"} {
+		if !strings.Contains(adminView.Body.String(), expected) {
+			t.Fatal("published metadata missing from owner response", adminView.Body.String())
+		}
+	}
+	call("GET", path, playerToken, nil, 404)
+	call("GET", path+"/surprise/icon", playerToken, nil, 404)
+	icon := call("GET", path+"/surprise/icon", ownerToken, nil, 200)
+	if icon.Header().Get("Content-Type") != "image/png" || !strings.Contains(icon.Header().Get("Cache-Control"), "no-store") {
+		t.Fatal("published icon is not marked private PNG")
+	}
+	call("GET", path+"/first/icon", ownerToken, nil, 404)
 	r = call("GET", view+game, playerToken, nil, 200)
 	for _, s := range []string{"surprise", "Hidden cave", "Spoiler", "progress\": 7", "has_icon\": true"} {
 		if strings.Contains(r.Body.String(), s) {

@@ -157,6 +157,7 @@ func main() {
 	achievementPublisher := achievementPublication(db, readAchievementCatalog)
 	handler.HandleFunc("GET /api/v1/developer/achievement-publication/{game}", achievementPublisher)
 	handler.HandleFunc("POST /api/v1/developer/achievement-publication/{game}", achievementPublisher)
+	handler.HandleFunc("GET /api/v1/developer/achievement-publication/{game}/{code}/icon", achievementPublisher)
 	playerAchievements := playerAchievementPresentation(db)
 	handler.HandleFunc("GET /api/v1/id/game-achievements/{game}", playerAchievements)
 	handler.HandleFunc("GET /api/v1/id/game-achievements/{game}/{code}/icon", playerAchievements)

@@ -99,7 +99,41 @@ func achievementPublication(db *sql.DB, readCatalog achievementCatalogReader) ht
 		var version int
 		var snapshot []byte
 		if r.Method == http.MethodGet {
-			err := db.QueryRowContext(ctx, reviewAchievementBuild, game).Scan(&id, &digest, &version, &snapshot)
+			// Bind artwork, descriptions and names to the same current binary as
+			// its immutable declarations. Never read a mutable SDK draft here.
+			w.Header().Set("Cache-Control", "private, no-store")
+			const published = " FROM current_achievement_presentation a JOIN developer_achievement_publications p USING(project)"
+			if code := r.PathValue("code"); code != "" {
+				if !awardCode.MatchString(code) {
+					http.NotFound(w, r)
+					return
+				}
+				var img []byte
+				err := db.QueryRowContext(ctx, `WITH latest AS (`+reviewAchievementBuild+`)
+ SELECT a.icon`+published+` JOIN latest ON latest.id=p.submission_id
+ WHERE a.project=$1 AND a.code=$2 AND a.icon IS NOT NULL`, game, code).Scan(&img)
+				if errors.Is(err, sql.ErrNoRows) {
+					http.NotFound(w, r)
+					return
+				}
+				if err != nil {
+					unavail()
+					return
+				}
+				w.Header().Set("Content-Type", "image/png")
+				w.Header().Set("X-Content-Type-Options", "nosniff")
+				w.Write(img)
+				return
+			}
+			var presentation []byte
+			err := db.QueryRowContext(ctx, `WITH latest AS (`+reviewAchievementBuild+`)
+ SELECT latest.id,latest.sha512,latest.version,latest.declarations,
+    coalesce((SELECT p.revision FROM developer_achievement_publications p WHERE p.project=$1),0),
+    coalesce((SELECT jsonb_object_agg(a.code,jsonb_build_object(
+       'name_en',a.name_en,'name_uk',a.name_uk,'description_en',a.description_en,
+       'description_uk',a.description_uk,'has_icon',a.icon IS NOT NULL,'secret',a.secret))
+       `+published+` WHERE a.project=$1 AND p.submission_id=latest.id),'{}'::jsonb)
+ FROM latest`, game).Scan(&id, &digest, &version, &snapshot, &revision, &presentation)
 			if errors.Is(err, sql.ErrNoRows) {
 				http.NotFound(w, r)
 				return
@@ -108,11 +142,8 @@ func achievementPublication(db *sql.DB, readCatalog achievementCatalogReader) ht
 				unavail()
 				return
 			}
-			if err = db.QueryRowContext(ctx, "SELECT coalesce((SELECT revision FROM developer_achievement_publications WHERE project=$1),0)", game).Scan(&revision); err != nil {
-				unavail()
-				return
-			}
-			writeAwardDraftJSON(w, map[string]any{"review_id": id, "build_sha512": digest, "version": version, "publication_revision": revision, "declarations": json.RawMessage(snapshot)})
+			writeAwardDraftJSON(w, map[string]any{"review_id": id, "build_sha512": digest, "version": version,
+				"publication_revision": revision, "declarations": json.RawMessage(snapshot), "presentation": json.RawMessage(presentation)})
 			return
 		}
 		if r.Header.Get("Content-Type") != "application/json" {

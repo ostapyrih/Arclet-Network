@@ -58,8 +58,12 @@ with sync_playwright() as pw:
                         return r.fulfill(status=409,body='existing achievement ID has a different goal; use a new ID')
                     publications.append(b)
                     return r.fulfill(json={'publication_revision': 1})
+                presentation = {'chests': {'name_en':'Find treasure', 'name_uk':'Find treasure',
+                                               'description_en':'This is from the Store release.',
+                                               'description_uk':'Це опис зі збірки Store.',
+                                               'has_icon':True}} if mode.get('published_art') else {}
                 return r.fulfill(json=dict(review_id=55,build_sha512='a'*128,version=257,
-                                           publication_revision=0,declarations=definitions))
+                                           publication_revision=0,declarations=definitions,presentation=presentation))
             if u.endswith('/developer/achievement-drafts/'+game):
                 if r.request.method=='POST':
                     d=r.request.post_data_json
@@ -155,6 +159,7 @@ with sync_playwright() as pw:
         expect(area).to_contain_text(word('Presentation published','Оформлення опубліковано'))
         assert len(publications)==1
         mode['sdk_empty']=True
+        mode['published_art']=True
         p.reload()
         expect(p.locator('.award-entry')).to_have_count(0)
         expect(area).to_contain_text(word('No achievements in the SDK draft.','У чернетці SDK досягнень поки немає.'))
@@ -162,6 +167,12 @@ with sync_playwright() as pw:
         expect(release.get_by_role('heading')).to_have_text(word('Achievements in Store','Досягнення у Store'))
         expect(release.locator('li strong')).to_have_text(['Find treasure','First arrival'])
         expect(release.locator('li code')).to_have_text(['chests','arrival'])
+        expect(release.locator('li').first).to_contain_text(word('This is from the Store release.','Це опис зі збірки Store.'))
+        expect(release.locator('li').nth(1)).to_contain_text(word('No published description','Опис ще не опубліковано'))
+        expect(release.locator('li img')).to_have_attribute('src', f'/api/v1/developer/achievement-publication/{game}/chests/icon?r=0')
+        assert round(release.locator('.award-icon').first.bounding_box()['width']) == 32
+        button('Large icons','Великі іконки').click()
+        assert round(release.locator('.award-icon').first.bounding_box()['width']) == 64
         expect(release.locator('li').first).to_contain_text(word('Goal: 10','Ціль: 10'))
         expect(release).not_to_contain_text('Synthetic Explorer')
         assert p.evaluate('document.documentElement.scrollWidth <= innerWidth'), (lang,width)
