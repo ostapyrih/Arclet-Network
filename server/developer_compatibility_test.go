@@ -251,3 +251,27 @@ func TestSDK019CloudFilesCompatibility(t *testing.T) {
 		}
 	}
 }
+
+func TestFrameAPISDKNeedsABI02AndOS0152(t *testing.T) {
+	build := func(patch, abiMinor, floor uint16) []byte {
+		return compatibilityFixture(true, func(b []byte) {
+			le.PutUint16(b[290:], abiMinor)
+			le.PutUint16(b[332:], patch)
+			le.PutUint16(b[338:], floor)
+			le.PutUint16(b[344:], floor)
+			le.PutUint16(b[346:], 0)
+		})
+	}
+	if p, err := inspectNewBuildUpload("test-game", build(10, 2, 52)); err != nil || p.compatibility == nil || p.compatibility.SDKVersion != frameGameSDK {
+		t.Fatalf("SDK 0.1.10, ABI 0.2: %v; %+v", err, p)
+	}
+	if _, err := inspectNewBuildUpload("test-game", build(10, 2, 51)); err == nil || !strings.Contains(err.Error(), "floor is too low") {
+		t.Fatalf("SDK 0.1.10 below OS 0.1.52: %v", err)
+	}
+	if _, err := inspectNewBuildUpload("test-game", build(10, 1, 52)); err == nil || !strings.Contains(err.Error(), "ABI does not match") {
+		t.Fatalf("SDK 0.1.10 with ABI 0.1: %v", err)
+	}
+	if _, err := inspectNewBuildUpload("test-game", build(9, 2, 52)); err == nil || !strings.Contains(err.Error(), "ABI does not match") {
+		t.Fatalf("SDK 0.1.9 with ABI 0.2: %v", err)
+	}
+}

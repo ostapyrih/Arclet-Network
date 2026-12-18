@@ -55,18 +55,21 @@ const currentGameSDK = "0.1.6"
 const cloudFilesSDK = "0.1.7"
 const runtimeGameSDK = "0.1.8"
 const sessionsGameSDK = "0.1.9"
+
+// SDK 0.1.10 brings the frame API: native ABI 0.2, which runs only on Arclet OS 0.1.52+.
+const frameGameSDK = "0.1.10"
 const cloudFilesFeatureBit = uint32(1 << 10)
 const cloudFilesOSFloor = uint64(1<<16 | 48)
 const cloudDatabaseFeatureBit = uint32(1 << 9)
 const cloudDatabaseOSFloor = uint64(1<<16 | 43)
-const currentGameSDKRequired buildCompatibilityError = "New uploads and build releases require Arclet SDK " + currentGameSDK + ", " + cloudFilesSDK + ", " + runtimeGameSDK + " or " + sessionsGameSDK + "."
+const currentGameSDKRequired buildCompatibilityError = "New uploads and build releases require Arclet SDK " + currentGameSDK + ", " + cloudFilesSDK + ", " + runtimeGameSDK + ", " + sessionsGameSDK + " or " + frameGameSDK + "."
 
 func acceptedGameSDK(sdk string) bool {
 	return sdk == currentGameSDK || gameSDKSupportsFiles(sdk)
 }
 
 func gameSDKSupportsFiles(sdk string) bool {
-	return sdk == cloudFilesSDK || sdk == runtimeGameSDK || sdk == sessionsGameSDK
+	return sdk == cloudFilesSDK || sdk == runtimeGameSDK || sdk == sessionsGameSDK || sdk == frameGameSDK
 }
 
 const missingCompatibility buildCompatibilityError = "Missing build compatibility metadata (minimum OS, SDK version, and capabilities)."
@@ -83,6 +86,7 @@ var supportedBuildSDK = map[string]struct {
 	cloudFilesSDK:   {1<<16 | 36, 1 << 16},
 	runtimeGameSDK:  {1<<16 | 36, 1 << 16},
 	sessionsGameSDK: {1<<16 | 36, 1 << 16},
+	frameGameSDK:    {1<<16 | 52, 2 << 16}, // ABI 0.2
 }
 
 func readBuildCompatibility(blob []byte, end int, manifest []byte, abi uint32) (*buildCompatibility, error) {
