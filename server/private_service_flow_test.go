@@ -94,6 +94,11 @@ func TestPrivateServiceFlow(t *testing.T) {
 		defer db.Close()
 		verifyRuntimeInstances(t, db)
 	})
+	t.Run("queue-signed-policy", func(t *testing.T) {
+		db := fresh("arclet_queue_signed_policy")
+		defer db.Close()
+		verifySignedQueuePolicy(t, db)
+	})
 	t.Run("automatic-queue", func(t *testing.T) {
 		db := fresh("arclet_automatic_queue")
 		defer db.Close()

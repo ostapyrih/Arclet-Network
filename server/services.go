@@ -151,6 +151,7 @@ const serviceReleasesSQL = `WITH registered AS (
   coalesce(s.player_create,false) AS player_create,
   coalesce(s.can_save,false) AS can_save,
   m.rpc,m.version IS NOT NULL AS wasm_registered,s.version IS NOT NULL AS has_policy,
+  (` + signedQueueTransportSQL + `) IS NOT NULL AS queue_eligible,
   CASE WHEN s.version IS NOT NULL THEN 'sessions' ELSE 'unconfigured' END AS kind
  FROM (SELECT * FROM session_policy WHERE game=$1) s
  FULL JOIN (SELECT * FROM match_modules WHERE game=$1) m USING(version)
@@ -173,6 +174,7 @@ const serviceReleasesSQL = `WITH registered AS (
     THEN coalesce(r.has_policy AND (NOT r.wasm OR r.wasm_registered),false)
     ELSE coalesce(r.wasm_registered,false) END AS registered,
   coalesce(r.wasm_registered,false) AS wasm_registered, r.rpc, coalesce(b.published,false) AS published,
+  coalesce(r.queue_eligible,false) AS queue_eligible,
   EXISTS(SELECT FROM development_modules d WHERE d.game=$1 AND d.version=r.version) AS test_registration,
   (SELECT d.sha512 FROM development_modules d JOIN developer_projects p ON p.game=d.game
    WHERE $2 AND d.game=$1 AND d.version=r.version AND p.owner_id=$3) AS development_build_sha512
@@ -203,7 +205,7 @@ func services(ctx context.Context, tx *sql.Tx, g *gameUsage, month string, uid i
  'collections',(SELECT json_agg(c ORDER BY c.bytes DESC) FROM (
  SELECT 'shared' AS kind,'' AS collection,count(*) AS records,sum(octet_length(value)) AS bytes FROM shared_rpc WHERE game=$1 HAVING count(*)>0
  UNION ALL SELECT 'cloud','',count(*),sum(size_bytes) FROM cloud_saves WHERE game=$1 HAVING count(*)>0
- UNION ALL SELECT 'session','',count(*),sum(octet_length(state)) FROM session_saves WHERE game=$1 HAVING count(*)>0) c),
+) c),
  'achievements',(SELECT count(*) FROM achievements WHERE game=$1 AND progress=goal)
  )`, g.Game).Scan(&b)
 	if err != nil {

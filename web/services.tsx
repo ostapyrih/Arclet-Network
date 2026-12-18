@@ -13,7 +13,7 @@ type Room={Mode:string;Kind?:'session';Tag?:string;Public?:boolean;Joinable?:boo
 type Policy={version:number;wasm:boolean;relay:boolean;capacity:number;player_create:boolean;can_save:boolean}
 type Release=Policy&{
   stage:'production'|'development'|'unregistered';registered:boolean;published:boolean
-  wasm_registered:boolean;rpc:boolean|null;kind:'sessions'|'unconfigured';registered_from?:'store'|'development';development_build_sha512?:string
+  wasm_registered:boolean;queue_eligible:boolean;rpc:boolean|null;kind:'sessions'|'unconfigured';registered_from?:'store'|'development';development_build_sha512?:string
 }
 type Collection={kind:string;collection:string;records:number;bytes:number}
 type Usage={
@@ -32,7 +32,7 @@ export function PolicyLabel({flags}:{flags:number}){
   if(!flags)return null
   return <small className="dev-policy">{[flags&2?'Relay':'',flags&4?'WASM':'',
     t('Seats','Місць')+' '+(flags>>8&255),flags&1?t('Players can host','Гравці можуть створювати сесії'):t('Owner hosts','Створює власник'),
-    flags&8?t('Persistent saves','Збереження сесій'):''].filter(Boolean).join(' · ')}</small>
+    flags&8?t('Legacy checkpoints retired','Старі збереження сесій вимкнено'):''].filter(Boolean).join(' · ')}</small>
 }
 
 function Stats({rows}:{rows:[string,string|number][]}){
@@ -194,11 +194,9 @@ export function Services({nick,game,owner}:{nick:string;game:string;owner:boolea
   const cloud=owner&&(page==='cloud-data'||storage)
   const active=tabs.find(id=>id===page)||'matches'
   // Runtime state only: never mix Cloud Data, platform backups or game records.
-  const shared=collections.filter(c=>['shared','session'].includes(c.kind))
+  const shared=collections.filter(c=>c.kind==='shared')
   const emptyDiagnostics=!!u&&!!s&&s.releases!==undefined&&!s.releases?.length&&!s.versions?.length&&!shared.length&&
     !rooms.length&&!u.Errors?.length&&[u.Calls,u.ComputeSeconds,u.Minutes,u.AvgCCU,u.Peak,u.Ingress,u.Egress].every(n=>n===0)
-  const collectionLabel=(kind:string)=>kind==='shared'?t('Shared RPC','Спільні дані RPC'):
-    t('Session state','Стан сесії')
   useEffect(()=>{
     const change=()=>select(location.hash.slice(1))
     window.addEventListener('hashchange',change)
@@ -208,13 +206,13 @@ export function Services({nick,game,owner}:{nick:string;game:string;owner:boolea
   return <div className={'dev-panel services'+(live?' svc-workbench':'')}>
     <header className="dev-heading"><h2>{t('Services','Сервіси')}</h2>
       {u&&<small className="env">{u.Environment}</small>}
-      {live&&<button type="button" className="svc-sdk-toggle" aria-controls="service-sdk-settings" aria-expanded={sdkPage===active}
+      {active==='runtime'&&<button type="button" className="svc-sdk-toggle" aria-controls="service-sdk-settings" aria-expanded={sdkPage===active}
         onClick={()=>showSdk(sdkPage===active?'':active)} title={t('SDK settings and integration','Налаштування SDK та інтеграція')}>SDK</button>}
     </header>
     <div className="svc-layout">
       <nav aria-label={t('Game services','Сервіси гри')}>{tabs.map(id=>
         <a key={id} href={'#'+id} aria-current={!cloud&&active===id?'page':undefined}
-          data-pending={owner&&settings.changed.includes(id)||undefined}>{guides[id][0]}</a>)}
+          data-pending={owner&&id!=='matches'&&settings.changed.includes(id)||undefined}>{guides[id][0]}</a>)}
         {owner&&<><a href="#cloud-data" aria-current={cloud&&!storage?'page':undefined}>Cloud Database</a><a href="#cloud-storage" aria-current={storage?'page':undefined}>Cloud Storage</a></>}
       </nav>
       {cloud?<CloudData key={game+':'+page} storage={storage} game={game} environment={u?.Environment} failed={failed} retry={retry}/>:active==='awards'&&owner?<DeveloperAchievements key={game} game={game} settings={settings} unlocks={s?.achievements} refreshUsage={retry}/>:<div className="svc-data">
@@ -228,10 +226,11 @@ export function Services({nick,game,owner}:{nick:string;game:string;owner:boolea
       {last&&<small className="svc-time svc-muted" hidden={live}>{t('Last updated','Оновлено')} · <When at={last.at}/></small>}
       {failed&&<p role="alert">{t('Could not update live data. Try Refresh.','Не вдалося оновити дані. Спробуйте «Оновити».')}</p>}
       {loading&&!last&&<p className="svc-muted" role="status">{t('Updating service data…','Оновлюємо дані сервісу…')}</p>}
-      {live?<div id="service-sdk-settings" className="svc-sdk" hidden={sdkPage!==active}>
-        {sdkPage===active&&<ServiceHeader game={game} owner={owner} id={active} state={settings}/>}
-      </div>:<ServiceHeader game={game} owner={owner} id={active} state={settings}/>}
-      {s&&active==='matches'&&(owner?<MatchQueue owner={owner} key={game} game={game} versions={(s.releases||[]).filter(v=>v.registered&&v.kind==='sessions')} queues={s.queues||[]} refresh={retry}/>:<p className="svc-muted">{t('Only the project owner can manage queues.','Керувати чергою може лише власник проєкту.')}</p>)}
+      {active==='runtime'&&<div id="service-sdk-settings" className="svc-sdk" hidden={sdkPage!=='runtime'}>
+        {sdkPage==='runtime'&&<ServiceHeader game={game} owner={owner} id="runtime" state={settings}/>}
+      </div>}
+      {active==='awards'&&<ServiceHeader game={game} owner={owner} id="awards" state={settings}/>}
+      {s&&active==='matches'&&(owner?<MatchQueue owner={owner} key={game} game={game} versions={s.releases||[]} queues={s.queues||[]} refresh={retry}/>:<p className="svc-muted">{t('Only the project owner can manage queues.','Керувати чергою може лише власник проєкту.')}</p>)}
       {active==='runtime'&&<>
         {owner&&<nav className="svc-runtime-tabs" aria-label={t('Runtime views','Розділи Runtime')}>
           {([['servers',t('Servers','Сервери')],['templates',t('Templates','Шаблони')],['diagnostics',t('Diagnostics','Діагностика')]] as const).map(([id,title])=>
@@ -262,7 +261,7 @@ export function Services({nick,game,owner}:{nick:string;game:string;owner:boolea
           </details>
           <details className="dev-help svc-disclosure"><summary>{t('Server state','Стан сервера')}</summary>
             {!shared.length&&<p className="svc-muted">{t('No runtime state recorded.','Немає записів стану Runtime.')}</p>}
-            {shared.map(c=><div className="svc-line" key={c.kind+':'+c.collection}><strong>{collectionLabel(c.kind)}</strong>
+            {shared.map(c=><div className="svc-line" key={c.kind+':'+c.collection}><strong>{t('Shared RPC','Спільні дані RPC')}</strong>
               <span>{t('Records','Записів')} {num(c.records)}</span><b>{size(c.bytes)}</b></div>)}
           </details></>}
         </>}

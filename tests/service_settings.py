@@ -72,12 +72,14 @@ def exercise(directory):
         name,value = cookie.split('=',1)
         page.context.add_cookies([dict(name=name,value=value,domain='127.0.0.1',path='/',secure=True)])
         page.goto(base+'/developer/games/'+game+'/?view=services')
-        switch = page.get_by_role('switch')
-        expect(switch).to_be_enabled()
         for tab in ['matches','runtime','awards']:
             page.locator(f'a[href="#{tab}"]').click()
-            expect(page.locator('.svc-switch h3')).to_have_text(page.locator(f'a[href="#{tab}"]').inner_text().strip())
-            page.locator('.svc-data summary').click()
+            expect(page.locator(f'a[href="#{tab}"]')).to_have_attribute('aria-current','page')
+            if tab=='runtime':
+                page.locator('.svc-sdk-toggle').click()
+                expect(page.locator('.svc-draft').get_by_role('switch')).to_be_enabled()
+            if tab=='matches':
+                expect(page.locator('.svc-sdk-toggle, [name=max_players]')).to_have_count(0)
             for width in [360,1280]:
                 page.set_viewport_size(dict(width=width,height=920))
                 assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), tab
@@ -85,13 +87,11 @@ def exercise(directory):
                 page.screenshot(path='/tmp/services-'+tab+'.png',full_page=True)
         project.sync()
         expect(page.locator('a[href="#storage"]')).to_have_count(0)
-        assert api(path,{},cookie)['services']['runtime'] is True
+        config=api(path,{},cookie)
+        assert config['services']['runtime'] is True
         api(path,dict(revision=0,services={'matches':True}),cookie,409)
-        page.locator('a[href="#matches"]').click()
-        switch.click()
-        expect(switch).to_be_checked()
-        page.locator('.match-options button[type=submit]').click()
-        expect(page.locator('.match-options [role=status]')).to_be_visible()
+        # Matchmaking policy belongs to source/CLI, not the live queue switch.
+        api(path,dict(revision=config['revision'],services={'matches':True}),cookie)
         data=json.loads(meta.read_text())
         data['services']['runtime']=False
         meta.write_text(json.dumps(data))
@@ -123,12 +123,8 @@ def exercise(directory):
         project.sync()
         page.goto(base+'/developer/games/'+game+'/?view=services#matches')
         page.reload()
-        expect(page.locator('[name=max_players]')).to_have_value('8')
-        page.locator('[name=max_players]').fill('12')
-        page.locator('[name=player_create]').uncheck()
-        page.locator('.match-options button[type=submit]').click()
-        expect(page.locator('.match-options [role=status]')).to_be_visible()
-        data['sessions']['save']=True
+        expect(page.locator('.svc-sdk-toggle, [name=max_players], [name=relay]')).to_have_count(0)
+        data['sessions'].update(max_players=12,player_create=False,save=True)
         meta.write_text(json.dumps(data))
         project.sync()
         data=json.loads(meta.read_text())

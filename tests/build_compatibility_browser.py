@@ -96,7 +96,7 @@ with sync_playwright() as pw:
     expect(verified).to_contain_text('Streamed resources')
     expect(verified).to_contain_text('172 B of resources')
     expect(verified).to_contain_text('RPC export')
-    expect(verified).to_contain_text('Persistence export')
+    expect(verified).to_contain_text('Legacy checkpoint export (inactive)')
     expect(verified).to_contain_text('Max players: 8')
     expect(verified).to_contain_text('without running the game')
     expect(verified).not_to_contain_text('assets.example.test')

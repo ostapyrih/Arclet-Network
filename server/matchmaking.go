@@ -399,6 +399,13 @@ func (h *hub) queuedAdmission(r *match, out *result, ticket string) bool {
 	return false
 }
 
+// A new queue follows the signed Sessions build. A registered WASM module
+// wins for dual-mode builds; otherwise the signed Relay flag must allow Relay.
+// The same expression feeds the build picker and the write path.
+const signedQueueTransportSQL = `CASE WHEN s.capacity BETWEEN 2 AND 32 THEN
+  CASE WHEN s.wasm AND m.version IS NOT NULL THEN 'wasm' WHEN s.relay THEN 'relay' END
+ END`
+
 func queueSettings(db *sql.DB) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
@@ -412,25 +419,26 @@ func queueSettings(db *sql.DB) http.HandlerFunc {
 			return
 		}
 		var in struct {
-			Version   *int   `json:"version"`
-			Seats     int    `json:"seats"`
-			Transport string `json:"transport"`
-			Enabled   bool   `json:"enabled"`
+			Version *int  `json:"version"`
+			Enabled *bool `json:"enabled"`
 		}
 		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024))
 		dec.DisallowUnknownFields()
-		if dec.Decode(&in) != nil || dec.Decode(new(any)) != io.EOF || in.Version == nil || *in.Version < 0 || *in.Version > 0xffffff ||
-			in.Seats < 2 || in.Seats > 32 || in.Transport != "relay" && in.Transport != "wasm" {
+		if dec.Decode(&in) != nil || dec.Decode(new(any)) != io.EOF || in.Version == nil || *in.Version < 0 || *in.Version > 0xffffff || in.Enabled == nil {
 			http.Error(w, "invalid queue settings", 400)
 			return
 		}
+		// Old queues might have chosen fewer players or a different transport.
+		// Do not reconfigure them, their counters or their tickets on a toggle.
 		res, e := db.ExecContext(r.Context(), `INSERT INTO matchmaking_queues(game,version,transport,seats,enabled)
-   SELECT s.game,s.version,$4::text,$5::smallint,$6::boolean FROM session_policy s JOIN developer_projects p ON p.game=s.game
-   WHERE s.game=$1 AND s.version=$2 AND p.owner_id=$3 AND s.capacity>=$5::smallint
-    AND (($4='relay' AND s.relay) OR ($4='wasm' AND s.wasm AND EXISTS(
-          SELECT FROM match_modules m WHERE m.game=s.game AND m.version=s.version)))
-   ON CONFLICT(game,version) DO UPDATE SET transport=excluded.transport,seats=excluded.seats,enabled=excluded.enabled`,
-			game, *in.Version, uid, in.Transport, in.Seats, in.Enabled)
+   SELECT s.game,s.version,coalesce(q.transport,policy.transport),coalesce(q.seats,s.capacity),$4::boolean
+   FROM session_policy s JOIN developer_projects p ON p.game=s.game
+   LEFT JOIN matchmaking_queues q ON q.game=s.game AND q.version=s.version
+   LEFT JOIN match_modules m ON m.game=s.game AND m.version=s.version
+   CROSS JOIN LATERAL (SELECT `+signedQueueTransportSQL+` AS transport) policy
+   WHERE s.game=$1 AND s.version=$2 AND p.owner_id=$3 AND (q.version IS NOT NULL OR policy.transport IS NOT NULL)
+   ON CONFLICT(game,version) DO UPDATE SET enabled=excluded.enabled`,
+			game, *in.Version, uid, *in.Enabled)
 		if e != nil {
 			http.Error(w, "queue unavailable", 503)
 			return

@@ -21,6 +21,8 @@ const packetLimit = 230
 const idleLimit = 15 * time.Second
 const tickPeriod = 100 * time.Millisecond
 
+var asleep = errors.New("empty session")
+
 type packet struct {
 	addr *net.UDPAddr
 	data []byte
@@ -136,12 +138,6 @@ func (h *hub) reserveLocked(reply *result, mode string, create bool) error {
 		}
 		if r.machine != nil {
 			r.machine.measure = func(cost time.Duration) { h.usage.record(r.room.Game, 0, consumption{calls: 1, cpu: int64(cost)}) }
-		}
-		if r.config.save != "" {
-			if err = h.restore(r); err != nil {
-				r.machine.close()
-				return err
-			}
 		}
 		if r.machine != nil && r.config != nil {
 			r.machine.persistent = true
@@ -372,7 +368,23 @@ func (h *hub) tick(r *match, now time.Time) error {
 func (h *hub) refresh(r *match) error {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
-	return h.refreshSession(ctx, r)
+	for i, s := range r.players {
+		if s == nil {
+			continue
+		}
+		var valid bool
+		if s.privateMatch {
+			valid = h.privatePlay.active(s.hash, s.player, r.room.Game, r.room.Version, "", time.Now())
+		} else if err := h.db.QueryRowContext(ctx, "SELECT EXISTS(SELECT FROM sessions WHERE digest=$1 AND account_id=$2 AND expires>now())", s.hash, s.player).Scan(&valid); err != nil {
+			return err
+		}
+		if !valid {
+			if err := h.drop(r, i); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 func (h *hub) shutdown() {
@@ -430,11 +442,6 @@ func (h *hub) run(r *match) {
 			if r.machine != nil {
 				if !r.machine.module.IsClosed() {
 					h.dispatch(r, 5, 0, nil)
-				}
-				if (r.config.save != "") && err == asleep && !r.machine.module.IsClosed() {
-					if e := h.checkpoint(r); e != nil {
-						log.Print("session checkpoint: ", e)
-					}
 				}
 				r.machine.close()
 			}

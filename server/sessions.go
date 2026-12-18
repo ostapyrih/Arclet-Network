@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"regexp"
 	"sort"
 	"strings"
@@ -16,15 +17,17 @@ type sessionPolicy struct {
 	Save   bool
 }
 type sessionConfig struct {
-	owner           int64
-	tag, save, mode string
-	capacity        int
-	late            bool
+	owner     int64
+	tag, mode string
+	capacity  int
+	late      bool
 }
 
 func (r *match) joinable(used int) bool {
 	return r.config != nil && used > 0 && (!r.sealed || r.config.late) && used < r.config.capacity
 }
+
+var errSessionCheckpointRetired = errors.New("Session checkpoints retired; use Cloud Database")
 
 var sessionName = regexp.MustCompile("^[A-Za-z0-9_-]{0,24}$")
 
@@ -46,15 +49,23 @@ func authorizeSession(ctx context.Context, tx *sql.Tx, uid int64, in request, ou
 	if in.Device == "" || in.Version == nil || !gameID.MatchString(in.Game) || !sessionName.MatchString(in.Text) || !sessionName.MatchString(in.Detail) {
 		return errConflict
 	}
-	var p sessionPolicy
-	err := tx.QueryRowContext(ctx, `SELECT capacity,player_create OR EXISTS(SELECT FROM developer_projects WHERE owner_id=$3 AND game=$1),relay,wasm,can_save FROM session_policy WHERE game=$1 AND version=$2`, in.Game, *in.Version, uid).Scan(&p.Max, &p.Create, &p.Relay, &p.WASM, &p.Save)
+	// Only permissions and supported modes come from the signed policy.
+	// An ordinary room's seats are chosen per request, up to the hub limit.
+	var p struct{ Create, Relay, WASM bool }
+	err := tx.QueryRowContext(ctx, `SELECT player_create OR EXISTS(SELECT FROM developer_projects WHERE owner_id=$3 AND game=$1),relay,wasm FROM session_policy WHERE game=$1 AND version=$2`, in.Game, *in.Version, uid).Scan(&p.Create, &p.Relay, &p.WASM)
 	if err != nil {
 		return errConflict
 	}
-	if in.Action == "sessionCreate" && (!p.Create || in.Limit < 1 || in.Limit > p.Max ||
-		!(in.Operation == "relay" && p.Relay || in.Operation == "wasm" && p.WASM) ||
-		in.Detail != "" && (!p.Save || in.Operation != "wasm")) {
-		return errConflict
+	if in.Action == "sessionCreate" {
+		if !p.Create || in.Limit < 1 || in.Limit > maxPlayers ||
+			!(in.Operation == "relay" && p.Relay || in.Operation == "wasm" && p.WASM) {
+			return errConflict
+		}
+		if in.Detail != "" {
+			// A game expecting to restore state must not receive a fresh room
+			// without notice. Older builds can still create an unnamed room.
+			return errSessionCheckpointRetired
+		}
 	}
 	out.player = uid
 	out.session = digest(in.Token)
@@ -62,7 +73,7 @@ func authorizeSession(ctx context.Context, tx *sql.Tx, uid int64, in request, ou
 	return nil
 }
 
-// The hub owns live sessions. Only an explicit save key survives termination.
+// The hub owns live sessions; durable game state is managed separately.
 // Creation and seat reservation share the same lock, including the writer check.
 func (h *hub) sessionRequest(ctx context.Context, in request, out *result) error {
 	h.creation.Lock()
@@ -80,13 +91,8 @@ func (h *hub) sessionRequest(ctx context.Context, in request, out *result) error
 	sort.Slice(rooms, func(i, j int) bool { return rooms[i].room.Code < rooms[j].room.Code })
 	create := in.Action == "sessionCreate"
 	if create {
-		for _, r := range rooms {
-			if r.config.owner == uid && in.Detail != "" && r.config.save == in.Detail {
-				return errConflict
-			}
-		}
 		code = secret(6)
-		out.config = &sessionConfig{uid, in.Text, in.Detail, in.Operation, in.Limit, in.Late}
+		out.config = &sessionConfig{owner: uid, tag: in.Text, mode: in.Operation, capacity: in.Limit, late: in.Late}
 		out.Lobby = &lobbyView{Code: code, Game: in.Game, Version: *in.Version, Host: true, Public: in.Public}
 	} else {
 		var skipped int64

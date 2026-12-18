@@ -216,8 +216,12 @@ func TestDevelopmentBuild(t *testing.T) {
 	if err = authorizeSession(t.Context(), tx, owner, req, &result{}); err != nil {
 		t.Fatal(err)
 	}
-	req.Limit = 9
+	req.Limit = 9 // Ordinary Sessions aren't capped by the registered build.
+	if err = authorizeSession(t.Context(), tx, owner, req, &result{}); err != nil {
+		t.Fatal(err)
+	}
+	req.Limit = maxPlayers + 1
 	if authorizeSession(t.Context(), tx, owner, req, &result{}) != errConflict {
-		t.Fatal("capacity ignored")
+		t.Fatal("hub capacity ignored")
 	}
 }

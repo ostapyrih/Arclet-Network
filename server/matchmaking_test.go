@@ -27,7 +27,7 @@ func verifyAutoMatchmaking(t *testing.T, db *sql.DB, transport string) {
 		}
 	}
 	exec(`INSERT INTO accounts(nick,salt,password_hash,recovery_hash) VALUES ('GardenThird','a','b','c');
- INSERT INTO session_policy VALUES('garden',256,4,false,true,false,false),('garden',257,4,false,true,false,false)`)
+ INSERT INTO session_policy VALUES('garden',256,2,false,true,false,false),('garden',257,4,false,true,false,false)`)
 	if transport == "wasm" {
 		exec("UPDATE session_policy SET wasm=true WHERE game='garden' AND version=256")
 		exec("INSERT INTO match_modules(game,version,wasm,rpc) VALUES('garden',256,$1,false)", serviceWASMFixture(false, false))
@@ -86,9 +86,9 @@ func verifyAutoMatchmaking(t *testing.T, db *sql.DB, transport string) {
 	call(a, "queueJoin", 409)
 	ownerToken := secret(32)
 	exec("INSERT INTO sessions(digest,account_id,expires) VALUES($1,1,now()+interval '1 hour')", digest(ownerToken))
-	configure := func(seats int, enabled bool, want int) {
+	configure := func(enabled bool, want int) {
 		t.Helper()
-		wire, err := json.Marshal(map[string]any{"version": 256, "transport": transport, "seats": seats, "enabled": enabled})
+		wire, err := json.Marshal(map[string]any{"version": 256, "enabled": enabled})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -102,9 +102,8 @@ func verifyAutoMatchmaking(t *testing.T, db *sql.DB, transport string) {
 			t.Fatalf("enable queue: got %d want %d: %s", w.Code, want, w.Body.String())
 		}
 	}
-	configure(5, true, 409) // Signed capacity is four.
-	configure(2, true, 204) // Insert.
-	configure(2, true, 204) // Upsert stays idempotent.
+	configure(true, 204) // Insert from signed policy.
+	configure(true, 204) // Toggle stays idempotent.
 	first := require(call(a, "queueJoin", 200), "waiting")
 	if first.Ticket != "" {
 		t.Fatal("waiting gave UDP ticket")
@@ -146,7 +145,9 @@ func verifyAutoMatchmaking(t *testing.T, db *sql.DB, transport string) {
 	}
 	otherA := actor(1)
 	call(otherA, "queueJoin", 409)
+	configure(false, 204) // Switching off must not take away existing assignments.
 	polled := require(call(a, "queuePoll", 200), "assigned")
+	configure(true, 204)
 	if polled.Ticket != aa.Ticket {
 		t.Fatal("duplicate poll replaced live admission")
 	}
@@ -228,5 +229,101 @@ func TestQueueDoesNotStallBehindBlockedAccounts(t *testing.T) {
 	matched := compatibleRoster(pool, blocks, 2)
 	if len(matched) != 2 || matched[0].id != 2 || matched[1].id != 3 {
 		t.Fatal(matched)
+	}
+}
+
+// Exercise queue policy and edit semantics on the actual PostgreSQL route.
+func verifySignedQueuePolicy(t *testing.T, db *sql.DB) {
+	t.Helper()
+	exec := func(query string, args ...any) {
+		t.Helper()
+		if _, err := db.Exec(query, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`INSERT INTO session_policy(game,version,capacity,wasm,relay,player_create,can_save) VALUES
+  ('garden',300,6,true,true,false,false), ('garden',301,4,false,true,false,false),
+  ('garden',302,5,true,true,false,false), ('garden',303,3,true,false,false,false),
+  ('garden',304,1,false,true,false,false),
+  ('garden',306,7,true,true,false,false), ('garden',307,7,true,false,false,false)`)
+	exec(`INSERT INTO match_modules(game,version,wasm,rpc) VALUES
+  ('garden',300,$1,false), ('garden',305,$1,false), ('garden',306,$1,false), ('garden',307,$1,false)`, serviceWASMFixture(false, false))
+	owner, other := secret(32), secret(32)
+	exec("INSERT INTO sessions(digest,account_id,expires) VALUES($1,1,now()+interval '1 hour'),($2,2,now()+interval '1 hour')", digest(owner), digest(other))
+	post := func(token, payload string, want int) {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/developer/matchmaking/garden", bytes.NewBufferString(payload))
+		req.SetPathValue("game", "garden")
+		req.Header.Set("Content-Type", "application/json")
+		req.AddCookie(&http.Cookie{Name: cookieName, Value: token})
+		rec := httptest.NewRecorder()
+		queueSettings(db).ServeHTTP(rec, req)
+		if rec.Code != want {
+			t.Fatalf("queue settings %s: got %d want %d: %s", payload, rec.Code, want, rec.Body.String())
+		}
+	}
+	check := func(v, wantSeats int, wantTransport string, wantEnabled bool, wantRosters int) {
+		t.Helper()
+		var seats, rosters int
+		var mode string
+		var enabled bool
+		err := db.QueryRow(`SELECT seats,transport,enabled,matched_count FROM matchmaking_queues
+  WHERE game='garden' AND version=$1`, v).Scan(&seats, &mode, &enabled, &rosters)
+		if err != nil || seats != wantSeats || mode != wantTransport || enabled != wantEnabled || rosters != wantRosters {
+			t.Fatalf("version %d: %d %q %t %d: %v", v, seats, mode, enabled, rosters, err)
+		}
+	}
+	post(other, `{"version":300,"enabled":true}`, 409)
+	post(owner, `{"version":300}`, 400)
+	post(owner, `{"version":300,"enabled":null}`, 400)
+	post(owner, `{"version":300,"enabled":true,"seats":2}`, 400)
+	post(owner, `{"version":300,"enabled":true,"transport":"relay"}`, 400)
+	for _, tc := range []struct {
+		version, seats int
+		mode           string
+	}{{300, 6, "wasm"}, {301, 4, "relay"}, {302, 5, "relay"}, {307, 7, "wasm"}} {
+		post(owner, fmt.Sprintf(`{"version":%d,"enabled":true}`, tc.version), 204)
+		check(tc.version, tc.seats, tc.mode, true, 0)
+	}
+	for _, v := range []int{303, 304, 305, 399} {
+		post(owner, fmt.Sprintf(`{"version":%d,"enabled":true}`, v), 409)
+	}
+
+	// Model an existing Relay queue with a smaller roster, real counters, a
+	// search and an assignment. Its dual-mode policy would now prefer WASM.
+	exec(`INSERT INTO matchmaking_queues(game,version,transport,seats,enabled,matched_count,matched_players,total_wait_ms)
+ VALUES('garden',306,'relay',3,true,12,36,3200)`)
+	exec(`INSERT INTO matchmaking_tickets(game,version,player,ticket,session_hash,room)
+ VALUES('garden',306,1,'waiting-legacy',$1,NULL),('garden',306,2,'assigned-legacy',$2,'existing-room')`, digest(owner), digest(other))
+	post(owner, `{"version":306,"enabled":false}`, 204)
+	check(306, 3, "relay", false, 12)
+	post(owner, `{"version":306,"enabled":true,"seats":7,"transport":"wasm"}`, 400)
+	post(owner, `{"version":306,"enabled":true}`, 204)
+	check(306, 3, "relay", true, 12)
+	var tickets int
+	if err := db.QueryRow(`SELECT count(*) FROM matchmaking_tickets WHERE game='garden' AND version=306
+   AND ((ticket='waiting-legacy' AND room IS NULL) OR (ticket='assigned-legacy' AND room='existing-room'))`).Scan(&tickets); err != nil || tickets != 2 {
+		t.Fatalf("toggle touched tickets: %d: %v", tickets, err)
+	}
+
+	// The UI only offers compatible signed builds and the information it sees
+	// agrees with the write path, even when dual mode has no WASM module.
+	type release struct {
+		Version       int  `json:"version"`
+		QueueEligible bool `json:"queue_eligible"`
+	}
+	var raw []byte
+	if err := db.QueryRow(serviceReleasesSQL, "garden", false, int64(1)).Scan(&raw); err != nil {
+		t.Fatal(err)
+	}
+	var releases []release
+	if err := json.Unmarshal(raw, &releases); err != nil || len(releases) != 8 {
+		t.Fatalf("read release eligibility: %d: %v", len(releases), err)
+	}
+	want := map[int]bool{300: true, 301: true, 302: true, 306: true, 307: true}
+	for _, rel := range releases {
+		if rel.QueueEligible != want[rel.Version] {
+			t.Fatalf("incorrect queue eligibility for release %d: %t", rel.Version, rel.QueueEligible)
+		}
 	}
 }

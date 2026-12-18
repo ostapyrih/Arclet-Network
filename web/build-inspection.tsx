@@ -36,7 +36,7 @@ export function BuildDetailsFacts({compatibility,inspection}:{compatibility?:Bui
   rows.push([t('WASM interface','Інтерфейс WASM'),[
    `WASM v${wasm.version}`,
    wasm.rpc_export?t('RPC export','Експорт RPC'):'',
-   wasm.world_export?t('Persistence export','Експорт збереження стану'):'',
+   wasm.world_export?t('Legacy checkpoint export (inactive)','Старий експорт збережень (неактивний)'):'',
   ].filter(Boolean).join(' · ')])
  }
  if(report?.sessions_policy) {
@@ -44,7 +44,7 @@ export function BuildDetailsFacts({compatibility,inspection}:{compatibility?:Bui
   rows.push([t('Sessions policy','Політика сесій'),[
    t(`Max players: ${p.max_players}`,`Гравців: до ${p.max_players}`),
    [p.relay?'Relay':'',p.wasm?'WASM':''].filter(Boolean).join(' + '),
-   p.save?t('Persistent saves','Збереження сесій'):'',
+   p.save?t('Legacy checkpoints retired','Старі збереження сесій вимкнено'):'',
   ].filter(Boolean).join(' · ')])
  }
  return <div className="build-inspection">

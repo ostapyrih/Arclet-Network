@@ -150,7 +150,7 @@ func verifyPrivateMultiplayerCanary(t *testing.T, db *sql.DB) {
 	call("/api/v1/developer/runtime/"+game, instanceAdminInput{Action: "configure", Spec: &spec}, "", cli, 200)
 	// Queue configuration is intentionally explicit, never granted by sharing.
 	call("/api/v1/developer/matchmaking/"+game, map[string]any{
-		"version": pkg.version, "transport": "wasm", "seats": 2, "enabled": true,
+		"version": pkg.version, "enabled": true,
 	}, ownerToken, "", 204)
 	const lobby = "/api/v1/id/lobby"
 	other.Action = "queueJoin"

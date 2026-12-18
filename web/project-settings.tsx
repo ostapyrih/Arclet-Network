@@ -29,29 +29,3 @@ export function Capabilities({data:m}:{data:Manifest}){
     {m.ram_wanted!=null&&<p>{t('Target RAM','Бажана RAM')} · {m.ram_wanted} B</p>}
   </div>
 }
-
-export function MatchSettings({data:m,busy,change}:{data:Manifest;busy:boolean;change:(policy:Pick<Manifest,'sessions'>)=>void}){
-  const session:Sessions=m.sessions||{max_players:4,player_create:true,relay:true,wasm:!!m.server,save:false}
-  function edit(changes:Partial<Sessions>){
-    change({sessions:{...session,...changes}})
-  }
-  return <div className="svc-policy">
-    <h4>{t('Session settings','Налаштування сесій')}</h4>
-    {!m.sessions&&<>
-      <p>{t('No Sessions policy yet. Edit a value or add these defaults.','Політики сесій ще немає. Змініть параметр або додайте типові значення.')}</p>
-      <button type="button" className="dev-secondary" disabled={busy} onClick={()=>edit({})}>{t('Use defaults','Взяти типові значення')}</button>
-    </>}
-    <fieldset disabled={busy}>
-      <label>{t('Player limit','Ліміт гравців')} <input type="number" min="1" max="32" required name="max_players"
-        value={session.max_players||''} onChange={e=>edit({max_players:Number(e.target.value)})}/></label>
-      <label><input type="checkbox" name="player_create" checked={session.player_create}
-        onChange={e=>edit({player_create:e.target.checked})}/>{t('Players can host their own servers','Гравці можуть створювати власні сервери')}</label>
-        <label><input type="checkbox" name="relay" checked={session.relay} disabled={!m.server}
-          onChange={e=>edit({relay:e.target.checked})}/>UDP Relay</label>
-        <label><input type="checkbox" checked={session.wasm} disabled/>WASM · {m.server||t('Add server in the SDK','Задайте server в SDK')}</label>
-        <label><input type="checkbox" name="save" checked={session.save} disabled={!session.wasm}
-          onChange={e=>edit({save:e.target.checked})}/>{t('Save session state via arc_world','Зберігати стан сесії через arc_world')}</label>
-    </fieldset>
-    {!m.server&&<small>{t('Relay is required without WASM. Add a server module in game.json to save session state.','Без WASM потрібен Relay. Для збереження стану додайте серверний модуль у game.json.')}</small>}
-  </div>
-}

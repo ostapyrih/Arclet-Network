@@ -162,15 +162,8 @@ func syncModules(ctx context.Context, db *sql.DB, root ed25519.PublicKey, get fe
 			log.Print(e)
 			continue
 		}
-		if g.Sessions != nil && g.Sessions.Save {
-			if _, e = vm.checkpointBuffer(); e != nil {
-				vm.close()
-				continue
-			}
-		} else if vm.module.ExportedFunction("arc_world") != nil {
-			vm.close()
-			continue
-		}
+		// Old signed packages may still export a checkpoint function. It
+		// is not called, and does not prevent normal Sessions or RPC use.
 		hasRPC := vm.hasRPC()
 		vm.close()
 		if err := registerStoreSessionModule(db, g, v, wasm, hasRPC); err != nil {
@@ -199,16 +192,15 @@ func watchStore(db *sql.DB) {
 }
 
 type vm struct {
-	measure       func(time.Duration)
-	checkpointPtr uint32
-	persistent    bool
-	target        int
-	rt            wazero.Runtime
-	module        api.Module
-	event         api.Function
-	ptr           uint32
-	window        time.Time
-	spent         time.Duration
+	measure    func(time.Duration)
+	persistent bool
+	target     int
+	rt         wazero.Runtime
+	module     api.Module
+	event      api.Function
+	ptr        uint32
+	window     time.Time
+	spent      time.Duration
 }
 
 func (v *vm) hasRPC() bool {

@@ -15,14 +15,14 @@ config = dict(revision=3, services=dict(matches=False, storage=True),
               listing=dict(name={}, description={}, assets={}))
 # Separate expected build and runtime registration. No assumptions about the RPC body.
 samples = [
-    dict(version=0x10001, kind='sessions', stage='development', registered=True, published=False,
+    dict(version=0x10001, kind='sessions', stage='development', registered=True, published=False, queue_eligible=True,
          wasm=True, wasm_registered=True, rpc=None, capacity=4, player_create=True, relay=True, can_save=False),
     dict(version=0x10000, kind='world', stage='production', registered=True, published=True,
          wasm=True, wasm_registered=True, rpc=True, capacity=8, player_create=True, relay=False, can_save=True),
     dict(version=0x10002, kind='sessions', stage='unregistered', registered=False, published=False,
          wasm=True, wasm_registered=False, rpc=None, capacity=4, player_create=False, relay=True, can_save=False),
 ]
-mode = dict(usage='fail', write=200, reads=0, nick='Sample', environment='Production')
+mode = dict(usage='fail', queue_write=204, write=200, reads=0, nick='Sample', environment='Production')
 held, writes, errors, probes, queue_writes = [], [], [], [], []
 queues = []
 runtime_templates, runtime_servers, runtime_calls = [], [], []
@@ -70,7 +70,14 @@ def route(r):
     if u.endswith('/developer/matchmaking/'+game):
         body=r.request.post_data_json
         queue_writes.append(body)
-        queues[:] = [dict(body, waiting=2, matched_count=5, average_wait_ms=1800)]
+        assert set(body)=={'version','enabled'}, body
+        if mode['queue_write']!=204:
+            return r.fulfill(status=mode['queue_write'],body='')
+        q=next((q for q in queues if q['version']==body['version']),None)
+        if q is None:
+            queues.append(dict(body, waiting=2, matched_count=5, average_wait_ms=1800))
+        else:
+            q['enabled']=body['enabled']
         return r.fulfill(status=204,body='')
     if u.endswith('/developer/services/'+game):
         body = r.request.post_data_json
@@ -123,7 +130,6 @@ with sync_playwright() as pw:
     p.goto(url)
     svc = p.locator('.services')
     settings = svc.locator('.match-options')
-    limit = settings.locator('[name=max_players]')
     switch = settings.get_by_role('switch')
     submit = settings.locator('button[type=submit]')
     refresh = svc.get_by_role('button',name='Refresh',exact=True)
@@ -131,19 +137,16 @@ with sync_playwright() as pw:
         link=svc.locator(f'a[href="#{key}"]')
         link.click()
         expect(link).to_have_attribute("aria-current","page")
-        sdk()
     def sdk():
         toggle=svc.locator('.svc-sdk-toggle')
         if toggle.get_attribute('aria-expanded')!='true':
             toggle.click()
     def section(name):
         svc.locator('.svc-runtime-tabs').get_by_role('button',name=name,exact=True).click()
-    sdk()
     expect(svc.get_by_role('alert')).to_contain_text('Could not update live data')
-    expect(limit).to_have_value('4')
-    limit.fill('33')
-    expect(submit).to_be_disabled()
+    expect(svc.locator('.svc-sdk-toggle, [name=max_players]')).to_have_count(0)
     tab('runtime')
+    sdk()
     switch.click()
     assert not writes
     expect(submit).to_be_enabled()
@@ -151,9 +154,6 @@ with sync_playwright() as pw:
     expect(settings.get_by_role('status')).to_contain_text('Saved')
     assert writes==[dict(revision=3,services=dict(runtime=True))]
     tab('matches')
-    expect(limit).to_have_value('33')
-    expect(submit).to_be_disabled()
-    limit.fill('12')
 
     mode['usage']='hold'
     refresh.click()
@@ -168,17 +168,46 @@ with sync_playwright() as pw:
     expect(svc.locator('input[type=month]')).to_have_count(0)
     mode['usage']='ok'
     auto=svc.locator('section').filter(has=p.get_by_role('heading',name='Automatic matchmaking',exact=True))
-    expect(auto.get_by_role('button',name='Save queue')).to_be_disabled()
-    expect(auto.get_by_label('Transport')).not_to_be_visible()
-    auto.get_by_role('switch',name='Accept new searches').check()
-    auto.get_by_role('spinbutton').fill('3')
-    auto.get_by_role('button',name='Save queue').click()
+    queue=auto.get_by_role('switch',name='Accept new searches')
+    expect(queue).not_to_be_checked()
+    expect(svc.locator('.svc-sdk-toggle, [name=max_players], .svc-queue-more')).to_have_count(0)
+    expect(auto.get_by_role('button')).to_have_count(0)
+    expect(auto.get_by_role('spinbutton')).to_have_count(0)
+    expect(svc.locator('.svc-queue-build select')).to_have_count(0)  # Only one eligible build.
+    expect(svc.locator('.svc-build-pill')).to_have_text('1.0.1 · Development')
+    queue.check()
     expect(auto).to_contain_text('5 rosters assembled')
     expect(auto).to_contain_text('2 waiting')
-    expect(auto.get_by_role('button',name='Saved')).to_have_attribute('data-saved','true')
-    expect(auto.get_by_role('button',name='Saved')).to_be_disabled()
-    assert queue_writes==[dict(version=0x10001,seats=3,transport='wasm',enabled=True)]
+    assert queue_writes==[dict(version=0x10001,enabled=True)]
     assert writes==[dict(revision=3,services=dict(runtime=True))]
+    mode['queue_write']=503
+    queue.uncheck()
+    expect(auto.get_by_role('alert')).to_contain_text('Could not update the queue')
+    expect(queue).to_be_checked()  # A failed write must not stick.
+    mode['queue_write']=204
+    queue.uncheck()
+    expect(auto.get_by_role('alert')).to_have_count(0)
+    expect(queue).not_to_be_checked()
+    expect(auto).to_contain_text('5 rosters assembled')
+    assert queue_writes[-2:]==[dict(version=0x10001,enabled=False)]*2
+    p.reload()
+    expect(queue).not_to_be_checked()
+    # Existing queues remain switchable and retain their counters even if a
+    # build is no longer eligible to create a fresh queue.
+    samples[2]['queue_eligible']=True
+    refresh.click()
+    picker=svc.locator('.svc-queue-build select')
+    expect(picker.locator('option')).to_have_count(2)
+    picker.select_option(str(0x10002))
+    wait_for=p.expect_response('**/api/v1/id/usage')
+    with wait_for:
+        queue.check()
+    samples[2]['queue_eligible']=False
+    refresh.click()
+    expect(picker).to_have_value(str(0x10002))
+    expect(queue).to_be_checked()
+    picker.select_option(str(0x10001))
+    expect(queue).not_to_be_checked()
     tab('runtime')
     servers=svc.get_by_role('region',name='Servers')
     expect(servers.get_by_role('textbox',name='Instance key')).to_have_count(0)
@@ -214,32 +243,18 @@ with sync_playwright() as pw:
 
     svc.locator('input[type=month]').fill('2023-02')
     expect(svc.get_by_text('Player minutes',exact=True).locator('..').locator('dd')).to_have_text('23')
-    tab('matches')
-    p.reload()
+    # Runtime retains an independent draft; Matchmaking has no SDK editor.
     sdk()
-    expect(limit).to_have_value('12')
-    expect(switch).not_to_be_checked()
-    submit.click()
-    expect(settings.get_by_role('status')).to_contain_text('Saved')
-    assert writes[-1]['services']==dict(matches=False)
-    assert writes[-1]['manifest']['sessions']['max_players']==12
-    assert writes[-1]['manifest']['version']=='1.0.1'
-    assert 'listing' not in writes[-1]
-
-    # Cancel only this draft; leave the independently edited one available.
-    tab('runtime')
+    expect(switch).to_be_checked()
     switch.click()
     tab('matches')
-    limit.fill('15')
-    settings.get_by_role('button', name='Cancel').click()
-    expect(limit).to_have_value('12')
+    expect(svc.locator('.svc-sdk-toggle, .svc-draft')).to_have_count(0)
     tab('runtime')
     expect(switch).not_to_be_checked()
-    settings.get_by_role('button', name='Cancel').click()
+    settings.get_by_role('button',name='Cancel').click()
     expect(switch).to_be_checked()
 
-    tab('matches')
-    limit.fill('13')
+    switch.click()
     mode['write']=503
     submit.click()
     expect(settings.get_by_role('alert')).to_contain_text('Change not saved')
@@ -250,25 +265,23 @@ with sync_playwright() as pw:
     mode['write']=409
     submit.click()
     config['revision']+=1
-    config['manifest']['sessions']['max_players']=8
     expect(settings.get_by_role('alert')).to_contain_text('Settings changed elsewhere')
-    expect(limit).to_have_value('13')
+    expect(switch).not_to_be_checked()
     expect(submit).to_be_disabled()
     settings.get_by_role('button',name='Discard and reload').click()
-    expect(limit).to_have_value('8')
+    expect(switch).to_be_checked()
     mode['write']=200
 
-    limit.fill('16')
+    switch.click()
     mode['nick']='AnotherOwner'
     p.reload()
     sdk()
-    expect(limit).to_have_value('8')
+    expect(switch).to_be_checked()
     mode['nick']='Sample'
     p.reload()
     sdk()
-    expect(limit).to_have_value('16')
+    expect(switch).not_to_be_checked()
     settings.get_by_role('button',name='Cancel').click()
-    tab('runtime')
     section('Diagnostics')
     expect(svc.locator('.svc-version').first).to_contain_text('RPC unknown')
     expect(svc.locator('.svc-version').nth(1)).to_contain_text('RPC requires a Sessions policy')
@@ -283,7 +296,7 @@ with sync_playwright() as pw:
 
     # An obsolete stored toggle cannot bleed into separate SDK drafts.
     old=config['revision']
-    p.evaluate("([key,rev])=>sessionStorage.setItem(key,JSON.stringify({revision:rev,flags:{storage:false,runtime:false}}))",
+    p.evaluate("([key,rev])=>sessionStorage.setItem(key,JSON.stringify({revision:rev,flags:{storage:false,matches:true,runtime:false},policy:{sessions:{max_players:19}}}))",
                ['arclet:services:v1:Sample:'+game,old])
     p.reload()
     sdk()
@@ -337,22 +350,14 @@ with sync_playwright() as pw:
     config.update(revision=30,services={},manifest={})
     p.evaluate("localStorage.setItem('arclet-language','en')")
     p.reload()
+    tab('runtime')
     sdk()
-    settings.get_by_role('button',name='Use defaults').click()
-    submit.click()
-    expect(settings.get_by_role('status')).to_contain_text('Saved')
-    assert writes[-1]['services']==dict(matches=False)
-    assert writes[-1]['manifest']['sessions']['max_players']==4
     switch.click()
     submit.click()
     expect(settings.get_by_role('status')).to_contain_text('Saved')
-    assert writes[-1]==dict(revision=31,services=dict(matches=True))
-    # Real wire-up is not a visual test: guard the layout that used to pass these
-    # interactions even though the row buttons only filled one third of the table.
-    sdk_button=svc.locator('.svc-sdk-toggle')
-    if sdk_button.get_attribute('aria-expanded')=='true':
-        sdk_button.click()
-    svc.locator('a[href="#runtime"]').click()
+    assert writes[-1]==dict(revision=30,services=dict(runtime=True))
+    # Guard the full-width rows and the exact positions of their header columns.
+    svc.locator('.svc-sdk-toggle').click()
     section('Servers')
     for width in (320,390,1280):
         p.set_viewport_size(dict(width=width,height=920))
@@ -370,6 +375,7 @@ with sync_playwright() as pw:
     runtime_templates.clear()
     runtime_servers.clear()
     p.goto(url+'#matches')
+    expect(refresh).to_be_enabled()
     refresh.click()
     expect(svc.get_by_role('heading',name='No eligible builds')).to_be_visible()
     svc.locator('a[href="#runtime"]').click()

@@ -592,6 +592,8 @@ func identity(db *sql.DB, matches *hub, cloudRPC ...func(context.Context, reques
 				fail(http.StatusGone, errWorldRetired.Error())
 			case errors.Is(err, errLobbyRetired):
 				fail(http.StatusGone, errLobbyRetired.Error())
+			case errors.Is(err, errSessionCheckpointRetired):
+				fail(http.StatusGone, errSessionCheckpointRetired.Error())
 			case errors.Is(err, errPublishUnavailable):
 				fail(503, "GitHub Store publishing is not configured")
 			case errors.Is(err, errDenied) || errors.Is(err, sql.ErrNoRows):

@@ -1,4 +1,4 @@
-import {MatchSettings,type Manifest} from './project-settings'
+import type {Manifest} from './project-settings'
 import {useEffect,useState} from 'react'
 import {t} from './language'
 
@@ -63,23 +63,16 @@ export function useSettings(game:string,owner:boolean){
 
 // Keep only the edited controls in this tab, never listing contents or an entire manifest.
 // Service flags, the SDK manifest and Store listing share one optimistic revision.
-type PolicyEdit=Pick<Manifest,'sessions'>
-type Pending={revision:number;flags:Config['services'];policy?:PolicyEdit}
+type DraftKey=Exclude<Key,'matches'>
+type Pending={revision:number;flags:Partial<Record<DraftKey,boolean>>}
 function restore(key:string):Pending|undefined{
   try{
     const p:Pending=JSON.parse(sessionStorage.getItem(key)||'null')
     if(!p||!Number.isSafeInteger(p.revision)||!p.flags||Array.isArray(p.flags)||typeof p.flags!=='object')return
-    const flags=Object.entries(p.flags).filter(([k])=>k!=='storage')
-    if(!flags.every(([k,v])=>Object.hasOwn(guides,k)&&typeof v==='boolean'))return
-    p.flags=Object.fromEntries(flags)
-    if(!flags.length&&!p.policy)return
-    if(p.policy){
-      const value=p.policy.sessions
-      const fields=['player_create','relay','wasm','save']
-      if(!value||Object.keys(p.policy).length!==1||!Number.isFinite(value.max_players)||
-        Object.keys(value).length!==fields.length+1||!fields.every(f=>typeof (value as Record<string,unknown>)[f]==='boolean'))return
-    }
-    return p
+    // The setup for signed Sessions belongs to game code, not this web draft.
+    const flags=Object.entries(p.flags).filter(([k])=>k!=='storage'&&k!=='matches')
+    if(!flags.length||!flags.every(([k,v])=>Object.hasOwn(guides,k)&&typeof v==='boolean'))return
+    return {revision:p.revision,flags:Object.fromEntries(flags)}
   }catch{return}
 }
 
@@ -93,9 +86,9 @@ export function useServiceDraft(nick:string,game:string,owner:boolean){
   const [refreshing,refresh]=useState(false)
   const busy=sdk.busy||refreshing
   const stale=!!pending&&(failure===409||failure===-1||pending.revision!==config?.revision)
-  const manifest={...config?.manifest,...pending?.policy}
+  const manifest=config?.manifest??{}
   const flags={...config?.services,...pending?.flags}
-  const changed=(Object.keys(guides) as Key[]).filter(k=>pending?.flags[k]!==undefined||k==='matches'&&pending?.policy)
+  const changed=(Object.keys(pending?.flags||{}) as DraftKey[])
   function remember(next?:Pending){
     set(next)
     try{
@@ -103,43 +96,32 @@ export function useServiceDraft(nick:string,game:string,owner:boolean){
       else sessionStorage.removeItem(key)
     }catch{/* Private browsing may disable storage. Keep the in-memory draft. */}
   }
-  function edit(flag?:Key,policy=pending?.policy){
+  function edit(flag:DraftKey){
     if(!owner||!config||busy||stale)return
     done(undefined)
     const changes={...pending?.flags}
-    if(flag){
-      if(flag in changes)delete changes[flag]
-      else changes[flag]=!config.services[flag]
-    }
-    if(policy){
-      const same=(a?:object,b?:object)=>a===b||!!a&&!!b&&Object.entries(a).every(([k,v])=>v===Reflect.get(b,k))
-      if(same(policy.sessions,config.manifest.sessions))policy=undefined
-    }
-    const dirty=!!policy||!!Object.keys(changes).length
-    remember(dirty?{revision:config.revision,flags:changes,policy}:undefined)
+    if(flag in changes)delete changes[flag]
+    else changes[flag]=!config.services[flag]
+    const dirty=!!Object.keys(changes).length
+    remember(dirty?{revision:config.revision,flags:changes}:undefined)
     if(!dirty)fail(undefined)
   }
-  async function save(id:Key){
+  async function save(id:DraftKey){
     if(!owner||!config||!pending||busy||stale||!changed.includes(id))return
-    const policy=id==='matches'?pending.policy:undefined
-    const seats=manifest.sessions?.max_players??0
-    if(policy&&(!Number.isInteger(seats)||seats<1||seats>32))return
     fail(undefined)
     // Only the active service is saved. After our own success, rebase pending
     // sibling edits onto the revision returned for this atomic write.
     const patch:Config['services']=pending.flags[id]===undefined?{}:{[id]:pending.flags[id]}
-    if(policy)patch.matches=!!flags.matches
     let status=0
-    const next=await sdk.update(pending.revision,patch,policy?manifest:undefined,undefined,code=>status=code)
+    const next=await sdk.update(pending.revision,patch,undefined,undefined,code=>status=code)
     if(next){
       const remaining={...pending.flags}
       delete remaining[id]
-      const remainingPolicy=id==='matches'?undefined:pending.policy
-      remember(Object.keys(remaining).length||remainingPolicy?{revision:next.revision,flags:remaining,policy:remainingPolicy}:undefined)
+      remember(Object.keys(remaining).length?{revision:next.revision,flags:remaining}:undefined)
       done(id)
     }else fail(status)
   }
-  async function cancel(id:Key){
+  async function cancel(id:DraftKey){
     if(busy||!pending)return
     if(stale){
       // A foreign write may have changed several fields. Do not silently
@@ -150,8 +132,7 @@ export function useServiceDraft(nick:string,game:string,owner:boolean){
     }else{
       const flags={...pending.flags}
       delete flags[id]
-      const policy=id==='matches'?undefined:pending.policy
-      remember(Object.keys(flags).length||policy?{...pending,flags,policy}:undefined)
+      remember(Object.keys(flags).length?{...pending,flags}:undefined)
     }
     fail(undefined);done(undefined)
   }
@@ -159,14 +140,12 @@ export function useServiceDraft(nick:string,game:string,owner:boolean){
   return {config,busy,readError:sdk.error,flags,manifest,edit,changed,save,cancel,stale,failure,saved}
 }
 
-export function ServiceHeader({game,id,state,owner}:{game:string;id:Key;state:ReturnType<typeof useServiceDraft>;owner:boolean}){
+export function ServiceHeader({game,id,state,owner}:{game:string;id:DraftKey;state:ReturnType<typeof useServiceDraft>;owner:boolean}){
   const {config,busy,stale,readError,flags,manifest,changed,failure,saved}=state
   const [,help,example]=guides[id]
   const dirty=changed.includes(id)
   const enabled=flags[id]
   const network=location.origin==='https://arclet.ostapyrih.com'?'':' --network '+location.origin
-  const limit=manifest.sessions?.max_players??1
-  const badLimit=id==='matches'&&(!Number.isInteger(limit)||limit<1||limit>32)
   return <>
     <form className="match-options svc-draft" onSubmit={e=>{e.preventDefault();void state.save(id)}}>
       <div className="svc-switch"><h3>{t('SDK draft','Чернетка SDK')}</h3>
@@ -177,18 +156,16 @@ export function ServiceHeader({game,id,state,owner}:{game:string;id:Key;state:Re
       {owner&&!config&&!readError&&<p role="status">{t('Loading SDK settings…','Завантаження налаштувань SDK…')}</p>}
       {owner&&config&&<>
         <p>{t('Sync this draft to game.json before building. Published versions stay unchanged.','Синхронізуйте чернетку з game.json перед збіркою. Випущені версії залишаються без змін.')}</p>
-        {id==='matches'&&<MatchSettings data={manifest} busy={busy||stale} change={policy=>state.edit(undefined,policy)}/>}
         {id==='runtime'&&<p>{manifest.server?'WASM · '+manifest.server:t('No WASM module. Set server in game.json and implement arc_rpc for RPC calls.','Модуля WASM немає. Вкажіть server у game.json і реалізуйте arc_rpc для викликів RPC.')}</p>}
         {id==='awards'&&manifest.achievements?.map(a=><div className="svc-line" key={a.id}><strong>{a.title}</strong><span>{a.id}</span><b>{t('Goal','Ціль')} · {a.goal??1}</b></div>)}
         {id==='awards'&&!manifest.achievements?.length&&<p>{t('No achievements defined in game.json.','У game.json ще немає досягнень.')}</p>}
         {dirty&&<>
           <p className="svc-dirty">{t('Unsaved','Не збережено')}: {guides[id][0]}</p>
-          {badLimit&&<p role="alert">{t('Set the player limit in Matchmaking to 1–32.','Вкажіть у «Матчах» ліміт від 1 до 32 гравців.')}</p>}
           {failure===-1?<p role="alert">{t('Could not reload. Your edits are still here.','Не вдалося оновити. Ваші правки збережено локально.')}</p>:
             stale?<p role="alert">{t('Settings changed elsewhere. Your edits were not saved. Reload to discard them and use the latest revision.','Налаштування змінилися деінде. Правки не збережено. Оновіть, щоб відкинути їх і завантажити останню ревізію.')}</p>:
             failure!==undefined&&<p role="alert">{t('Change not saved. Check the settings and retry.','Зміну не збережено. Перевірте налаштування й повторіть.')}</p>}
           <div className="svc-actions">
-            <button type="submit" disabled={busy||stale||badLimit}>{t('Save settings','Зберегти налаштування')}</button>
+            <button type="submit" disabled={busy||stale}>{t('Save settings','Зберегти налаштування')}</button>
             <button type="button" className="dev-secondary" disabled={busy} onClick={()=>void state.cancel(id)}>{stale?t('Discard and reload','Відкинути й оновити'):t('Cancel','Скасувати')}</button>
           </div>
         </>}
