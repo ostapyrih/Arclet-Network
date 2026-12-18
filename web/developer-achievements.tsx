@@ -227,7 +227,7 @@ export function DeveloperAchievements({game,settings,unlocks,refreshUsage}:{
   {loading&&!data&&<p role="status">{t('Loading drafts…','Завантажуємо чернетки…')}</p>}
   {data&&<div className="award-work">
     <div className="award-well">
-     <div className="award-list-head"><h4>{t('Achievement list','Список досягнень')}</h4><small>{data.declarations.length}</small></div>
+     <div className="award-list-head"><h4>{t('SDK draft','Чернетка SDK')}</h4><small>{data.declarations.length}</small></div>
      <div className="award-list">{data.declarations.map(def=>{
       const d=byCode.get(def.id),active=selected===def.id
       return <button key={def.id} type="button" className="dev-secondary award-entry" aria-pressed={active} disabled={locked&&!active} onClick={()=>select(def.id)}>
@@ -248,9 +248,9 @@ export function DeveloperAchievements({game,settings,unlocks,refreshUsage}:{
     <div className="award-well">{current?
      <DraftForm key={revision+':'+current.id} game={game} original={currentDraft} def={current} onLock={setLocked}
       onSave={next=>setData(old=>old&&({...old,drafts:[...old.drafts.filter(x=>x.code!==next.code),next]}))}/>
-     :<p>{t('No achievements declared yet.','Досягнень у game.json ще немає.')}</p>}</div>
+     :<p>{t('No achievements in the SDK draft.','У чернетці SDK досягнень поки немає.')}</p>}</div>
   </div>}
-  {data&&<AchievementPublisher key={game+':'+revision} game={game} drafts={data.drafts} editing={locked||loading} fallback={instruction()}/>}
+  <AchievementPublisher key={game+':'+revision} game={game} drafts={data?.drafts??[]} editing={locked||loading||failed||!data} fallback={instruction()}/>
   <details className="award-usage"><summary>{t('SDK and usage details','Деталі SDK та використання')}</summary>
     {unlocks!==undefined&&<small>{t('Unlocks · all time','Відкриті досягнення · за весь час')}: {unlocks.toLocaleString(language)}</small>}
     <p>{guides.awards[1]}</p><code>arclet services</code>

@@ -65,3 +65,11 @@
 .services label.award-icon-file{display:inline-flex;color:#e3eaf3;font:650 12px system-ui}
 .services .award-fields input:not([type=file]){margin:0}
 .award-drafts .award-head h3{margin:0}
+.award-store{margin-top:8px}
+.award-store-head,.award-store-list li{display:flex;justify-content:space-between;align-items:center;gap:6px 12px}
+.award-store-head{flex-wrap:wrap}
+.award-store-list{list-style:none;padding:0;margin:6px 0 0}
+.award-store-list li{border-top:1px solid #354050;padding:6px 0;font-size:12px}
+.award-store-list li:last-child{padding-bottom:0}
+.award-store-list li>span{min-width:0}
+.award-store-list .award-store-goal{flex:none}

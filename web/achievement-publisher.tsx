@@ -57,12 +57,21 @@ export function AchievementPublisher({game,drafts,editing,fallback}:{game:string
   finally{lock(false)}
  }
  return <>
-  <div className="award-draft-publish">
-   <span><strong>Store v{formatGameVersion(release.version)}</strong> · {t('Review','Рев’ю')} #{release.review_id} · {release.declarations.length} {t('in build','у збірці')} · {Object.keys(selected).length} {t('matching drafts','відповідних чернеток')}</span>
-   <button className="dev-secondary" disabled={editing} data-success={published||undefined} aria-live="polite"
-    onClick={()=>{setStatus('');check(true)}}>
-    {published?t('✓ Presentation published','✓ Оформлення опубліковано'):t('Review publication','Перевірити публікацію')}
-   </button>
+  <div className="award-well award-store" aria-labelledby={titleId+'-store'}>
+   <div className="award-store-head">
+    <div><h4 id={titleId+'-store'}>{t('Achievements in Store','Досягнення у Store')}</h4>
+     <small>Store v{formatGameVersion(release.version)} · {t('Review','Рев’ю')} #{release.review_id} · {release.declarations.length} {t('in build','у збірці')} · {Object.keys(selected).length} {t('matching drafts','відповідних чернеток')}</small></div>
+    <button className="dev-secondary" disabled={editing} data-success={published||undefined} aria-live="polite"
+     onClick={()=>{setStatus('');check(true)}}>
+     {published?t('✓ Presentation published','✓ Оформлення опубліковано'):t('Review publication','Перевірити публікацію')}
+    </button>
+   </div>
+   {release.declarations.length>0?<ul className="award-store-list">
+    {release.declarations.map(a=><li key={a.id}>
+     <span><strong>{a.title}</strong><small><code>{a.id}</code></small></span>
+     <small className="award-store-goal">{t('Goal','Ціль')}: {a.goal}</small>
+    </li>)}
+   </ul>:<small>{t('No achievements declared in this build.','У цій збірці досягнення не задекларовано.')}</small>}
   </div>
   {status&&<p role="alert">{status}</p>}
   <ModalFrame open={review&&!editing} className="award-dialog" labelledBy={titleId} blockDismiss={pending} onDismiss={()=>check(false)}>

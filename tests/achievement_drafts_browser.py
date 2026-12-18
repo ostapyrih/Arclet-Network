@@ -68,7 +68,10 @@ with sync_playwright() as pw:
                     writes.append(d)
                     drafts[:]=[dict(d, revision=len(writes), has_icon=False)]
                     return r.fulfill(json=drafts[0])
-                return r.fulfill(json=dict(declarations=definitions, drafts=drafts))
+                if mode.get('sdk_error'):
+                    return r.fulfill(status=503)
+                return r.fulfill(json=dict(declarations=[] if mode.get('sdk_empty') else definitions,
+                                           drafts=[] if mode.get('sdk_empty') else drafts))
             return r.fulfill(status=404, body='')
 
         p=browser.new_page(viewport=dict(width=width,height=850))
@@ -150,6 +153,22 @@ with sync_playwright() as pw:
         button('Review publication','Перевірити публікацію').click()
         button('Publish presentation','Опублікувати оформлення').click()
         expect(area).to_contain_text(word('Presentation published','Оформлення опубліковано'))
+        assert len(publications)==1
+        mode['sdk_empty']=True
+        p.reload()
+        expect(p.locator('.award-entry')).to_have_count(0)
+        expect(area).to_contain_text(word('No achievements in the SDK draft.','У чернетці SDK досягнень поки немає.'))
+        release=p.locator('.award-store')
+        expect(release.get_by_role('heading')).to_have_text(word('Achievements in Store','Досягнення у Store'))
+        expect(release.locator('li strong')).to_have_text(['Find treasure','First arrival'])
+        expect(release.locator('li code')).to_have_text(['chests','arrival'])
+        expect(release.locator('li').first).to_contain_text(word('Goal: 10','Ціль: 10'))
+        expect(release).not_to_contain_text('Synthetic Explorer')
+        assert p.evaluate('document.documentElement.scrollWidth <= innerWidth'), (lang,width)
+        mode['sdk_error']=True
+        p.reload()
+        expect(release.locator('li')).to_have_count(2)
+        expect(button('Review publication','Перевірити публікацію')).to_be_disabled()
         assert len(publications)==1
         assert not errors, errors
         p.close()
