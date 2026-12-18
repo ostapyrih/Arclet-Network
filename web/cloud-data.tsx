@@ -42,6 +42,7 @@ const realmLabel=(realm:Realm)=>realm==='development'?'Development':realm==='tes
 
 function PrimaryDatabase({game,kind}:{game:string;kind:Kind}){
   const [realm,select]=useState<Realm>('testers')
+  if(kind==='files')return <PrimaryRealm key={game+':'+realm+':files'} game={game} realm={realm} kind={kind} selectRealm={select}/>
   return <>
     <div className="cd-row cd-environments">
       <div className="cd-realms" role="group" aria-label={t('Data environment','Середовище даних')}>
@@ -54,7 +55,7 @@ function PrimaryDatabase({game,kind}:{game:string;kind:Kind}){
   </>
 }
 
-function PrimaryRealm({game,realm,kind}:{game:string;realm:Realm;kind:Kind}){
+function PrimaryRealm({game,realm,kind,selectRealm}:{game:string;realm:Realm;kind:Kind;selectRealm?:(next:Realm)=>void}){
   const [data,setData]=useState<PrimaryData>()
   const [name,setName]=useState('')
   const [busy,setBusy]=useState(false)
@@ -109,21 +110,34 @@ function PrimaryRealm({game,realm,kind}:{game:string;realm:Realm;kind:Kind}){
     {error&&<p role="alert">{error}</p>}
     {message&&<p role="status">{message}</p>}
     {busy&&<p role="status">{t('Updating…','Оновлюємо…')}</p>}
-    <div className="cd-card">
+    {kind==='files'&&selectRealm?<div className="cd-file-toolbar">
+      <label>{t('Environment','Середовище')}<select id="cd-files-environment" value={realm} onChange={e=>{
+        const next=e.currentTarget.value
+        if(next==='development'||next==='testers'||next==='production'){selectRealm(next);requestAnimationFrame(()=>document.getElementById('cd-files-environment')?.focus({preventScroll:true}))}
+      }}>
+        {(['development','testers','production'] as const).map(env=><option key={env} value={env}>{realmLabel(env)}</option>)}
+      </select></label>
+      <div className="cd-file-access">
+        {data&&<button type="button" role="switch" aria-label={t('File Storage access for ','Доступ до File Storage: ')+realmLabel(realm)} aria-checked={data.enabled}
+          className="dev-secondary" disabled={busy} onClick={()=>void send(data.enabled?'disable':'enable')}>
+          <span aria-hidden="true" className="cd-access-dot"/>{data.enabled?t('Game access on','Доступ ігор увімкнено'):t('Game access off','Доступ ігор вимкнено')}
+        </button>}
+        <button type="button" className="dev-secondary" disabled={busy} onClick={()=>void send('status')}>{t('Refresh','Оновити')}</button>
+      </div>
+    </div>:<div className="cd-card">
       <div className="cd-row"><h4>{t('Game access','Доступ ігор')}</h4>
         <div className="cd-realms">
           <button type="button" className="dev-secondary" disabled={busy} onClick={()=>void send('status')}>{t('Refresh','Оновити')}</button>
-          {data&&<button type="button" role="switch" aria-label={(kind==='files'?t('File Storage access for ','Доступ до File Storage: '):t('Database access for ','Доступ до Database: '))+realmLabel(realm)} aria-checked={data.enabled}
+          {data&&<button type="button" role="switch" aria-label={t('Database access for ','Доступ до Database: ')+realmLabel(realm)} aria-checked={data.enabled}
             className="dev-secondary" disabled={busy} onClick={()=>void send(data.enabled?'disable':'enable')}>{data.enabled?t('Enabled','Увімкнено'):t('Disabled','Вимкнено')}</button>}
         </div>
       </div>
       {data&&<p>{t('Only eligible signed builds can connect. Disabling access keeps existing data.','Підключатися можуть лише сумісні підписані збірки. Вимкнення доступу не видаляє дані.')}</p>}
-    </div>
+    </div>}
     {data&&kind==='files'&&<>
-      <div className="cd-filemetrics"><div>{t('Collections','Колекції')}<strong>{data.collections.length} / {data.collectionLimit}</strong></div><div>{t('Per collection','На колекцію')}<strong>4 MiB</strong></div><div>{t('Per file on device','На файл на пристрої')}<strong>4 KiB</strong></div></div>
       <div className="cd-fileworkspace">
         <div className="cd-card">
-          <div className="cd-row"><h4>{t('Collections','Колекції')}</h4><button type="button" className="cd-primary" disabled={busy||data.collections.length>=data.collectionLimit} onClick={()=>{setCreate(true);setName('')}}>{t('New','Нова')}</button></div>
+          <div className="cd-row"><h4>{t('Collections','Колекції')} <small className="cd-collection-count">{data.collections.length}/{data.collectionLimit}</small></h4><button type="button" className="cd-primary" disabled={busy||data.collections.length>=data.collectionLimit} onClick={()=>{setCreate(true);setName('')}}>{t('New','Нова')}</button></div>
           {!data.collections.length&&<p>{t('No collections yet.','Колекцій ще немає.')}</p>}
           {data.collections.map(c=><button type="button" key={c.name} className="dev-secondary cd-filecollection" aria-pressed={!create&&selected?.name===c.name} onClick={()=>{setCreate(false);setName('');setChosen(c.name);showPane('files')}}>
             <strong>{c.name}</strong><small>{c.shared?t('Shared','Спільна'):t('Private','Приватна')} · {c.items} / {c.itemLimit} {t('files','файлів')} · {c.bytes.toLocaleString()} B</small></button>)}
@@ -144,7 +158,7 @@ function PrimaryRealm({game,realm,kind}:{game:string;realm:Realm;kind:Kind}){
             </>:<p>{t('Create a collection to manage files.','Створіть колекцію, щоб керувати файлами.')}</p>}
         </div>
       </div>
-      <p className="cd-filehint">{t('The server allows up to 1 MiB per file. Existing data stays in its environment; turning off game access does not delete it.','Сервер підтримує до 1 МіБ на файл. Дані лишаються у своєму середовищі; вимкнення доступу для гри не видаляє їх.')}</p>
+      <p className="cd-filehint">{t('Limits: 4 MiB per collection · 1 MiB per file via Console · 4 KiB via device.','Ліміти: 4 МіБ на колекцію · 1 МіБ на файл через консоль · 4 КіБ через пристрій.')}</p>
     </>}
     {data&&kind==='database'&&<div className="cd-card">
       <div className="cd-row"><h4>{t('Collections','Колекції')}</h4><small>{data.collections.length} / {data.collectionLimit}</small></div>

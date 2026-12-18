@@ -73,6 +73,8 @@ with sync_playwright() as pw:
     p.reload()
     p.get_by_role('link',name='Cloud Storage',exact=True).click()
     expect(root.get_by_role('heading',name='Cloud Storage')).to_be_visible()
+    expect(root.get_by_role('combobox',name='Environment',exact=True)).to_have_value('testers')
+    expect(root.locator('.cd-filemetrics')).to_have_count(0)
     root.get_by_role('button',name='New',exact=True).click()
     root.get_by_label('Collection name').fill('browser-files')
     root.get_by_role('button',name='Apply to Testers').click()
@@ -92,9 +94,9 @@ with sync_playwright() as pw:
     with p.expect_download() as save:
         row.get_by_role('button',name='Download',exact=True).click()
     assert save.value.suggested_filename=='field-notes.txt' and Path(save.value.path()).read_text()=='changed notes'
-    root.get_by_role('button',name='Store',exact=True).click()
+    root.get_by_role('combobox',name='Environment',exact=True).select_option('production')
     expect(root.locator('.cd-file-entry')).to_have_count(0)
-    root.get_by_role('button',name='Testers',exact=True).click()
+    root.get_by_role('combobox',name='Environment',exact=True).select_option('testers')
     expect(row).to_have_count(1)
     root.get_by_role('button',name='Rules',exact=True).click()
     expect(root.get_by_label('Rules JSON',exact=False)).to_be_visible()
