@@ -1,4 +1,4 @@
-import {Dropdown} from './dropdown'
+import type {ServiceRealm as Realm,Deployment} from './service-environment'
 import {useEffect,useRef,useState} from 'react'
 import {formatGameVersion} from './game-version'
 import {t} from './language'
@@ -23,12 +23,13 @@ function reason(code:string,action:PrimaryAction){
   }
 }
 
-export function CloudData({game,environment,failed,retry,storage=false}:{game:string;environment?:string;failed:boolean;retry:()=>void;storage?:boolean}){
+export function CloudData({game,realm,deployment,storage=false}:{game:string;realm:Realm;deployment:Deployment;storage?:boolean}){
+  const kind=storage?'files':'database'
   return <div className="svc-data cd-root">
-    {(!environment||failed||environment==='Development')&&<StorageTitle kind={storage?'files':'database'}/>}
-    {failed?<div role="alert">{t('Could not verify the environment.','Не вдалося перевірити середовище.')} <button className="dev-secondary" onClick={retry}>{t('Retry','Повторити')}</button></div>:
-      !environment?<p role="status">{t('Checking environment…','Перевіряємо середовище…')}</p>:
-      environment==='Development'?(storage?<p>{t('Cloud Storage is unavailable on this deployment.','Cloud Storage недоступне на цьому сервері.')}</p>:<Database game={game}/>):<PrimaryDatabase game={game} kind={storage?'files':'database'}/>}
+    {deployment==='Development'?<>
+      <StorageTitle kind={kind}/>
+      {storage?<p>{t('Cloud Storage is unavailable on this deployment.','Cloud Storage недоступне на цьому сервері.')}</p>:<Database game={game}/>}
+    </>:<PrimaryRealm game={game} kind={kind} realm={realm}/>}
   </div>
 }
 
@@ -53,7 +54,6 @@ function StorageTitle({enabled,busy=false,refreshing=false,refresh,access,realm,
 }
 
 type Kind='database'|'files'
-type Realm='development'|'testers'|'production'
 type PrimaryData={game:string;environment:Realm;enabled:boolean;filesAvailable?:boolean;collections:Collection[];collectionLimit:number}
 type PrimaryAction='status'|'create'|'enable'|'disable'|'validate-rules'|'apply-rules'
 type RuleInput={name:string;shared:boolean;rulesRevision:number;rawRules:string}
@@ -61,12 +61,7 @@ const ownerRules={version:1,read:'isOwner',create:'isOwner',update:'isOwner',del
 const ownerFileRules={...ownerRules,validate:{file:{maxBytes:8388608,contentTypes:['text/plain']}}}
 const realmLabel=(realm:Realm)=>realm==='development'?'Development':realm==='testers'?'Testers':'Store'
 
-function PrimaryDatabase({game,kind}:{game:string;kind:Kind}){
-  const [realm,select]=useState<Realm>('testers')
-  return <PrimaryRealm key={game+':'+realm+':'+kind} game={game} realm={realm} kind={kind} selectRealm={select}/>
-}
-
-function PrimaryRealm({game,realm,kind,selectRealm}:{game:string;realm:Realm;kind:Kind;selectRealm?:(next:Realm)=>void}){
+function PrimaryRealm({game,realm,kind}:{game:string;realm:Realm;kind:Kind}){
   const [data,setData]=useState<PrimaryData>()
   const [name,setName]=useState('')
   const [busy,setBusy]=useState(false)
@@ -140,14 +135,6 @@ function PrimaryRealm({game,realm,kind,selectRealm}:{game:string;realm:Realm;kin
   return <>
     <StorageTitle kind={kind} enabled={data?.enabled} busy={busy} refreshing={refreshing} realm={realm} refresh={()=>void send('status',undefined,true)} access={()=>{if(data)void send(data.enabled?'disable':'enable')}}/>
     {error&&!create&&<p role="alert">{error}</p>}
-    <div className="cd-file-toolbar">
-      <div className="svc-select-field"><span>{t('Environment','Середовище')}</span>
-        <Dropdown id="cd-files-environment" label={t('Environment','Середовище')} value={realm} onChange={next=>{
-          if(next==='development'||next==='testers'||next==='production'){
-            selectRealm?.(next);requestAnimationFrame(()=>document.getElementById('cd-files-environment')?.focus({preventScroll:true}))
-          }
-        }} options={(['development','testers','production'] as const).map(env=>({value:env,label:realmLabel(env)}))}/></div>
-    </div>
     {message&&!create&&<p className="cd-storage-feedback" role="status">{message}</p>}
     {data&&<>
       <div className="cd-fileworkspace">

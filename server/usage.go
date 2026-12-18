@@ -150,6 +150,8 @@ func (h *hub) collect() {
 }
 
 type gameUsage struct {
+	Realm                                               string `json:",omitempty"`
+	storeVersions                                       map[int]bool
 	Environment                                         string
 	Services                                            *gameServices `json:",omitempty"`
 	Rooms                                               []liveRoom
@@ -173,8 +175,14 @@ func usageReport(ctx context.Context, tx *sql.Tx, uid int64, in request, out *re
 		}
 		start = t
 	}
-	elapsed := min(now.Sub(start), start.AddDate(0, 1, 0).Sub(start)).Seconds()
 	out.Code = start.Format("2006-01")
+	if in.Environment != "" {
+		if !validServicesRealm(in.Environment) || !projectID.MatchString(in.Game) {
+			return errConflict
+		}
+		return scopedUsageReport(ctx, tx, uid, in, out, start, now)
+	}
+	elapsed := min(now.Sub(start), start.AddDate(0, 1, 0).Sub(start)).Seconds()
 	rows, err := tx.QueryContext(ctx, `SELECT d.game,coalesce(sum(u.player_ns),0),coalesce(max(u.peak),0),
  coalesce(sum(u.ingress),0),coalesce(sum(u.egress),0),coalesce(sum(u.calls),0),coalesce(sum(u.compute_ns),0),
  coalesce(sum(u.reads),0),coalesce(sum(u.writes),0),
@@ -206,5 +214,34 @@ func usageReport(ctx context.Context, tx *sql.Tx, uid int64, in request, out *re
 	if in.Game != "" && len(out.Usage) == 1 {
 		return services(ctx, tx, &out.Usage[0], out.Code, uid)
 	}
+	return nil
+}
+
+func scopedUsageReport(ctx context.Context, tx *sql.Tx, uid int64, in request, out *result, start, now time.Time) error {
+	var authorized bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM developer_projects WHERE game=$1 AND owner_id=$2)
+ OR EXISTS(SELECT FROM game_developers WHERE game=$1 AND account_id=$2)`, in.Game, uid).Scan(&authorized); err != nil {
+		return err
+	}
+	if !authorized {
+		return errDenied
+	}
+	g := gameUsage{Game: in.Game, Environment: consoleServicesDeployment(), Realm: in.Environment}
+	if servicesRealmScope(g.Realm).Diagnostics == scopeAvailable {
+		var ns, cpu float64
+		if err := tx.QueryRowContext(ctx, `SELECT coalesce(sum(player_ns),0),coalesce(max(peak),0),
+ coalesce(sum(ingress),0),coalesce(sum(egress),0),coalesce(sum(calls),0),coalesce(sum(compute_ns),0)
+ FROM service_usage WHERE game=$1 AND month=$2`, g.Game, start.Format("2006-01-02")).
+			Scan(&ns, &g.Peak, &g.Ingress, &g.Egress, &g.Calls, &cpu); err != nil {
+			return err
+		}
+		g.Minutes = ns / 6e10
+		g.AvgCCU = ns / 1e9 / max(min(now.Sub(start), start.AddDate(0, 1, 0).Sub(start)).Seconds(), 0.001)
+		g.ComputeSeconds = cpu / 1e9
+	}
+	if err := loadScopedServices(ctx, tx, &g, out.Code, uid); err != nil {
+		return err
+	}
+	out.Usage = []gameUsage{g}
 	return nil
 }

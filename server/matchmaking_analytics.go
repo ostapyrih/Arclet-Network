@@ -117,6 +117,9 @@ type queueAnalyticsBucket struct {
 }
 
 type queueAnalytics struct {
+	Environment   string                 `json:"environment,omitempty"`
+	Available     *bool                  `json:"available,omitempty"`
+	Reason        string                 `json:"reason,omitempty"`
 	Window        string                 `json:"window"`
 	CoverageStart *time.Time             `json:"coverage_start"`
 	Matched       int64                  `json:"matched"`
@@ -134,7 +137,7 @@ func queueWindow(now time.Time, window string) (time.Time, time.Duration, int, s
 	return now.Truncate(time.Hour).Add(-23 * time.Hour), time.Hour, 24, "hour"
 }
 
-func readQueueAnalytics(ctx context.Context, db *sql.DB, uid int64, game string, version int, window string) (queueAnalytics, error) {
+func readQueueAnalytics(ctx context.Context, db *sql.DB, uid int64, game string, version int, window string, storeOnly bool) (queueAnalytics, error) {
 	out := queueAnalytics{Window: window}
 	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	if err != nil {
@@ -148,7 +151,8 @@ func readQueueAnalytics(ctx context.Context, db *sql.DB, uid int64, game string,
  LEFT JOIN matchmaking_queues q ON q.game=p.game AND q.version=$2
  WHERE p.game=$1 AND p.owner_id=$3 AND (q.version IS NOT NULL
  OR EXISTS(SELECT FROM session_policy s WHERE s.game=p.game AND s.version=$2)
- OR EXISTS(SELECT FROM developer_builds b WHERE b.project=p.game AND b.version=$2))`, game, version, uid).Scan(&now, &since)
+ OR EXISTS(SELECT FROM developer_builds b WHERE b.project=p.game AND b.version=$2))
+ AND (NOT $4::boolean OR (`+consoleStoreVersionSQL("p.game", "$2")+`))`, game, version, uid, storeOnly).Scan(&now, &since)
 	if err != nil {
 		return out, err
 	}
@@ -223,14 +227,31 @@ func queueAnalyticsHTTP(db *sql.DB) http.HandlerFunc {
 		q, err := url.ParseQuery(r.URL.RawQuery)
 		game, window := r.PathValue("game"), q.Get("window")
 		version, parseErr := strconv.ParseUint(q.Get("version"), 10, 24)
-		if err != nil || parseErr != nil || !projectID.MatchString(game) ||
+		realm, realmErr := scopedServicesQuery(r)
+		if err != nil || parseErr != nil || realmErr != nil || !projectID.MatchString(game) ||
 			len(q["window"]) != 1 || len(q["version"]) != 1 || (window != "24h" && window != "7d") {
 			http.Error(w, "invalid analytics range or build", http.StatusBadRequest)
 			return
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
 		defer cancel()
-		out, err := readQueueAnalytics(ctx, db, uid, game, int(version), window)
+		if realm != "" && servicesRealmScope(realm).Matchmaking != scopeAvailable {
+			owner, err := scopedProjectOwner(ctx, db, game, uid)
+			if err != nil {
+				http.Error(w, "queue analytics unavailable", http.StatusServiceUnavailable)
+				return
+			}
+			if !owner {
+				http.NotFound(w, r)
+				return
+			}
+			unavailable := false
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(queueAnalytics{Window: window, Environment: realm, Available: &unavailable,
+				Reason: servicesRealmScope(realm).Matchmaking, Buckets: []queueAnalyticsBucket{}})
+			return
+		}
+		out, err := readQueueAnalytics(ctx, db, uid, game, int(version), window, realm != "")
 		if errors.Is(err, sql.ErrNoRows) {
 			http.NotFound(w, r)
 			return
@@ -238,6 +259,10 @@ func queueAnalyticsHTTP(db *sql.DB) http.HandlerFunc {
 		if err != nil {
 			http.Error(w, "queue analytics unavailable", http.StatusServiceUnavailable)
 			return
+		}
+		if realm != "" {
+			available := true
+			out.Environment, out.Available = realm, &available
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(out)

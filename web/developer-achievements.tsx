@@ -1,3 +1,5 @@
+import {formatGameVersion} from './game-version'
+import {useServiceSignal,type ServiceRealm} from './service-environment'
 import {AchievementPublisher} from './achievement-publisher'
 import {useEffect,useId,useState,type FormEvent} from 'react'
 import {language,t} from './language'
@@ -13,18 +15,20 @@ type Draft={
 type Data={declarations:Declaration[];drafts:Draft[]}
 const titleLimit=96, descriptionLimit=640, iconLimit=128*1024
 const endpoint=(game:string)=>'/api/v1/developer/achievement-drafts/'+encodeURIComponent(game)
+const draftRequest=(game:string)=>endpoint(game)+'?environment=development'
 const instruction=()=>t('Publish is unavailable. Upload a new build with --achievement-declarations and release it in the Store first.',
  'Публікація стане доступною після релізу нової збірки в Store. Завантажте її з --achievement-declarations.')
 const init=(def:Declaration):Draft=>({
  code:def.id,goal:def.goal,revision:0,name_en:def.title,name_uk:'',description_en:'',description_uk:'',secret:false,has_icon:false,
 })
 
-const draftIcon=(game:string,d:Draft)=>endpoint(game)+'/'+encodeURIComponent(d.code)+'/icon?r='+d.revision
+const draftIcon=(game:string,d:Draft)=>endpoint(game)+'/'+encodeURIComponent(d.code)+'/icon?environment=development&r='+d.revision
 const displayName=(def:Declaration,d?:Draft)=>d?(language==='uk'?d.name_uk||d.name_en:d.name_en)||def.title:def.title
 
 function DraftForm({game,original,def,onLock,onSave}:{
  game:string;original?:Draft;def:Declaration;onLock:(locked:boolean)=>void;onSave:(d:Draft)=>void
 }){
+ const requestSignal=useServiceSignal()
  const source=original??init(def)
  const [draft,setDraft]=useState({...source,goal:def.goal})
  const [lang,setLang]=useState<'en'|'uk'>(language)
@@ -56,6 +60,7 @@ function DraftForm({game,original,def,onLock,onSave}:{
   e.preventDefault()
   const fileInput=e.currentTarget.querySelector<HTMLInputElement>('input[type=file]')
   if(pending||exceeding||!draft.name_en.trim()||!canSave)return
+  const signal=requestSignal()
   setPending(true);setError('');setSaved(false)
   try{
    let encoded:string|undefined
@@ -66,8 +71,9 @@ function DraftForm({game,original,def,onLock,onSave}:{
     encoded=btoa(bin)
    }
    const {has_icon,...edit}=draft
-   const response=await fetch(endpoint(game),{method:'POST',headers:{'Content-Type':'application/json'},
-    body:JSON.stringify({...edit,icon:encoded,remove_icon:remove})})
+   if(signal.aborted)return
+   const response=await fetch(draftRequest(game),{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({...edit,icon:encoded,remove_icon:remove}),signal})
    if(response.status===409){setError(t('The SDK declaration or draft changed. Close this editor, refresh and check the new version.',
     'Декларація SDK або чернетка змінилася. Закрийте редактор, оновіть список і перевірте нову версію.'));return}
    if(response.status===422){
@@ -78,11 +84,12 @@ function DraftForm({game,original,def,onLock,onSave}:{
    }
    if(!response.ok)throw Error()
    const next:Draft=await response.json()
+   if(signal.aborted)return
    setDraft(next);setIcon(undefined);setRemove(false);setSaved(true)
    if(fileInput)fileInput.value=''
    onSave(next)
-  }catch{setError(t('Could not save your draft. Try again.','Не вдалося зберегти чернетку. Спробуйте ще раз.'))}
-  finally{setPending(false)}
+  }catch{if(!signal.aborted)setError(t('Could not save your draft. Try again.','Не вдалося зберегти чернетку. Спробуйте ще раз.'))}
+  finally{if(!signal.aborted)setPending(false)}
  }
  const editDraft=(next:Draft)=>{setDraft(next);setSaved(false)}
  return <form className="award-draft-form" onSubmit={submit}>
@@ -164,9 +171,11 @@ function DraftForm({game,original,def,onLock,onSave}:{
  </form>
 }
 
-export function DeveloperAchievements({game,settings,unlocks,refreshUsage}:{
- game:string;settings:ReturnType<typeof useServiceDraft>;unlocks?:number;refreshUsage:()=>void
+export type TestAchievementBuild={version:number;build_sha512:string;declarations:Declaration[]|null}
+export function DeveloperAchievements({game,realm,settings,testBuilds,refreshUsage}:{
+ game:string;realm:ServiceRealm;settings:ReturnType<typeof useServiceDraft>;testBuilds?:TestAchievementBuild[];refreshUsage:()=>void
 }){
+ const draftView=realm==='development',storeView=realm==='production'
  const [data,setData]=useState<Data>()
  const [failed,setFailed]=useState(false)
  const [loading,setLoading]=useState(true)
@@ -176,9 +185,10 @@ export function DeveloperAchievements({game,settings,unlocks,refreshUsage}:{
  const pendingAwards=settings.changed.includes('awards')
  const savedAwards=settings.saved==='awards'
  useEffect(()=>{
+  if(!draftView&&!storeView){setLoading(false);return}
   const controller=new AbortController()
   setFailed(false);setLoading(true)
-  fetch(endpoint(game),{signal:controller.signal}).then(async res=>{
+  fetch(draftRequest(game),{signal:controller.signal}).then(async res=>{
    if(!res.ok)throw Error()
    const next=await res.json() as Data
    if(!Array.isArray(next.declarations)||!Array.isArray(next.drafts))throw Error()
@@ -189,7 +199,7 @@ export function DeveloperAchievements({game,settings,unlocks,refreshUsage}:{
   }).catch(()=>{if(!controller.signal.aborted)setFailed(true)})
     .finally(()=>{if(!controller.signal.aborted)setLoading(false)})
   return ()=>controller.abort()
- },[game,revision])
+ },[game,revision,draftView,storeView])
  const byCode=new Map(data?.drafts.map(d=>[d.code,d]))
  const defs=new Map(data?.declarations.map(d=>[d.id,d]))
  const detached=data?.drafts.filter(d=>!defs.has(d.code))??[]
@@ -199,7 +209,7 @@ export function DeveloperAchievements({game,settings,unlocks,refreshUsage}:{
   <header className="award-head">
    <div className="award-head-copy"><h3>{t('Achievements','Досягнення')}</h3><span>- {t('Set how players see achievements.','Налаштуйте, як їх бачать гравці.')}</span></div>
    <div className="award-draft-options">
-    {settings.config&&<><button className="award-switch" type="button" role="switch" aria-checked={!!settings.flags.awards}
+    {draftView&&settings.config&&<><button className="award-switch" type="button" role="switch" aria-checked={!!settings.flags.awards}
       title={t('SDK draft only. Published versions do not change.','Лише чернетка SDK. Опубліковані версії не змінюються.')}
       disabled={settings.busy||settings.stale} onClick={()=>settings.edit('awards')}>
       <span>{t('In the next build','У наступній збірці')}</span><span className="cd-switch-track" aria-hidden="true"/>
@@ -220,11 +230,11 @@ export function DeveloperAchievements({game,settings,unlocks,refreshUsage}:{
     </button>
    </div>
   </header>
-  {settings.readError&&!settings.config&&<p role="alert">{settings.readError}</p>}
-  {pendingAwards&&settings.failure!==undefined&&<p role="alert">{settings.stale?t('Settings changed elsewhere. Reload before saving.','Налаштування змінилися деінде. Оновіть перед збереженням.'):t('Could not save settings. Try again.','Налаштування не збережено. Спробуйте ще раз.')}</p>}
-  {failed&&<p role="alert">{t('Could not load drafts. Refresh to retry.','Не вдалося завантажити чернетки. Натисніть «Оновити».')}</p>}
-  {loading&&!data&&<p role="status">{t('Loading drafts…','Завантажуємо чернетки…')}</p>}
-  {data&&<div className="award-work">
+  {draftView&&settings.readError&&!settings.config&&<p role="alert">{settings.readError}</p>}
+  {draftView&&pendingAwards&&settings.failure!==undefined&&<p role="alert">{settings.stale?t('Settings changed elsewhere. Reload before saving.','Налаштування змінилися деінде. Оновіть перед збереженням.'):t('Could not save settings. Try again.','Налаштування не збережено. Спробуйте ще раз.')}</p>}
+  {(draftView||storeView)&&failed&&<p role="alert">{t('Could not load drafts. Refresh to retry.','Не вдалося завантажити чернетки. Натисніть «Оновити».')}</p>}
+  {(draftView||storeView)&&loading&&!data&&<p role="status">{t('Loading drafts…','Завантажуємо чернетки…')}</p>}
+  {draftView&&data&&<div className="award-work">
     <div className="award-well">
      <div className="award-list-head"><h4>{t('SDK draft','Чернетка SDK')}</h4><small>{data.declarations.length}</small></div>
      <div className="award-list">{data.declarations.map(def=>{
@@ -249,9 +259,20 @@ export function DeveloperAchievements({game,settings,unlocks,refreshUsage}:{
       onSave={next=>setData(old=>old&&({...old,drafts:[...old.drafts.filter(x=>x.code!==next.code),next]}))}/>
      :<p>{t('No achievements in the SDK draft.','У чернетці SDK досягнень поки немає.')}</p>}</div>
   </div>}
-  <AchievementPublisher key={game+':'+revision} game={game} drafts={data?.drafts??[]} editing={locked||loading||failed||!data} fallback={instruction()}/>
+  {storeView&&<AchievementPublisher key={game+':'+revision} game={game} drafts={data?.drafts??[]} editing={locked||loading||failed||!data} fallback={instruction()}/>}
+  {realm==='testers'&&<div className="award-well">
+    <h4>{t('Achievements in Testers builds','Досягнення в збірках Testers')}</h4>
+    {testBuilds===undefined?<p>{t('Achievements data for Testers is unavailable.','Дані про досягнення для Testers недоступні.')}</p>:
+      !testBuilds.length?<p>{t('There are no Testers builds for this project.','У цього проєкту немає збірок Testers.')}</p>:
+      testBuilds.map(b=><div key={b.build_sha512} className="svc-line award-test-build">
+        <strong>v{formatGameVersion(b.version)} · <code>{b.build_sha512.slice(0,12)}</code></strong>
+        {b.declarations===null?<p>{t('This build has no saved achievement declarations.','Для цієї збірки не збережено декларацій досягнень.')}</p>:
+          !b.declarations.length?<p>{t('No achievements declared in this build.','У цій збірці досягнення не задекларовано.')}</p>:
+          <ul>{b.declarations.map(a=><li key={a.id}><strong>{a.title}</strong> · <code>{a.id}</code> · {t('Goal','Ціль')}: {a.goal}</li>)}</ul>}
+      </div>)}
+  </div>}
   <details className="award-usage"><summary>{t('SDK and usage details','Деталі SDK та використання')}</summary>
-    {unlocks!==undefined&&<small>{t('Unlocks · all time','Відкриті досягнення · за весь час')}: {unlocks.toLocaleString(language)}</small>}
+    <small>{t('Unlock totals are not collected separately for this environment.','Кількість здобутих досягнень не збирається окремо для цього середовища.')}</small>
     <p>{guides.awards[1]}</p><code>arclet services</code>
   </details>
  </section>

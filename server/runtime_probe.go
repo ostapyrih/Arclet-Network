@@ -10,7 +10,7 @@ import (
 // sandbox and synthetic caller, pass the fixed health method with empty
 // payload/state, and discard the result. Never enter the live RPC storage path.
 func probeRuntime(ctx context.Context, tx *sql.Tx, uid int64, in request, out *result) error {
-	if os.Getenv("ARCLET_ENV") != "development" || in.Device != "" || !projectID.MatchString(in.Game) || in.Version == nil || !buildHash.MatchString(in.Code) {
+	if os.Getenv("ARCLET_ENV") != "development" || in.Environment != "" && in.Environment != realmDevelopment || in.Device != "" || !projectID.MatchString(in.Game) || in.Version == nil || !buildHash.MatchString(in.Code) {
 		return errDenied
 	}
 	var code []byte

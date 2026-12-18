@@ -70,7 +70,7 @@ func (h *hub) liveServices(g *gameUsage) {
 	h.mu.RLock()
 	var rooms []*match
 	for _, r := range h.rooms {
-		if r.room.Game == g.Game {
+		if r.room.Game == g.Game && (g.Realm == "" || g.storeVersions[r.room.Version]) {
 			rooms = append(rooms, r)
 		}
 	}
@@ -78,7 +78,7 @@ func (h *hub) liveServices(g *gameUsage) {
 	g.Services.SnapshotAt = time.Now().UTC()
 	for _, r := range rooms {
 		r.mu.Lock()
-		if !r.closed && r.config != nil && r.instance == nil {
+		if !r.closed && r.config != nil && r.instance == nil && (g.Realm == "" || !r.privateMatch) {
 			room := liveRoom{Version: r.room.Version, Mode: "relay", Players: bits.OnesCount32(r.mask()),
 				Kind: "session", Public: r.room.Public}
 			if r.machine != nil {
@@ -128,21 +128,23 @@ func (h *hub) liveServices(g *gameUsage) {
 	diagnostics.Lock()
 	defer diagnostics.Unlock()
 	for i := len(diagnostics.events) - 1; i >= 0 && len(g.Errors) < 12; i-- {
-		if e := diagnostics.events[i]; e.game == g.Game {
+		if e := diagnostics.events[i]; e.game == g.Game && (g.Realm == "" || g.storeVersions[e.Version]) {
 			g.Errors = append(g.Errors, e.serviceIncident)
 		}
 	}
 }
 
 type gameServices struct {
-	Queues                     json.RawMessage `json:"queues,omitempty"`
-	Versions                   json.RawMessage `json:"versions"`
-	Collections                json.RawMessage `json:"collections"`
-	JoinablePublicSessionCount int             `json:"joinablePublicSessionCount"`
-	Achievements               int64           `json:"achievements"`
-	UsageMonth                 string          `json:"usageMonth"`
-	SnapshotAt                 time.Time       `json:"snapshotAt"`
-	Releases                   json.RawMessage `json:"releases"`
+	Scope                      *serviceRealmScope `json:"scope,omitempty"`
+	TestAchievementBuilds      *[]scopedTestBuild `json:"testAchievementBuilds,omitempty"`
+	Queues                     json.RawMessage    `json:"queues,omitempty"`
+	Versions                   json.RawMessage    `json:"versions"`
+	Collections                json.RawMessage    `json:"collections"`
+	JoinablePublicSessionCount int                `json:"joinablePublicSessionCount"`
+	Achievements               *int64             `json:"achievements"`
+	UsageMonth                 string             `json:"usageMonth"`
+	SnapshotAt                 time.Time          `json:"snapshotAt"`
+	Releases                   json.RawMessage    `json:"releases"`
 }
 
 const serviceReleasesSQL = `WITH registered AS (
@@ -217,16 +219,21 @@ func services(ctx context.Context, tx *sql.Tx, g *gameUsage, month string, uid i
 	if err := tx.QueryRowContext(ctx, serviceReleasesSQL, g.Game, dev, uid).Scan(&s.Releases); err != nil {
 		return err
 	}
-	if err := tx.QueryRowContext(ctx, `SELECT coalesce(json_agg(q ORDER BY q.version DESC),'[]'::json) FROM (
+	if err := tx.QueryRowContext(ctx, queueRowsSQL, g.Game, uid).Scan(&s.Queues); err != nil {
+		return err
+	}
+	g.Services = &s
+	return nil
+}
+
+const queueRowsSQLBase = `SELECT coalesce(json_agg(q ORDER BY q.version DESC),'[]'::json) FROM (
    SELECT m.version,m.transport,m.seats,m.enabled,m.matched_count,
     CASE WHEN m.matched_players=0 THEN NULL ELSE m.total_wait_ms/m.matched_players END AS average_wait_ms,
     (SELECT count(*) FROM matchmaking_tickets t JOIN sessions s ON s.digest=t.session_hash AND s.expires>now()
        WHERE t.game=m.game AND t.version=m.version AND t.room IS NULL AND t.seen_at>now()-interval '45 seconds'
        AND t.entered_at>now()-interval '10 minutes') AS waiting
    FROM matchmaking_queues m JOIN developer_projects p ON p.game=m.game
-   WHERE m.game=$1 AND p.owner_id=$2) q`, g.Game, uid).Scan(&s.Queues); err != nil {
-		return err
-	}
-	g.Services = &s
-	return nil
-}
+   WHERE m.game=$1 AND p.owner_id=$2`
+const queueRowsSQL = queueRowsSQLBase + `) q`
+
+var scopedQueueRowsSQL = queueRowsSQLBase + ` AND ` + consoleStoreVersionSQL("m.game", "m.version") + `) q`

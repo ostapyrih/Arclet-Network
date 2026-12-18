@@ -1,3 +1,4 @@
+import {useServiceSignal} from './service-environment'
 import type {Manifest} from './project-settings'
 import {useEffect,useState} from 'react'
 import {t} from './language'
@@ -15,6 +16,7 @@ type Draft={genre?:string|null;name:Record<string,string>;description:Record<str
 type Config={revision:number;manifest:Manifest;listing:Draft;services:Partial<Record<Key,boolean>>}
 
 export function useSettings(game:string,owner:boolean){
+  const serviceSignal=useServiceSignal()
   const [config,set]=useState<Config>()
   const [busy,lock]=useState(false)
   const [error,warn]=useState('')
@@ -40,22 +42,26 @@ export function useSettings(game:string,owner:boolean){
   },[game,owner])
   async function update(revision:number,services:Config["services"],manifest?:Manifest,listing?:Draft,onFailure?:(status:number)=>void){
     if(!config||busy)return false
+    const signal=serviceSignal()
     lock(true)
     try{
       const r=await fetch('/api/v1/developer/services/'+game,{method:'POST',headers:{'Content-Type':'application/json'},
-        body:JSON.stringify({revision,services,manifest,listing})})
+        body:JSON.stringify({revision,services,manifest,listing}),signal})
       if(!r.ok){onFailure?.(r.status);throw Error()}
       const next:Config=await r.json()
+      if(signal.aborted)return false
       set(old=>!old||next.revision>=old.revision?next:old)
       warn('')
       return next
-    }catch{if(!onFailure)warn(t('Change not saved. Check the latest settings and retry.','Зміну не збережено. Перевірте актуальні налаштування й повторіть.'));return false}
-    finally{lock(false)}
+    }catch{if(!signal.aborted&&!onFailure)warn(t('Change not saved. Check the latest settings and retry.','Зміну не збережено. Перевірте актуальні налаштування й повторіть.'));return false}
+    finally{if(!signal.aborted)lock(false)}
   }
   async function reload(){
-    const response=await fetch('/api/v1/developer/services/'+game,{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'})
+    const signal=serviceSignal()
+    const response=await fetch('/api/v1/developer/services/'+game,{method:'POST',headers:{'Content-Type':'application/json'},body:'{}',signal})
     if(!response.ok)throw Error(t('Refresh the draft.','Оновіть чернетку.'))
     const next:Config=await response.json()
+    if(signal.aborted)throw new DOMException('Aborted','AbortError')
     set(old=>!old||next.revision>=old.revision?next:old)
   }
   return {config,busy,error,update,reload}

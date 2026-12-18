@@ -1,3 +1,4 @@
+import {useServiceSignal,type ServiceRealm} from './service-environment'
 import {Dropdown} from './dropdown'
 import {useEffect,useState} from 'react'
 import {t,language} from './language'
@@ -9,7 +10,7 @@ export type QueueView={version:number;enabled:boolean;waiting:number;matched_cou
 type Version={version:number;queue_eligible:boolean;published?:boolean;stage?:string}
 const buildLabel=(v:Version)=>formatGameVersion(v.version)+(v.published?' · Store':v.stage==='development'?' · Development':'')
 
-export function MatchQueue({game,versions,queues,refresh,owner,analyticsRevision}:{owner:boolean;game:string;versions:Version[];queues:QueueView[];refresh:()=>void;analyticsRevision:number}){
+export function MatchQueue({game,realm,versions,queues,refresh,owner,analyticsRevision}:{owner:boolean;game:string;realm:ServiceRealm;versions:Version[];queues:QueueView[];refresh:()=>void;analyticsRevision:number}){
   const [window,choose]=useState<AnalyticsWindow>('24h')
   const [picked,pick]=useState<number>()
   const eligible=versions.filter(v=>v.queue_eligible||queues.some(q=>q.version===v.version))
@@ -25,7 +26,7 @@ export function MatchQueue({game,versions,queues,refresh,owner,analyticsRevision
             <Dropdown label={t('Build','Збірка')} value={String(v.version)} onChange={value=>pick(Number(value))}
               options={eligible.map(v=>({value:String(v.version),label:buildLabel(v)}))}/>:
             <span className="svc-build-pill">{buildLabel(v)}</span>}</div>
-          <QueueControl key={v.version} game={game} version={v.version} q={q} refresh={refresh} owner={owner}/>
+          <QueueControl key={v.version} game={game} realm={realm} version={v.version} q={q} refresh={refresh} owner={owner}/>
         </div>
         <h3>{t('Queue statistics','Статистика черги')}</h3>
         <dl className="svc-match-current">
@@ -38,13 +39,14 @@ export function MatchQueue({game,versions,queues,refresh,owner,analyticsRevision
         </dl>
         {!q&&<p className="svc-match-notice">{t('No queue configured for this build yet.','Для цієї збірки чергу ще не налаштовано.')}</p>}
       </div>
-      <MatchmakingAnalytics game={game} version={v.version} window={window} choose={choose} revision={analyticsRevision}/>
+      <MatchmakingAnalytics game={game} realm={realm} version={v.version} window={window} choose={choose} revision={analyticsRevision}/>
     </>}
   </div>
 }
 
-function QueueControl({game,version,q,refresh,owner}:{owner:boolean;game:string;version:number;q?:QueueView;refresh:()=>void}){
+function QueueControl({game,realm,version,q,refresh,owner}:{owner:boolean;game:string;realm:ServiceRealm;version:number;q?:QueueView;refresh:()=>void}){
   // Keep the new value visible until a fresh usage snapshot confirms it.
+  const requestSignal=useServiceSignal()
   const [pending,setPending]=useState<boolean>()
   const [busy,saving]=useState(false)
   const [error,warn]=useState(false)
@@ -52,17 +54,18 @@ function QueueControl({game,version,q,refresh,owner}:{owner:boolean;game:string;
     if(q&&q.enabled===pending)setPending(undefined)
   },[q,pending])
   async function toggle(enabled:boolean){
+    const signal=requestSignal()
     const previous=pending
     saving(true);setPending(enabled);warn(false)
     try{
       const response=await fetch('/api/v1/developer/matchmaking/'+encodeURIComponent(game),{
         method:'POST',headers:{'Content-Type':'application/json'},
-        body:JSON.stringify({version,enabled})
+        body:JSON.stringify({version,enabled,environment:realm}),signal
       })
       if(!response.ok)throw Error()
-      refresh()
-    }catch{setPending(previous);warn(true)}
-    finally{saving(false)}
+      if(!signal.aborted)refresh()
+    }catch{if(!signal.aborted){setPending(previous);warn(true)}}
+    finally{if(!signal.aborted)saving(false)}
   }
   const enabled=pending??q?.enabled??false
   return <div className="svc-match-switch" aria-busy={busy}>

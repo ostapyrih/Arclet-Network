@@ -13,7 +13,8 @@ main:has(.services.svc-workbench) {width:min(1180px,100%)}
   & [hidden] {display:none!important}
   & .dev-heading {padding:15px 19px; margin:0; border-bottom:1px solid var(--wb-line); justify-content:flex-start; gap:10px}
   & .dev-heading h2 {margin:0; font:720 17px/1.48 system-ui; letter-spacing:0}
-  & .dev-heading .env {display:inline-flex; align-items:center; background:#203248; color:#b8d7f4; border:1px solid #354d69; border-radius:20px; padding:2px 8px; font-size:11px; font-weight:650}
+  & .dev-heading .svc-realm {width:auto;min-width:0;min-height:31px;margin:0;padding:4px 8px;gap:4px;background:#203248;color:#b8d7f4;border:1px solid #354d69;border-radius:20px;font-size:12px}
+  & .dev-heading .svc-realm svg {width:15px;height:15px}
   & .svc-docs {margin:0 0 0 auto; padding:2px 7px; color:var(--wb-mute); font:650 12px/1.48 system-ui; text-underline-offset:2px}
   & .svc-docs:hover,& .svc-docs:focus-visible {color:var(--wb-green)}
   & .svc-layout {display:grid; grid-template-columns:176px minmax(0,1fr); gap:14px; padding:14px; border:0}
@@ -137,3 +138,5 @@ main:has(.services.svc-workbench) {width:min(1180px,100%)}
 .services .svc-select-field>span{min-width:0;overflow-wrap:anywhere}
 .services :is(.svc-select-field,.svc-queue-build)>.arc-dropdown{width:auto;min-width:0;min-height:34px;margin:0;padding:5px 8px;gap:8px}
 .services .svc-template-filter{margin-bottom:8px}
+
+@media(max-width:360px){.services.svc-workbench .dev-heading{column-gap:4px;flex-wrap:wrap}.services.svc-workbench .svc-docs{padding-inline:3px}}

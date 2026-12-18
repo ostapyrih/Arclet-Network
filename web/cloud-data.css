@@ -48,7 +48,6 @@
 .cd-root .cd-filecollection.dev-secondary[aria-pressed=true]{border-color:#648452;color:#e4f6d5;background:#283728}
 .cd-root .cd-file-actions .cd-danger{color:#ffb5a7}
 
-.cd-root .cd-file-toolbar{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:6px 12px;padding:0 0 9px;border-bottom:1px solid #333b49}
 .cd-file-access{display:flex;align-items:center;flex-wrap:wrap;gap:4px}
 .cd-fileworkspace .cd-card{margin-top:10px}
 .cd-root .cd-collection-count{font:500 11px/1.5 ui-monospace,monospace;color:#a9b5c6;white-space:nowrap}

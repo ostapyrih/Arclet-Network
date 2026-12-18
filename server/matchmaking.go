@@ -438,13 +438,23 @@ func queueSettings(db *sql.DB) http.HandlerFunc {
 			return
 		}
 		var in struct {
-			Version *int  `json:"version"`
-			Enabled *bool `json:"enabled"`
+			Version     *int   `json:"version"`
+			Enabled     *bool  `json:"enabled"`
+			Environment string `json:"environment,omitempty"`
 		}
 		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024))
 		dec.DisallowUnknownFields()
 		if dec.Decode(&in) != nil || dec.Decode(new(any)) != io.EOF || in.Version == nil || *in.Version < 0 || *in.Version > 0xffffff || in.Enabled == nil {
 			http.Error(w, "invalid queue settings", 400)
+			return
+		}
+		scoped := in.Environment != ""
+		if scoped && !validServicesRealm(in.Environment) {
+			http.Error(w, "invalid environment", 400)
+			return
+		}
+		if scoped && servicesRealmScope(in.Environment).Matchmaking != scopeAvailable {
+			http.Error(w, "queue management unavailable in this environment", 409)
 			return
 		}
 		// Old queues might have chosen fewer players or a different transport.
@@ -463,9 +473,10 @@ func queueSettings(db *sql.DB) http.HandlerFunc {
    LEFT JOIN match_modules m ON m.game=s.game AND m.version=s.version
    CROSS JOIN LATERAL (SELECT `+signedQueueTransportSQL+` AS transport) policy
    WHERE s.game=$1 AND s.version=$2 AND p.owner_id=$3 AND (q.version IS NOT NULL OR policy.transport IS NOT NULL)
+    AND (NOT $5::boolean OR (`+consoleStoreVersionSQL("s.game", "s.version")+`))
    ON CONFLICT(game,version) DO UPDATE SET enabled=excluded.enabled,
    analytics_since=coalesce(matchmaking_queues.analytics_since,excluded.analytics_since)`,
-			game, *in.Version, uid, *in.Enabled)
+			game, *in.Version, uid, *in.Enabled, scoped)
 		if e != nil {
 			http.Error(w, "queue unavailable", 503)
 			return

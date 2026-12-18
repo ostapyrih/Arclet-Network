@@ -16,15 +16,19 @@ config = dict(revision=3, services=dict(matches=False, storage=True),
               manifest=dict(version='1.0.1', server='server/demo.cpp',
                             sessions=dict(max_players=4, relay=True, wasm=True, player_create=True)),
               listing=dict(name={}, description={}, assets={}))
-# Separate expected build and runtime registration. No assumptions about the RPC body.
-samples = [
-    dict(version=0x10001, kind='sessions', stage='development', registered=True, published=False, queue_eligible=True,
-         wasm=True, wasm_registered=True, rpc=None, capacity=4, player_create=True, relay=True, can_save=False),
-    dict(version=0x10000, kind='world', stage='production', registered=True, published=True,
-         wasm=True, wasm_registered=True, rpc=True, capacity=8, player_create=True, relay=False, can_save=True),
-    dict(version=0x10002, kind='sessions', stage='unregistered', registered=False, published=False,
-         wasm=True, wasm_registered=False, rpc=None, capacity=4, player_create=False, relay=True, can_save=False),
+# These represent distinct scoped datasets. The owner may have a local
+# registration alongside the Store release, but its version is not a Store row.
+store_samples = [
+    dict(version=0x10001, kind='sessions', stage='production', registered=True, published=True, queue_eligible=True,
+         wasm=True, wasm_registered=True, rpc=None, capacity=4, player_create=True, relay=True),
+    dict(version=0x10000, kind='unconfigured', stage='production', registered=True, published=True,
+         wasm=True, wasm_registered=True, rpc=True, capacity=8, player_create=True, relay=False),
+    dict(version=0x10002, kind='sessions', stage='unregistered', registered=False, published=True,
+         wasm=True, wasm_registered=False, rpc=None, capacity=4, player_create=False, relay=True),
 ]
+dev_build = dict(version=0x40003, kind='sessions', stage='development', registered=True, published=False,
+                 wasm=True, wasm_registered=True, rpc=True, capacity=4, player_create=True, relay=True,
+                 development_build_sha512='a'*128)
 mode = dict(usage='fail', queue_write=204, write=200, reads=0, nick='Sample', environment='Production', worker_ready=True)
 held, writes, errors, probes, queue_writes = [], [], [], [], []
 queues, cloud_calls = [], []
@@ -40,16 +44,16 @@ def analytics_fixture(version,window):
     stamp=lambda at: at.isoformat().replace('+00:00','Z')
     if version==0x10002:
         if analytics_status['mode']=='zero_matches':
-            return dict(window=window,coverage_start=stamp(start-step),matched=0,cancelled=5,expired=0,p90_wait_ms=None,
+            return dict(environment='production',available=True,window=window,coverage_start=stamp(start-step),matched=0,cancelled=5,expired=0,p90_wait_ms=None,
                         buckets=[dict(start=stamp(start),matched=0,cancelled=5,expired=0)])
-        return dict(window=window,coverage_start=None,matched=0,cancelled=0,expired=0,p90_wait_ms=None,buckets=[])
+        return dict(environment='production',available=True,window=window,coverage_start=None,matched=0,cancelled=0,expired=0,p90_wait_ms=None,buckets=[])
     if window=='24h':
-        return dict(window=window,coverage_start=stamp(start-7*step+timedelta(minutes=30)),
+        return dict(environment='production',available=True,window=window,coverage_start=stamp(start-7*step+timedelta(minutes=30)),
                     matched=18,cancelled=1,expired=2,p90_wait_ms=9600,
                     buckets=[dict(start=stamp(start-7*step),matched=3,cancelled=1,expired=0),
                              dict(start=stamp(start-step),matched=11,cancelled=0,expired=1),
                              dict(start=stamp(start),matched=4,cancelled=0,expired=1)])
-    return dict(window=window,coverage_start=stamp(start-10*step),matched=34,cancelled=3,expired=3,p90_wait_ms=11500,
+    return dict(environment='production',available=True,window=window,coverage_start=stamp(start-10*step),matched=34,cancelled=3,expired=3,p90_wait_ms=11500,
                 buckets=[dict(start=stamp(start-5*step),matched=20,cancelled=0,expired=0),
                          dict(start=stamp(start-step),matched=14,cancelled=3,expired=3)])
 
@@ -83,9 +87,11 @@ def route(r):
             assert body['document']=={'flag':False}
             return r.fulfill(json=dict(revision='2'))
         assert False, body
-    if u.endswith('/developer/achievement-drafts/'+game):
+    if urlparse(u).path.endswith('/developer/achievement-drafts/'+game):
+        assert parse_qs(urlparse(u).query)=={'environment':['development']}
         return r.fulfill(json=dict(declarations=[dict(id='arrival',title='First arrival',goal=1)],drafts=[]))
-    if u.endswith('/developer/achievement-publication/'+game):
+    if urlparse(u).path.endswith('/developer/achievement-publication/'+game):
+        assert parse_qs(urlparse(u).query)=={'environment':['production']}
         return r.fulfill(status=404)
     if u.endswith('/id/me'):
         return r.fulfill(json={'nick':mode['nick']})
@@ -93,17 +99,18 @@ def route(r):
         body = r.request.post_data_json
         if body['action']=='probeRuntime':
             assert mode['environment']=='Development'
-            assert body==dict(action='probeRuntime',game=game,version=0x10001,code='a'*128)
+            assert body==dict(action='probeRuntime',game=game,version=dev_build['version'],code='a'*128)
             probes.append(body)
             return r.fulfill(json={'code':'ok'})
         assert body['action'] in ('list', 'get'), body
         data = [project] if body['action']=='list' else dict(project, assets={}, builds=[], submissions=[], testers=[])
         return r.fulfill(json=dict(developer=data))
     if u.endswith('/developer/runtime/'+game):
-        body=r.request.post_data_json
+        body=r.request.post_data_json.copy()
+        assert body.pop('environment')=='production'
         action=body['action']
         if action=='list':
-            return r.fulfill(json=dict(workerReady=mode['worker_ready'],environment=mode['environment'],templates=runtime_templates,instances=runtime_servers))
+            return r.fulfill(json=dict(workerReady=mode['worker_ready'],environment='production',deployment='Production',available=True,templates=runtime_templates,instances=runtime_servers))
         runtime_calls.append(body)
         if action=='configure':
             runtime_templates[:]=[t for t in runtime_templates if t['template']!=body['spec']['template']]+[body['spec']]
@@ -111,7 +118,7 @@ def route(r):
             runtime_servers[:]=[dict(id=13,key=body['key'],template=body['template'],version=0x10001,
                                     desired='running',state='ready',generation=1,players=0,seats=4,cpuMillis=2)]
         if action=='events':
-            return r.fulfill(json=dict(events=[dict(event='started',at='2026-12-18T13:45:00Z')]))
+            return r.fulfill(json=dict(available=True,environment='production',deployment='Production',events=[dict(event='started',at='2026-12-18T13:45:00Z')]))
         if action=='stop':
             runtime_servers[0].update(state='stopped',desired='stopped')
         return r.fulfill(json=dict(ok=True))
@@ -120,6 +127,7 @@ def route(r):
         args=parse_qs(urlparse(u).query)
         window=args['window'][0]
         version=int(args['version'][0])
+        assert args['environment']==['production']
         assert window in ('24h','7d') and version in (0x10001,0x10002)
         analytics_calls.append((version,window))
         fixture=analytics_fixture(version,window)
@@ -129,6 +137,7 @@ def route(r):
         return r.fulfill(json=fixture) if analytics_status['mode']!='error' else r.fulfill(status=503,body='')
     if u.endswith('/developer/matchmaking/'+game):
         body=r.request.post_data_json
+        assert body.pop('environment')=='production'
         queue_writes.append(body)
         assert set(body)=={'version','enabled'}, body
         if mode['queue_write']!=204:
@@ -154,26 +163,52 @@ def route(r):
                 config['manifest'] = body['manifest']
         return r.fulfill(json=config)
     if u.endswith('/id/usage'):
+        body=r.request.post_data_json
+        realm=body.get('environment')
+        if 'code' not in body:
+            assert realm=='production'
+            # Bootstrap may read only physical host identity, not this sentinel.
+            return r.fulfill(json=dict(usage=[dict(Environment=mode['environment'],Realm=realm,Services={'achievements':999})]))
+        assert realm in ('production','testers','development')
         if mode['usage']=='fail':
             return r.fulfill(status=503, body='temporarily unavailable')
-        period = r.request.post_data_json['code']
-        services = dict(versions=[], collections=[
+        period=body['code']
+        production=realm=='production' and mode['environment']=='Production'
+        dev_host=mode['environment']=='Development'
+        isolated='not-separated' if dev_host else 'other-deployment'
+        scope=dict(matchmaking='available' if production else isolated,
+                   runtime='available' if production else isolated,
+                   diagnostics='available' if production else isolated,
+                   achievements={'production':'store','testers':'test-builds','development':'drafts'}[realm],
+                   achievementProgress='not-separated',rpcProbe=dev_host and realm=='development')
+        services = dict(scope=scope,versions=[], collections=[
                             dict(kind='cloud', collection='', records=2, bytes=96),
                             dict(kind='record', collection='inventory', records=1, bytes=48),
                             dict(kind='shared', collection='', records=1, bytes=25)],
                         joinablePublicSessionCount=1, achievements=10,
-                        maxRecords=5, usageMonth=period, snapshotAt='2026-12-16T19:11:10Z', releases=samples, queues=queues)
-        data = dict(Game=game, Environment=mode['environment'], Minutes=23 if period=='2023-02' else 12, AvgCCU=1,
+                        maxRecords=5, usageMonth=period, snapshotAt='2026-12-16T19:11:10Z', releases=store_samples, queues=queues)
+        data = dict(Game=game, Environment=mode['environment'], Realm=realm, Minutes=23 if period=='2023-02' else 12, AvgCCU=1,
                     Peak=3, Ingress=12000, Egress=21000, Calls=12, ComputeSeconds=0.1,
                     Stored=169, Reads=8, Writes=17, StorageBudget=500, Rooms=[
                         dict(Kind='session',Tag='arena',Mode='wasm',Version=0x10001,Started=True,Players=2,Reserved=3,Capacity=4,Public=True,Joinable=True),
                         dict(Kind='session',Mode='relay',Version=0x10001,Started=False,Players=1,Reserved=1,Capacity=2,Public=False,Joinable=False),
-                        dict(Kind='world',Mode='wasm',Version=0x10000,Started=True,Players=3,Capacity=0)],
+],
                     Errors=[dict(Kind='rpc',Reason='timeout',Version=0x10001,At='2026-12-16T18:10:00Z')],Services=services)
+        if not production:
+            data.update(Calls=None,ComputeSeconds=None,Minutes=None,AvgCCU=None,Peak=None,Ingress=None,Egress=None,Rooms=[],Errors=[])
+            services.update(queues=[],collections=[],releases=[dev_build] if dev_host and realm=='development' else [])
+        if realm=='testers':
+            services['testAchievementBuilds']=[
+                dict(version=0x10009,build_sha512='a'*128,declarations=[dict(id='tester-only',title='Tester only',goal=5)]),
+                dict(version=0x10010,build_sha512='b'*128,declarations=None),
+                dict(version=0x10011,build_sha512='c'*128,declarations=[]),
+            ]
         if mode['usage']=='empty':
             data.update(Minutes=0,AvgCCU=0,Peak=0,Ingress=0,Egress=0,Calls=0,ComputeSeconds=0,Rooms=[],Errors=[])
             services.update(releases=[],versions=[],collections=[],queues=[])
-        if mode['usage']=='hold':
+        if mode.get('wrong_realm')==realm:
+            data['Realm']='development' if realm=='production' else 'production'
+        if mode['usage']=='hold' or mode.get('hold_realm')==realm:
             held.append((r, data))
             return
         return r.fulfill(json=dict(usage=[data]))
@@ -196,6 +231,13 @@ with sync_playwright() as pw:
         expect(link).to_have_attribute("aria-current","page")
     def section(name):
         svc.locator('.svc-runtime-tabs').get_by_role('button',name=name,exact=True).click()
+    global_env=svc.get_by_role('combobox',name='Services environment',exact=True)
+    expect(global_env).to_contain_text('Production (Store)')
+    def choose_env(label):
+        global_env.click()
+        p.get_by_role('listbox',name='Services environment').get_by_role('option',name=label,exact=True).click()
+        expect(global_env).to_contain_text(label)
+        expect(global_env).to_be_focused()
     expect(svc.get_by_role('alert')).to_contain_text('Could not update live data')
     expect(svc.locator('.svc-sdk-toggle, [name=max_players]')).to_have_count(0)
     tab('runtime')
@@ -223,7 +265,7 @@ with sync_playwright() as pw:
     expect(auto.get_by_role('button')).to_have_count(0)
     expect(auto.get_by_role('spinbutton')).to_have_count(0)
     expect(svc.locator('.svc-queue-build .arc-dropdown')).to_have_count(0)  # Only one eligible build.
-    expect(svc.locator('.svc-build-pill')).to_have_text('1.0.1 · Development')
+    expect(svc.locator('.svc-build-pill')).to_have_text('1.0.1 · Store')
     queue.check()
     expect(auto.locator('dl > div').nth(1).locator('dd')).to_contain_text('5')
     expect(auto.locator('dl > div').first.locator('dd')).to_contain_text('2')
@@ -243,13 +285,15 @@ with sync_playwright() as pw:
     expect(queue).not_to_be_checked()
     # Existing queues remain switchable and retain their counters even if a
     # build is no longer eligible to create a fresh queue.
-    samples[2]['queue_eligible']=True
+    store_samples[2].update(stage='production',registered=True,queue_eligible=True)
     refresh.click()
     picker=svc.get_by_role('combobox',name='Build',exact=True)
     expect(picker).to_be_visible()
     picker.focus()
     picker.press('Enter')
-    expect(p.get_by_role('listbox',name='Build').get_by_role('option')).to_have_count(2)
+    scoped_options=p.get_by_role('listbox',name='Build').get_by_role('option')
+    expect(scoped_options).to_have_text(['1.0.1 · Store','1.0.2 · Store'])
+    expect(scoped_options.filter(has_text='4.0.3')).to_have_count(0)
     picker.press('Escape')
     expect(picker).to_be_focused()
     expect(picker).to_have_attribute('aria-expanded','false')
@@ -261,7 +305,7 @@ with sync_playwright() as pw:
     wait_for=p.expect_response('**/api/v1/id/usage')
     with wait_for:
         queue.check()
-    samples[2]['queue_eligible']=False
+    store_samples[2]['queue_eligible']=False
     refresh.click()
     expect(picker).to_contain_text('1.0.2')
     expect(queue).to_be_checked()
@@ -359,6 +403,8 @@ with sync_playwright() as pw:
     expect(svc.get_by_text('Player minutes',exact=True).locator('..').locator('dd')).to_have_text('23')
     section('Diagnostics')
     expect(svc.locator('.svc-version').first).to_contain_text('RPC unknown')
+    expect(svc.locator('.svc-version').filter(has_text='4.0.3')).to_have_count(0)
+    expect(svc.locator('.svc-version').filter(has_text='Development')).to_have_count(0)
     expect(svc.locator('.svc-version').nth(1)).to_contain_text('RPC requires a Sessions policy')
     expect(svc.locator('.svc-version').last).to_contain_text('WASM module missing')
     expect(svc.get_by_text('Recent errors',exact=True).locator('..')).to_have_attribute('open','')
@@ -376,28 +422,31 @@ with sync_playwright() as pw:
     expect(svc.locator('.svc-sdk-toggle, .svc-draft, #service-sdk-settings')).to_have_count(0)
     assert not writes
 
-    samples[0].update(rpc=True,development_build_sha512='a'*128)
     p.reload()
     section('Diagnostics')
     expect(svc.get_by_role('button',name='Check RPC',exact=True)).to_have_count(0)
     mode['environment']='Development'
     p.reload()
     section('Diagnostics')
+    expect(svc.locator('.svc-version')).to_contain_text('v4.0.3 · Development')
+    expect(svc.locator('.svc-version').filter(has_text='· Store')).to_have_count(0)
     svc.get_by_role('button',name='Check RPC',exact=True).click()
     expect(svc.get_by_role('status')).to_contain_text('No game state was read or saved.')
     assert len(probes)==1
-    samples[0]['development_build_sha512']=''
+    dev_build['development_build_sha512']=''
     p.reload()
     section('Diagnostics')
     expect(svc.get_by_role('button',name='Check RPC',exact=True)).to_have_count(0)
-    samples[0]['development_build_sha512']='a'*128
-    saved_samples=list(samples)
-    samples[:]=[]
+    dev_build['development_build_sha512']='a'*128
+    saved_samples=list(store_samples)
+    mode['environment']='Production'
+    p.reload()
+    store_samples[:]=[]
     tab('matches')
     refresh.click()
     expect(svc.get_by_role('heading',name='No eligible builds')).to_be_visible()
     expect(svc.get_by_role('link',name='Open builds')).to_have_attribute('href','?view=builds#service-test-builds')
-    samples[:]=saved_samples
+    store_samples[:]=saved_samples
     queues[0].update(enabled=True,waiting=2,matched_count=42,average_wait_ms=4200)
     docs={
         'matches':('matchmaking/#automatic-matchmaking','uk/matchmaking/#автоматичний-підбір'),
@@ -411,7 +460,7 @@ with sync_playwright() as pw:
         p.evaluate("lang=>localStorage.setItem('arclet-language',lang)", locale)
         p.goto(url+'#matches')
         p.reload()
-        expect(svc.locator('.env')).to_have_text(mode['environment'])
+        expect(svc.locator('.svc-realm')).to_contain_text('Production (Store)')
         menu=svc.locator('.svc-menu')
         menu.evaluate("(el)=>el.dataset.testIdentity='one'")
         for width in (320,390,1280):
@@ -432,10 +481,12 @@ with sync_playwright() as pw:
                         assert p.evaluate("document.documentElement.scrollWidth <= innerWidth"),(locale,width,panel)
                 elif key=='matches':
                     expect(svc.locator('.svc-live-sessions, .svc-usage, input[type=month]')).to_have_count(0)
+                    expect(svc.locator('.svc-queue-build')).to_contain_text('1.0.1 · Store')
+                    expect(svc.locator('.svc-queue-build')).not_to_contain_text('Development')
                 elif key.startswith('cloud-'):
                     expect(svc.locator('.cd-filecollection')).to_contain_text('inventory')
-                    env=svc.get_by_role('combobox',name='Environment' if locale=='en' else 'Середовище',exact=True)
-                    expect(env).to_have_class(re.compile(r'arc-dropdown'))
+                    env=svc.locator('.svc-realm')
+                    expect(svc.locator('.cd-root').get_by_role('combobox')).to_have_count(0)
                     env.click()
                     expect(p.get_by_role('listbox').get_by_role('option')).to_have_count(3)
                     bounds=p.get_by_role('listbox').bounding_box()
@@ -454,16 +505,50 @@ with sync_playwright() as pw:
                         buttons.get_by_role('button',name='24 h' if locale=='en' else '24 год').click()
                         expect(svc.locator('.svc-match-chart h4')).to_contain_text('24')
 
-    # A realm switch must reach the backend unchanged and restore focus to the
-    # replacement control after the collection editor for the old realm unmounts.
+    # The same control stays mounted and changes all five pages; test a held
+    # Production usage response arriving after switching to Testers.
     p.evaluate("localStorage.setItem('arclet-language','en')")
     p.reload()
+    tab('matches')
+    expect(svc.locator('.svc-queue-card')).to_be_visible()
+    mode['wrong_realm']='production'
+    refresh.click()
+    expect(svc.get_by_role('alert')).to_contain_text('Could not update live data')
+    expect(svc.locator('.svc-queue-card')).to_have_count(0)
+    mode.pop('wrong_realm')
+    refresh.click()
+    expect(svc.locator('.svc-queue-card')).to_be_visible()
+    mode['hold_realm']='production'
+    with p.expect_request('**/api/v1/id/usage'):
+        refresh.click()
+    expect(refresh).to_be_disabled()
+    choose_env('Testers')
+    expect(svc.get_by_role('heading',name='Unavailable in this environment')).to_be_visible()
+    assert held
+    old,previous=held.pop()
+    try: old.fulfill(json=dict(usage=[previous]))
+    except BrowserError: pass
+    mode.pop('hold_realm')
+    expect(svc.locator('.svc-queue-card')).to_have_count(0)
+    tab('runtime')
+    section('Servers')
+    expect(svc.get_by_role('heading',name='Unavailable in this environment')).to_be_visible()
+    expect(svc.locator('.svc-instance-row')).to_have_count(0)
+    tab('awards')
+    expect(svc.get_by_text('Tester only')).to_be_visible()
+    expect(svc.get_by_text('This build has no saved achievement declarations.')).to_be_visible()
+    expect(svc.get_by_text('No achievements declared in this build.')).to_be_visible()
+    expect(svc.locator('.award-store,.award-work')).to_have_count(0)
     tab('cloud-data')
-    control=svc.get_by_role('combobox',name='Environment',exact=True)
-    control.click()
-    p.get_by_role('listbox').get_by_role('option',name='Store',exact=True).click()
-    expect(control).to_contain_text('Store')
-    expect(control).to_be_focused()
+    expect(svc.locator('.cd-filecollection')).to_contain_text('inventory')
+    assert dict(environment='testers',action='status') in cloud_calls
+    tab('cloud-storage')
+    expect(svc.locator('.cd-filecollection')).to_contain_text('inventory')
+    assert dict(environment='testers',kind='files',action='status') in cloud_calls
+    p.reload()
+    expect(global_env).to_contain_text('Testers')
+    tab('cloud-data')
+    choose_env('Production (Store)')
     expect(svc.locator('.cd-filecollection')).to_contain_text('inventory')
     assert dict(environment='production',action='status') in cloud_calls
     svc.get_by_role('button',name='loadout',exact=False).click()
@@ -481,16 +566,19 @@ with sync_playwright() as pw:
     expect(svc.get_by_role('button',name='Save document',exact=True)).to_be_disabled()
     assert any(body.get('document')=={'flag':False} for body in cloud_calls)
     tab('cloud-storage')
-    control=svc.get_by_role('combobox',name='Environment',exact=True)
-    control.click()
-    p.get_by_role('listbox').get_by_role('option',name='Development',exact=True).click()
-    expect(control).to_contain_text('Development')
-    expect(control).to_be_focused()
+    choose_env('Development')
     expect(svc.locator('.cd-filecollection')).to_contain_text('inventory')
     assert dict(environment='development',kind='files',action='status') in cloud_calls
+    tab('awards')
+    expect(svc.locator('.award-work')).to_be_visible()
+    expect(svc.locator('.award-store')).to_have_count(0)
+    tab('runtime')
+    section('Diagnostics')
+    expect(svc.get_by_role('heading',name='Unavailable in this environment')).to_be_visible()
+    expect(svc.locator('.svc-usage,.svc-live-sessions')).to_have_count(0)
+    expect(svc.get_by_role('button',name='Check RPC',exact=True)).to_have_count(0)
+    choose_env('Production (Store)')
 
-    p.evaluate("localStorage.setItem('arclet-language','en')")
-    p.reload()
     tab('runtime')
     section('Servers')
     for width in (320,390,1280):
@@ -526,7 +614,7 @@ with sync_playwright() as pw:
     # packed build and template key to the unchanged action contracts.
     mode['usage']='ok'
     runtime_templates[:]=prior_templates
-    samples.append(dict(samples[0],version=0x10003,capacity=6))
+    store_samples.append(dict(store_samples[0],version=0x10003,capacity=6))
     tab('runtime')
     refresh.click()
     section('Templates')

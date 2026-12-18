@@ -1,3 +1,4 @@
+import {useServiceSignal,type Deployment,type ServiceRealm} from './service-environment'
 import {Dropdown} from './dropdown'
 import {useEffect,useState} from 'react'
 import {t,language} from './language'
@@ -6,7 +7,7 @@ import {formatGameVersion} from './game-version'
 type Spec={template:string;version:number;seats:number;limit:number;allowPlayers:boolean;autostart:boolean;alwaysOn:boolean;idleSeconds:number}
 type Instance={id:number;template:string;version:number;key:string;desired:string;state:string;generation:number;players:number;seats:number;cpuMillis:number}
 type LifecycleEvent={event:string;at:string}
-type Worker={workerReady:boolean;environment:string;templates:Spec[];instances:Instance[]}
+type Worker={workerReady:boolean;available:boolean;environment:ServiceRealm;deployment:Deployment;templates:Spec[];instances:Instance[]}
 type Release={version:number;capacity:number;wasm:boolean;wasm_registered:boolean;registered:boolean;kind:string}
 const label=(s:string)=>({
   ready:t('Running','Працює'),starting:t('Starting','Запускається'),sleep:t('Sleeping','Спить'),
@@ -15,7 +16,8 @@ const label=(s:string)=>({
   'start-failed':t('Runtime module could not start','Модуль не запустився'),exited:t('Process exited','Процес завершився'),
 }[s]||s)
 
-export function RuntimeInstances({game,releases,view,selectView,revision}:{game:string;releases:Release[];view:'servers'|'templates';selectView:(v:'servers'|'templates')=>void;revision:number}){
+export function RuntimeInstances({game,realm,deployment,releases,view,selectView,revision}:{game:string;realm:ServiceRealm;deployment:Deployment;releases:Release[];view:'servers'|'templates';selectView:(v:'servers'|'templates')=>void;revision:number}){
+  const requestSignal=useServiceSignal()
   const [data,set]=useState<Worker>()
   const [busy,lock]=useState(false)
   const [error,warn]=useState('')
@@ -34,7 +36,7 @@ export function RuntimeInstances({game,releases,view,selectView,revision}:{game:
   const endpoint='/api/v1/developer/runtime/'+encodeURIComponent(game)
   const available=releases.filter(r=>r.kind==='sessions'&&r.registered&&r.wasm&&r.wasm_registered)
   const send=async (patch:object,signal?:AbortSignal)=>{
-    const r=await fetch(endpoint,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(patch),signal})
+    const r=await fetch(endpoint,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...patch,environment:realm}),signal})
     if(!r.ok)throw Error(r.status===429?t('Instance limit reached.','Досягнуто ліміту інстансів.'):r.status===409?t('Check the build, or stop running instances before editing.','Перевір збірку або зупини активні інстанси перед змінами.'):t('Runtime request failed.','Запит до Runtime не пройшов.'))
     return await r.json()
   }
@@ -45,7 +47,11 @@ export function RuntimeInstances({game,releases,view,selectView,revision}:{game:
       if(reading||abort.signal.aborted)return
       reading=true
       try{
-        const d=await send({action:'list'},abort.signal)
+        const d:Worker=await send({action:'list'},abort.signal)
+        if(d.environment!==realm||d.deployment!==deployment||typeof d.available!=='boolean'){
+          if(!abort.signal.aborted)set(undefined)
+          throw Error()
+        }
         if(!abort.signal.aborted){set(d);readFail(false)}
       }catch{if(!abort.signal.aborted)readFail(true)}
       finally{reading=false}
@@ -53,7 +59,7 @@ export function RuntimeInstances({game,releases,view,selectView,revision}:{game:
     void read()
     const timer=setInterval(()=>{if(!document.hidden)void read()},5000)
     return()=>{abort.abort();clearInterval(timer)}
-  },[endpoint,refresh,revision])
+  },[endpoint,realm,deployment,refresh,revision])
   const rows=data?.instances.filter(i=>!filter||i.template===filter)??[]
   const selected=rows.find(i=>i.id===opened)||rows[0]
   const visibleEvents=selected&&selected.id===eventId&&view==='servers'?eventId:undefined
@@ -62,18 +68,24 @@ export function RuntimeInstances({game,releases,view,selectView,revision}:{game:
     const abort=new AbortController()
     setEvents(undefined);failEvents(false)
     send({action:'events',id:visibleEvents},abort.signal).then(result=>{
-      if(!abort.signal.aborted)setEvents(result.events)
+      if(!abort.signal.aborted){
+        if(result.environment!==realm||result.deployment!==deployment||result.available!==true)throw Error()
+        setEvents(result.events)
+      }
     }).catch(()=>{if(!abort.signal.aborted)failEvents(true)})
     return()=>abort.abort()
-  },[endpoint,visibleEvents,refresh,revision])
+  },[endpoint,realm,deployment,visibleEvents,refresh,revision])
   async function change(input:object){
+    const signal=requestSignal()
     lock(true);warn('')
-    try{await send(input);tick(i=>i+1);return true}
-    catch(e){warn(e instanceof Error?e.message:t('Runtime request failed.','Запит до Runtime не пройшов.'));return false}
-    finally{lock(false)}
+    try{await send(input,signal);if(signal.aborted)return false;tick(i=>i+1);return true}
+    catch(e){if(!signal.aborted)warn(e instanceof Error?e.message:t('Runtime request failed.','Запит до Runtime не пройшов.'));return false}
+    finally{if(!signal.aborted)lock(false)}
   }
   const selectedTemplate=data?.templates.find(spec=>spec.template===target)||data?.templates[0]
   const title=view==='templates'?t('Templates','Шаблони'):t('Servers','Сервери')
+  if(data?.available===false)return <section className="svc-section svc-empty"><h3>{title}</h3>
+    <p>{t('Runtime is unavailable in this environment.','Runtime недоступний у цьому середовищі.')}</p></section>
   const count=data?.instances.length??0
   const unit=new Intl.PluralRules(language).select(count)
   const serverCount=count+' '+t(unit==='one'?'server':'servers',unit==='one'?'сервер':unit==='few'?'сервери':'серверів')

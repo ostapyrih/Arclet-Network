@@ -121,6 +121,15 @@ func achievementDrafts(db *sql.DB) http.HandlerFunc {
 		if !ok {
 			return
 		}
+		realm, err := scopedServicesQuery(r)
+		if err != nil {
+			http.Error(w, "invalid environment", 400)
+			return
+		}
+		if realm != "" && (realm != realmDevelopment || !(productionServicesDeployment() || developmentServicesDeployment())) {
+			http.Error(w, "achievements unavailable in this environment", 409)
+			return
+		}
 		game := r.PathValue("game")
 		if !projectID.MatchString(game) {
 			http.NotFound(w, r)

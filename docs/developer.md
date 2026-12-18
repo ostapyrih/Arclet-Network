@@ -409,3 +409,39 @@ response. Only owner-authorized or shared current builds can launch.
   Runtime and Studio clients. The gateway also has a separate TLS test for
   issuer delegation, proof, denial and UDP destination pinning. This does
   not substitute for a physical device or a configured live deployment.
+
+### Services environment selection
+
+The Developer Console sends a logical scope, `production`, `development` or
+`testers`, to `POST /api/v1/id/usage` as `environment`. `Usage.Realm` echoes
+the selection, while `Usage.Environment` is the actual server deployment.
+Neither changes identity, routing, signed build policy or data authority.
+Legacy SDK/CLI calls without an explicit scope keep their normal behavior.
+
+Data is returned only where the server can prove its scope:
+
+| Dataset | Store | Development | Testers |
+|---|---|---|---|
+| Matchmaking queue and per-build history | Published registered versions on the Production server | No separate operational view | Signed distribution build facts on the primary server; the private worker does not provide separate metrics |
+| Runtime templates, instances and events | Store-linked versions on the Production server | Shared isolated worker data is not split by logical environment | Same limitation; selecting Testers does not proxy to the worker |
+| Runtime diagnostics | Production deployment's combined usage, and Store-version live sessions/recent errors | Exact module registration and the existing owner RPC probe on the physical Development server; no split monthly totals | No independent usage totals or event stream |
+| Achievements | Latest released declaration/presentation | Project's next-build declarations and private appearance drafts | Exact shared or active assigned Testers build declarations; no presentation or publication control |
+| Cloud Database / Storage | Primary control plane's Store data | Primary control plane's Development data; on the isolated Development host only its separate Database controls | Primary control plane's Testers data |
+
+`Services.scope` distinguishes unavailable datasets (`other-deployment` or
+`not-separated`) from an available but empty view. Existing player achievement
+progress has no recorded environment or build; it is not shown as a scoped
+unlock count. On the primary server, `Services.testAchievementBuilds` is an
+array, possibly empty; a build's `declarations: null` means no verified receipt
+was saved for those exact bytes, not a confirmed zero.
+
+Scoped Matchmaking analytics uses `?environment=production`; scoped Runtime
+list and events use `environment` in the request body. They echo the selected
+scope and `available`. Scoped queue or Runtime changes require the Production
+deployment, the owner, and an eligible Store build. Achievement drafts and
+publication keep their existing owner gates with the optional
+`?environment=development` and `?environment=production` respectively.
+Cloud owner APIs already require the exact environment in their JSON body.
+Separating Development from Testers worker metrics in future requires recording
+trusted launch provenance and partitioning queue/runtime and usage records;
+existing mixed history cannot be relabeled.

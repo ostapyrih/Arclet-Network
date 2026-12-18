@@ -1,5 +1,6 @@
 """Owner draft UI on the real Services route, with only synthetic responses."""
 import os
+from urllib.parse import parse_qs,urlparse
 from pathlib import Path
 from catalog_browser_fixture import use_v1_catalog
 from playwright.sync_api import expect, sync_playwright
@@ -45,10 +46,14 @@ with sync_playwright() as pw:
                 return r.fulfill(json=cfg)
             if u.endswith('/id/usage'):
                 stats_reads.append(True)
-                parent = dict(Environment='Production', Services=dict(
-                    achievements=2, releases=[], versions=[], usageMonth=r.request.post_data_json['code']))
+                req=r.request.post_data_json
+                realm=req.get('environment')
+                parent=dict(Environment='Production',Realm=realm,Services=dict(
+                    achievements=None,releases=[],versions=[],usageMonth=req.get('code'),
+                    scope=dict(achievements='drafts' if realm=='development' else 'store')))
                 return r.fulfill(json=dict(usage=[parent]))
-            if u.endswith('/developer/achievement-publication/'+game):
+            if urlparse(u).path.endswith('/developer/achievement-publication/'+game):
+                assert parse_qs(urlparse(u).query)=={'environment':['production']}
                 if not mode['published_build']:
                     return r.fulfill(status=404)
                 if r.request.method=='POST':
@@ -65,7 +70,8 @@ with sync_playwright() as pw:
                 return r.fulfill(json=dict(review_id=55,build_sha512='a'*128,version=257,
                                            publication_revision=0,declarations=definitions,presentation=presentation,
                                            can_publish=not mode.get('sdk_empty') and not publications))
-            if u.endswith('/developer/achievement-drafts/'+game):
+            if urlparse(u).path.endswith('/developer/achievement-drafts/'+game):
+                assert parse_qs(urlparse(u).query)=={'environment':['development']}
                 if r.request.method=='POST':
                     d=r.request.post_data_json
                     assert d['code']=='chests' and d['goal']==10 and d['revision']==len(writes)
@@ -90,6 +96,12 @@ with sync_playwright() as pw:
         def button(en,uk):
             return area.get_by_role('button',name=word(en,uk),exact=True)
         expect(area).to_contain_text(word('Publish is unavailable','Публікація стане доступною'))
+        realm=p.get_by_role('combobox',name=word('Services environment','Середовище сервісів'))
+        def choose(label):
+            realm.click()
+            p.get_by_role('listbox',name=word('Services environment','Середовище сервісів')).get_by_role('option',name=label,exact=True).click()
+            expect(realm).to_contain_text(label)
+        choose('Development')
         toggle=area.get_by_role('switch',name=word('In the next build','У наступній збірці'))
         expect(toggle).to_have_attribute('aria-checked','true')
         toggle.click()
@@ -139,7 +151,7 @@ with sync_playwright() as pw:
         assert p.evaluate('document.documentElement.scrollWidth <= innerWidth'), (lang,width)
         button('Cancel','Скасувати').click()
         mode['published_build']=True
-        p.reload()
+        choose('Production (Store)')
         expect(button('Review appearance changes','Переглянути зміни оформлення')).to_be_visible()
         if output := os.getenv('AWARDS_SCREENSHOTS'):
             p.screenshot(path=Path(output)/f'achievements-{lang}-{width}.png',full_page=True)
@@ -163,14 +175,14 @@ with sync_playwright() as pw:
         mode['published_art']=True
         p.reload()
         expect(p.locator('.award-entry')).to_have_count(0)
-        expect(area).to_contain_text(word('No achievements in the SDK draft.','У чернетці SDK досягнень поки немає.'))
+        expect(area.locator('.award-work')).to_have_count(0)
         release=p.locator('.award-store')
         expect(release.get_by_role('heading')).to_have_text(word('Achievements in Store','Досягнення у Store'))
         expect(release.locator('li strong')).to_have_text(['Find treasure','First arrival'])
         expect(release.locator('li code')).to_have_text(['chests','arrival'])
         expect(release.locator('li').first).to_contain_text(word('This is from the Store release.','Це опис зі збірки Store.'))
         expect(release.locator('li').nth(1)).to_contain_text(word('No published description','Опис ще не опубліковано'))
-        expect(release.locator('li img')).to_have_attribute('src', f'/api/v1/developer/achievement-publication/{game}/chests/icon?r=0')
+        expect(release.locator('li img')).to_have_attribute('src', f'/api/v1/developer/achievement-publication/{game}/chests/icon?environment=production&r=0')
         assert round(release.locator('.award-icon').first.bounding_box()['width']) == 32
         button('Large icons','Великі іконки').click()
         assert round(release.locator('.award-icon').first.bounding_box()['width']) == 64

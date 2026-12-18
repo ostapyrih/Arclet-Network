@@ -35,6 +35,7 @@ var errDenied = errors.New("invalid credentials")
 var errConflict = errors.New("profile conflict")
 
 type request struct {
+	Environment                                string `json:"environment,omitempty"` // optional Developer Console view, never an auth realm
 	ServiceBuild                               string `json:"buildSHA512,omitempty"`
 	serviceOp                                  string
 	Play                                       *playReport
@@ -605,7 +606,10 @@ func identity(db *sql.DB, matches *hub, cloudRPC ...func(context.Context, reques
 			return
 		}
 		if op == "usage" && in.Game != "" && len(out.Usage) == 1 {
-			matches.liveServices(&out.Usage[0])
+			g := &out.Usage[0]
+			if g.Realm == "" || g.Services != nil && g.Services.Scope != nil && g.Services.Scope.Sessions == scopeAvailable {
+				matches.liveServices(g)
+			}
 		}
 		if out.cost != (consumption{}) {
 			matches.usage.record(in.Game, 0, out.cost)

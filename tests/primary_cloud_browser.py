@@ -27,8 +27,9 @@ with sync_playwright() as pw:
     p.goto(url)
     root=p.locator('.cd-root')
     expect(root.get_by_role('heading',name='Cloud Database')).to_be_visible()
-    environment=root.get_by_role('combobox',name='Environment',exact=True)
-    expect(environment).to_contain_text('Testers')
+    environment=p.get_by_role('combobox',name='Services environment',exact=True)
+    expect(environment).to_contain_text('Production (Store)')
+    choose(environment,'Testers')
     expect(root.locator('.cd-filecollection').first).to_contain_text('8/1024 documents')
     choose(environment,'Development')
     expect(root.locator('.cd-filecollection')).to_contain_text('0/1024 documents')
@@ -108,7 +109,7 @@ with sync_playwright() as pw:
     field.press('Enter')
     expect(root.get_by_role('alert')).to_contain_text('already exists')
     field.press('Escape')
-    choose(environment,'Store')
+    choose(environment,'Production (Store)')
     expect(root.locator('.cd-filecollection')).to_have_count(1)
     expect(root.locator('.cd-filecollection')).to_contain_text('0/1024 documents')
     switch=root.get_by_role('switch', name="Game access for Store")
@@ -120,7 +121,7 @@ with sync_playwright() as pw:
     for locale in ('en','uk'):
         p.evaluate("lang=>localStorage.setItem('arclet-language',lang)",locale)
         p.reload()
-        expect(root.locator('.cd-filecollection')).to_have_count(3)
+        expect(root.locator('.cd-filecollection')).to_have_count(1) # Store selection is preserved across reload.
         for width in (320,390,1280):
             p.set_viewport_size(dict(width=width,height=920))
             assert p.evaluate("document.documentElement.scrollWidth <= innerWidth"),(width,locale)
@@ -132,7 +133,7 @@ with sync_playwright() as pw:
     p.reload()
     p.get_by_role('link',name='Cloud Storage',exact=True).click()
     expect(root.get_by_role('heading',name='Cloud Storage')).to_be_visible()
-    expect(root.get_by_role('combobox',name='Environment',exact=True)).to_contain_text('Testers')
+    choose(p.get_by_role('combobox',name='Services environment',exact=True),'Testers')
     expect(root.locator('.cd-filemetrics')).to_have_count(0)
     title=root.locator('.cd-storage-title')
     expect(title.get_by_role('button',name='Refresh',exact=True)).to_be_visible()
@@ -196,9 +197,9 @@ with sync_playwright() as pw:
     with p.expect_download() as save:
         row.get_by_role('button',name='Download',exact=True).click()
     assert save.value.suggested_filename=='field-notes.txt' and Path(save.value.path()).read_text()=='changed notes'
-    choose(root.get_by_role('combobox',name='Environment',exact=True), 'Store')
+    choose(p.get_by_role('combobox',name='Services environment',exact=True), 'Production (Store)')
     expect(root.locator('.cd-file-entry')).to_have_count(0)
-    choose(root.get_by_role('combobox',name='Environment',exact=True), 'Testers')
+    choose(p.get_by_role('combobox',name='Services environment',exact=True), 'Testers')
     expect(row).to_have_count(1)
     root.get_by_role('button',name='Rules',exact=True).click()
     expect(root.get_by_label('Rules JSON',exact=False)).to_be_visible()

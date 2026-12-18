@@ -543,11 +543,12 @@ func (h *hub) instanceExit(r *match, cause error) {
 }
 
 type instanceAdminInput struct {
-	Action   string        `json:"action"`
-	Spec     *instanceSpec `json:"spec,omitempty"`
-	Template string        `json:"template,omitempty"`
-	Key      string        `json:"key,omitempty"`
-	ID       int64         `json:"id,omitempty"`
+	Environment string        `json:"environment,omitempty"`
+	Action      string        `json:"action"`
+	Spec        *instanceSpec `json:"spec,omitempty"`
+	Template    string        `json:"template,omitempty"`
+	Key         string        `json:"key,omitempty"`
+	ID          int64         `json:"id,omitempty"`
 }
 
 func runtimeEnvironment() string {
@@ -581,13 +582,27 @@ func (h *hub) runtimeAdmin(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid instance request", 400)
 		return
 	}
-	var out any
+	scoped := in.Environment != ""
+	if scoped && !validServicesRealm(in.Environment) {
+		http.Error(w, "invalid environment", 400)
+		return
+	}
+	read := in.Action == "list" || in.Action == "events"
+	out := map[string]any{}
 	var e error
-	if in.Action == "list" || in.Action == "events" {
+	if scoped && servicesRealmScope(in.Environment).Runtime != scopeAvailable {
+		if !read {
+			http.Error(w, "runtime management unavailable in this environment", http.StatusConflict)
+			return
+		}
+		out = map[string]any{"environment": in.Environment, "deployment": consoleServicesDeployment(),
+			"available": false, "reason": servicesRealmScope(in.Environment).Runtime, "workerReady": false,
+			"templates": []any{}, "instances": []any{}, "events": []any{}}
+	} else if read {
 		if in.Action == "list" {
-			out, e = h.listInstances(ctx, game)
+			out, e = h.listInstances(ctx, game, scoped)
 		} else {
-			out, e = h.listInstanceEvents(ctx, game, in.ID)
+			out, e = h.listInstanceEvents(ctx, game, in.ID, scoped)
 		}
 	} else {
 		h.creation.Lock()
@@ -610,20 +625,25 @@ func (h *hub) runtimeAdmin(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
+	if scoped && servicesRealmScope(in.Environment).Runtime == scopeAvailable {
+		out["environment"], out["deployment"], out["available"] = in.Environment, consoleServicesDeployment(), true
+	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(out)
 }
 
-func (h *hub) listInstances(ctx context.Context, game string) (any, error) {
+func (h *hub) listInstances(ctx context.Context, game string, storeOnly bool) (map[string]any, error) {
 	var templates json.RawMessage
 	if e := h.db.QueryRowContext(ctx, `SELECT coalesce(json_agg(t ORDER BY t.template),'[]'::json) FROM (
  SELECT name AS template,version,seats,limit_instances AS limit,allow_players AS "allowPlayers",
- autostart,always_on AS "alwaysOn",idle_seconds AS "idleSeconds" FROM runtime_templates WHERE game=$1) t`, game).Scan(&templates); e != nil {
+ autostart,always_on AS "alwaysOn",idle_seconds AS "idleSeconds" FROM runtime_templates rt
+ WHERE rt.game=$1 AND (NOT $2::boolean OR (`+consoleStoreVersionSQL("rt.game", "rt.version")+`))) t`, game, storeOnly).Scan(&templates); e != nil {
 		return nil, e
 	}
 	rows, e := h.db.QueryContext(ctx, `SELECT i.id,i.instance_key,i.template,i.version,i.desired,i.generation,
  t.seats,i.last_event,i.event_at FROM runtime_instances i JOIN runtime_templates t ON (t.game,t.name)=(i.game,i.template)
- WHERE i.game=$1 ORDER BY i.event_at DESC,i.id LIMIT 128`, game)
+ WHERE i.game=$1 AND (NOT $2::boolean OR ((`+consoleStoreVersionSQL("i.game", "i.version")+`) AND
+ (`+consoleStoreVersionSQL("t.game", "t.version")+`))) ORDER BY i.event_at DESC,i.id LIMIT 128`, game, storeOnly)
 	if e != nil {
 		return nil, e
 	}
@@ -662,22 +682,25 @@ func (h *hub) listInstances(ctx context.Context, game string) (any, error) {
 	return map[string]any{"environment": runtimeEnvironment(), "workerReady": h.runtimeHealthy.Load(), "templates": templates, "instances": result}, rows.Err()
 }
 
-func (h *hub) listInstanceEvents(ctx context.Context, game string, id int64) (any, error) {
+func (h *hub) listInstanceEvents(ctx context.Context, game string, id int64, storeOnly bool) (map[string]any, error) {
 	var data json.RawMessage
 	e := h.db.QueryRowContext(ctx, `SELECT coalesce(json_agg(e ORDER BY e.id DESC),'[]'::json)
  FROM (SELECT e.id,e.event,e.occurred_at AS at FROM runtime_instance_events e
- JOIN runtime_instances i ON i.id=e.instance_id WHERE i.game=$1 AND i.id=$2
- ORDER BY e.id DESC LIMIT 64) e`, game, id).Scan(&data)
+ JOIN runtime_instances i ON i.id=e.instance_id JOIN runtime_templates t ON (t.game,t.name)=(i.game,i.template)
+ WHERE i.game=$1 AND i.id=$2 AND (NOT $3::boolean OR ((`+consoleStoreVersionSQL("i.game", "i.version")+`) AND
+ (`+consoleStoreVersionSQL("t.game", "t.version")+`)))
+ ORDER BY e.id DESC LIMIT 64) e`, game, id, storeOnly).Scan(&data)
 	return map[string]any{"events": data}, e
 }
 
-func (h *hub) changeRuntime(ctx context.Context, game string, in instanceAdminInput) (any, error) {
+func (h *hub) changeRuntime(ctx context.Context, game string, in instanceAdminInput) (map[string]any, error) {
 	select {
 	case <-h.stop:
 		return nil, errInstanceUnavailable
 	default:
 	}
 	ack := map[string]any{"ok": true}
+	storeOnly := in.Environment != ""
 	switch in.Action {
 	case "configure":
 		p := in.Spec
@@ -695,11 +718,13 @@ func (h *hub) changeRuntime(ctx context.Context, game string, in instanceAdminIn
 		res, e := h.db.ExecContext(ctx, `INSERT INTO runtime_templates(game,name,version,seats,limit_instances,allow_players,autostart,always_on,idle_seconds)
    SELECT s.game,$2::text,s.version,$4::smallint,$5::smallint,$6::boolean,$7::boolean,$8::boolean,$9::int FROM session_policy s JOIN match_modules m USING(game,version)
    WHERE s.game=$1 AND s.version=$3 AND s.wasm AND s.capacity>=$4
+    AND (NOT $10::boolean OR (`+consoleStoreVersionSQL("s.game", "s.version")+`))
    ON CONFLICT(game,name) DO UPDATE SET version=excluded.version,seats=excluded.seats,limit_instances=excluded.limit_instances,
      allow_players=excluded.allow_players,autostart=excluded.autostart,always_on=excluded.always_on,idle_seconds=excluded.idle_seconds
    WHERE NOT EXISTS(SELECT FROM runtime_instances i
-       WHERE i.game=excluded.game AND i.template=excluded.name AND i.desired='running')`,
-			game, p.Template, p.Version, p.Seats, p.Limit, p.AllowPlayers, p.Autostart, p.AlwaysOn, p.IdleSeconds)
+       WHERE i.game=excluded.game AND i.template=excluded.name AND i.desired='running')
+    AND (NOT $10::boolean OR (`+consoleStoreVersionSQL("runtime_templates.game", "runtime_templates.version")+`))`,
+			game, p.Template, p.Version, p.Seats, p.Limit, p.AllowPlayers, p.Autostart, p.AlwaysOn, p.IdleSeconds, storeOnly)
 		if e != nil {
 			return nil, e
 		}
@@ -714,6 +739,15 @@ func (h *hub) changeRuntime(ctx context.Context, game string, in instanceAdminIn
 		if e != nil {
 			return nil, e
 		}
+		if storeOnly {
+			allowed, e := consoleStoreBuild(ctx, h.db, game, p.Version)
+			if e != nil {
+				return nil, e
+			}
+			if !allowed {
+				return nil, errDenied
+			}
+		}
 		id, e := h.requestInstanceRun(ctx, p, in.Key, true)
 		if e != nil {
 			return nil, e
@@ -727,7 +761,10 @@ func (h *hub) changeRuntime(ctx context.Context, game string, in instanceAdminIn
 		}
 	case "stop", "restart", "retire":
 		var desired string
-		if e := h.db.QueryRowContext(ctx, `SELECT desired FROM runtime_instances WHERE id=$1 AND game=$2`, in.ID, game).Scan(&desired); e != nil {
+		if e := h.db.QueryRowContext(ctx, `SELECT i.desired FROM runtime_instances i
+ JOIN runtime_templates t ON (t.game,t.name)=(i.game,i.template) WHERE i.id=$1 AND i.game=$2
+ AND (NOT $3::boolean OR ((`+consoleStoreVersionSQL("i.game", "i.version")+`) AND
+ (`+consoleStoreVersionSQL("t.game", "t.version")+`)))`, in.ID, game, storeOnly).Scan(&desired); e != nil {
 			return nil, e
 		}
 		if in.Action == "retire" {

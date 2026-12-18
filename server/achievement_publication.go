@@ -90,6 +90,15 @@ func achievementPublication(db *sql.DB, readCatalog achievementCatalogReader) ht
 		if !ok {
 			return
 		}
+		realm, err := scopedServicesQuery(r)
+		if err != nil {
+			http.Error(w, "invalid environment", 400)
+			return
+		}
+		if realm != "" && (realm != realmProduction || !productionServicesDeployment()) {
+			http.Error(w, "achievements unavailable in this environment", 409)
+			return
+		}
 		game := r.PathValue("game")
 		if !projectID.MatchString(game) {
 			http.NotFound(w, r)
