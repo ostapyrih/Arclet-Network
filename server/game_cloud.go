@@ -71,13 +71,7 @@ func mountConfiguredGameCloud(db *sql.DB, mux *http.ServeMux, install ...func(ga
 	if e != nil {
 		return errors.New("Cloud Data AT28 verification pin missing")
 	}
-	cfg := gameCloudConfig{db: db, host: parseDevOrigin(arcletProductionOrigin).host, signer: ed25519.PublicKey(pin), catalog: readAchievementCatalog, projects: map[string]bool{}}
-	for _, game := range strings.Split(os.Getenv("ARCLET_GAME_CLOUD_PROJECTS"), ",") {
-		if !projectID.MatchString(game) || cfg.projects[game] || len(cfg.projects) == 32 {
-			return errors.New("Cloud Data must name 1–32 exact enrolled projects")
-		}
-		cfg.projects[game] = true
-	}
+	cfg := gameCloudConfig{db: db, host: parseDevOrigin(arcletProductionOrigin).host, signer: ed25519.PublicKey(pin), catalog: readAchievementCatalog}
 	cfg.filesInspect, e = configuredCloudFilesInspect()
 	if e != nil {
 		return e
@@ -108,7 +102,7 @@ func mountConfiguredGameCloud(db *sql.DB, mux *http.ServeMux, install ...func(ga
 }
 
 func mountGameCloud(mux *http.ServeMux, cfg gameCloudConfig) error {
-	if mux == nil || cfg.db == nil || cfg.host == "" || len(cfg.signer) != ed25519.PublicKeySize || len(cfg.projects) == 0 || cfg.catalog == nil {
+	if mux == nil || cfg.db == nil || cfg.host == "" || len(cfg.signer) != ed25519.PublicKeySize || cfg.catalog == nil {
 		return errDenied
 	}
 	api, e := clouddata.NewGameCloudAPI(cfg.db, cfg.verify, cfg.filesInspect)
@@ -305,7 +299,7 @@ func (cfg gameCloudConfig) launch(w http.ResponseWriter, r *http.Request) {
 		gameCloudError(w, 400, "invalid")
 		return
 	}
-	if !cfg.projects[in.Game] || in.Kind == "files" && cfg.filesInspect == nil {
+	if in.Kind == "files" && cfg.filesInspect == nil {
 		gameCloudError(w, 403, "denied")
 		return
 	}
@@ -323,7 +317,7 @@ func (cfg gameCloudConfig) launch(w http.ResponseWriter, r *http.Request) {
 		a.job = sql.NullInt64{Int64: *in.Job, Valid: true}
 	}
 
-	// Prevent anonymous callers and non-enrolled games from invoking catalog
+	// Prevent anonymous callers and games without owner-enabled access from invoking catalog
 	// fetch. Nothing leaves the same first-party trust chain.
 	pre, e := cfg.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if e != nil {
@@ -394,9 +388,6 @@ func cloudLaunchFailure(w http.ResponseWriter, e error) {
 }
 
 func (cfg gameCloudConfig) gameCloudIdentity(ctx context.Context, tx *sql.Tx, a *gameCloudLease, lock string) error {
-	if !cfg.projects[a.game] {
-		return errDenied
-	}
 	var identityExpiry time.Time
 	e := tx.QueryRowContext(ctx, `SELECT s.account_id,s.expires,CASE WHEN $6='files' THEN a.files_epoch ELSE a.epoch END FROM public.sessions s
  JOIN public.profile_links p ON p.device=s.device AND p.slot=s.slot AND p.account_id=s.account_id

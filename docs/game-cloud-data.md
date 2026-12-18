@@ -99,14 +99,14 @@ Open the project → Services → Cloud Data. Pick **Development**, **Testers** 
 
 POST `/api/v1/developer/cloud-data/{game}` with the first-party HTTPS web
 Origin and the existing owner web session cookie. Body application/json:
-`{"environment":"testers","action":"status"}`. Environment is **only**
+`{"environment":"testers","action":"status"}`. For CLI, use the owner’s Arclet CLI token. Re-applying the current enabled state is a no-op.
+Environment is **only**
 a control-plane field. Supported environments: development, testers and production.
 Actions: status, enable, disable, create (also supplies `"name":"inventory"`).
 Maximum 32 Database collections per project per realm, each 64 MiB, 1,024 documents, 256 per
 player. Removing/repurposing state is not a Console action. Returns enabled,
 collection/schema/quota/status aggregates, never content, keys or tokens.
 Runtime/cloud policy is separate from signed builds and the old SDK draft.
-The File Storage panel remains unavailable.
 
 ## Operator gates and rollback
 
@@ -119,11 +119,11 @@ The File Storage panel remains unavailable.
    fresh schema and intentionally guarded to database `arclet`; if the
    schema already exists, stop and inspect, never replace existing rows or
    run prior Dev/Canary SQL as a fallback. No grants/collections are created.
-3. Set `ARCLET_ENABLE_GAME_CLOUD_DATA=1`, `ARCLET_ENV=production`,
-   `ARCLET_GAME_CLOUD_PROJECTS` to an explicit comma-delimited list of up to
-   32 eligible game IDs, and `ARCLET_GAME_CLOUD_TEST_PUBLIC_KEY` to the official
+3. Set `ARCLET_ENABLE_GAME_CLOUD_DATA=1`, `ARCLET_ENV=production`, and
+   `ARCLET_GAME_CLOUD_TEST_PUBLIC_KEY` to the official
    dedicated Testers signer’s public pin (never the private seed). Every
-   realm remains disabled until its owner explicitly enables it. Do not
+   realm remains disabled until its owner explicitly enables it. The
+   obsolete `ARCLET_GAME_CLOUD_PROJECTS` variable is no longer read. Do not
    enable Production for a game while validating Testers.
 4. Existing Cloudflare Tunnel → loopback Traefik → API: leave generic routes
    and forwarded-header trust unchanged. The current public HTTP host already

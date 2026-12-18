@@ -277,7 +277,7 @@ func verifyPrimaryGameCloud(t *testing.T, db *sql.DB) {
 		path + "/pages/1.json":            fmt.Sprintf(`{"format":1,"revision":%q,"page":1,"games":[{"id":%q,"version":%q}]}`, catalogRev, game, storeVersionText),
 		path + "/games/" + game + ".json": fmt.Sprintf(`{"format":1,"revision":%q,"game":{"id":%q,"version":%q,"sha512":%q,"size":512,"build_sha512":%q,"review_id":%d,"downloads":{"esp32s3":{"sha512":%q,"size":512}}}}`, catalogRev, game, storeVersionText, storeHash, storePrivate, review, variant),
 	}
-	cfg := gameCloudConfig{db: db, signer: ed25519.NewKeyFromSeed(attestation).Public().(ed25519.PublicKey), projects: map[string]bool{game: true}}
+	cfg := gameCloudConfig{db: db, signer: ed25519.NewKeyFromSeed(attestation).Public().(ed25519.PublicKey)}
 	moduleV := v + 2
 	moduleCode := mailboxWasm(fixtureModuleOperation)
 	modulePkg := make([]byte, 132+len(moduleCode)+72)
@@ -414,12 +414,21 @@ func verifyPrimaryGameCloud(t *testing.T, db *sql.DB) {
 		}
 		return got.Credential
 	}
-	launch(base, session, 403) // No enrollment by default.
+	ownerCLI, testCLI := secret(32), secret(32)
+	exec("INSERT INTO developer_cli_tokens(digest,account_id) VALUES($1,1),($2,2)", digest(ownerCLI), digest(testCLI))
+	launch(base, session, 403) // Owner must explicitly enable Cloud Data.
 	control(testCookie, "testers", "create", "inventory", 403)
+	if data := control(ownerCookie, "testers", "status", "", 200); !bytes.Contains(data, []byte(`"enabled":false`)) {
+		t.Fatal("new project did not start disabled")
+	}
+	call("POST", "/api/v1/developer/cloud-data/"+game, testCLI, "", []byte(`{"environment":"testers","action":"enable"}`), "", 403)
 	for _, realm := range []string{"development", "testers", "production"} {
 		control(ownerCookie, realm, "create", "inventory", 200)
 		control(ownerCookie, realm, "create", "inventory", 409)
-		control(ownerCookie, realm, "enable", "", 200)
+		if realm != "production" {
+			control(ownerCookie, realm, "enable", "", 200)
+		}
+		call("POST", "/api/v1/developer/cloud-data/"+game, ownerCLI, "", []byte(fmt.Sprintf(`{"environment":%q,"action":"enable"}`, realm)), "", 200)
 	}
 	id(ownerCookie, "developer", request{Action: "publishTestBuild", Game: game, Code: digestBuild}, 200)
 	id(ownerCookie, "developer", request{Action: "invite", Game: game, Text: "GardenTester"}, 200)
@@ -500,8 +509,6 @@ func verifyPrimaryGameCloud(t *testing.T, db *sql.DB) {
 	if data := control(ownerCookie, "testers", "status", "", 200); !bytes.Contains(data, []byte(`"items":8`)) || bytes.Contains(data, []byte("slot1")) {
 		t.Fatal("owner usage leaked raw state or missing")
 	}
-	ownerCLI, testCLI := secret(32), secret(32)
-	exec("INSERT INTO developer_cli_tokens(digest,account_id) VALUES($1,1),($2,2)", digest(ownerCLI), digest(testCLI))
 	rulesPath := strings.Replace(gameCloudOwnerPath, "{game}", game, 1)
 	const rulesJSON = `{"version":1,"read":"signedIn","create":"signedIn","update":"isServer","delete":"isServer","validate":{"fields":{"score":{"type":"integer","required":true,"min":0,"max":100}}}}`
 	rulesCommand := func(action string, rev int) []byte {

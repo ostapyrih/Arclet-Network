@@ -45,7 +45,7 @@ func (cfg gameCloudConfig) ownerHTTP(w http.ResponseWriter, r *http.Request) {
 	game := r.PathValue("game")
 	// The environment field is a control-plane selection only. It never scopes
 	// a game request, and the Console cannot issue player leases or read values.
-	if !cfg.transport(r) || !gameCloudPayload(r, 9216) || !cfg.projects[game] {
+	if !cfg.transport(r) || !gameCloudPayload(r, 9216) || !projectID.MatchString(game) {
 		gameCloudError(w, 403, "denied")
 		return
 	}
@@ -84,7 +84,7 @@ func (cfg gameCloudConfig) ownerHTTP(w http.ResponseWriter, r *http.Request) {
 	valid := false
 	switch in.Action {
 	case "status", "enable", "disable":
-		valid = in.Name == "" && len(in.Rules) == 0 && in.Shared == nil && in.RulesRevision == nil && (!cli || in.Action == "status")
+		valid = in.Name == "" && len(in.Rules) == 0 && in.Shared == nil && in.RulesRevision == nil
 	case "create":
 		valid = in.Kind == "database" && !cli && cloudCollectionName.MatchString(in.Name) && len(in.Rules) == 0 && in.Shared == nil && in.RulesRevision == nil
 	case "validate-rules", "apply-rules":
@@ -150,7 +150,7 @@ func gameCloudOwnerRun(ctx context.Context, tx *sql.Tx, session []byte, in gameC
 	}
 	switch in.Action {
 	case "enable", "disable":
-		res, e := tx.ExecContext(ctx, `UPDATE arclet_game_cloud.game_access SET enabled=CASE WHEN $4='database' THEN $3 ELSE enabled END,
+		_, e := tx.ExecContext(ctx, `UPDATE arclet_game_cloud.game_access SET enabled=CASE WHEN $4='database' THEN $3 ELSE enabled END,
  epoch=epoch+CASE WHEN $4='database' THEN 1 ELSE 0 END,
  files_enabled=CASE WHEN $4='files' THEN $3 ELSE files_enabled END,
  files_epoch=files_epoch+CASE WHEN $4='files' THEN 1 ELSE 0 END
@@ -158,9 +158,7 @@ func gameCloudOwnerRun(ctx context.Context, tx *sql.Tx, session []byte, in gameC
 		if e != nil {
 			return e
 		}
-		if n, e := res.RowsAffected(); e != nil || n != 1 {
-			return errConflict
-		}
+		// Reapplying the same setting does not invalidate existing leases.
 	case "validate-rules", "apply-rules":
 		var bytes int
 		if e := tx.QueryRowContext(ctx, "SELECT octet_length(($1::jsonb)::text)", string(in.Rules)).Scan(&bytes); e != nil || bytes > 8192 {

@@ -40,7 +40,7 @@ func (cfg gameCloudConfig) ownerObjectsHTTP(w http.ResponseWriter, r *http.Reque
 	}
 
 	game := r.PathValue("game")
-	if !cfg.transport(r) || !cfg.projects[game] || kind == clouddata.Files && cfg.filesInspect == nil ||
+	if !cfg.transport(r) || !projectID.MatchString(game) || kind == clouddata.Files && cfg.filesInspect == nil ||
 		!gameCloudPayload(r, maxBody) || !validHeader ||
 		len(r.Header.Values("Authorization")) != 0 || gameCloudHeader(r, "Origin") != "https://"+cfg.host || !sameOriginAccountJSON(r) {
 		gameCloudError(w, 403, "denied")

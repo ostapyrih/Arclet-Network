@@ -211,7 +211,7 @@ func (cfg gameCloudConfig) legacyCloudRPC(ctx context.Context, in request) (resu
 	var out result
 	method, ok := strings.CutPrefix(in.Text, "cdb_")
 	if !ok || method == "" || !sessionName.MatchString(method) || !keyRE.MatchString(in.Token) ||
-		!keyRE.MatchString(in.Device) || !cfg.projects[in.Game] || in.Version == nil || cfg.moduleFetch == nil ||
+		!keyRE.MatchString(in.Device) || !projectID.MatchString(in.Game) || in.Version == nil || cfg.moduleFetch == nil ||
 		in.serviceOp != "" || len(in.Code) < 8 || len(in.Code) > 12 || !sessionName.MatchString(in.Code) {
 		return out, errDenied
 	}

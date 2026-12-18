@@ -87,7 +87,7 @@ function PrimaryRealm({game,realm,kind,selectRealm}:{game:string;realm:Realm;kin
         signal:controller.signal,body:rawRules===undefined?payload:payload.slice(0,-1)+',"rules":'+rawRules+'}' })
       if(controller.signal.aborted)return
       if(res.status===403||res.status===404){
-        setData(undefined);setError(t('Cloud Data is not enabled for this project.','Cloud Data не ввімкнено для цього проєкту.'));return
+        setData(undefined);setError(t('Cloud Data settings are unavailable. Sign in as the project owner and try again.','Налаштування Cloud Data недоступні. Увійдіть як власник проєкту й повторіть спробу.'));return
       }
       const d=await res.json()
       if(!res.ok){
