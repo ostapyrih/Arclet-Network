@@ -11,6 +11,7 @@ import (
 	"math/bits"
 	"net"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -35,28 +36,30 @@ type seat struct {
 	received int
 }
 type match struct {
-	queued  bool
-	readyBy time.Time
-	config  *sessionConfig
-	sealed  bool
-	saved   []byte
-	room    lobbyView
-	players [maxPlayers]*seat
-	queue   chan packet
-	machine *vm
-	mu      sync.Mutex
-	closed  bool
+	instance *liveInstance
+	queued   bool
+	readyBy  time.Time
+	config   *sessionConfig
+	sealed   bool
+	saved    []byte
+	room     lobbyView
+	players  [maxPlayers]*seat
+	queue    chan packet
+	machine  *vm
+	mu       sync.Mutex
+	closed   bool
 }
 type hub struct {
-	usage    meter
-	stop     chan struct{}
-	active   sync.WaitGroup
-	creation sync.Mutex
-	mu       sync.RWMutex
-	db       *sql.DB
-	socket   *net.UDPConn
-	rooms    map[string]*match
-	routes   map[uint64]*match
+	runtimeHealthy atomic.Bool
+	usage          meter
+	stop           chan struct{}
+	active         sync.WaitGroup
+	creation       sync.Mutex
+	mu             sync.RWMutex
+	db             *sql.DB
+	socket         *net.UDPConn
+	rooms          map[string]*match
+	routes         map[uint64]*match
 }
 
 func beginHub(db *sql.DB, port int) (*hub, error) {
@@ -332,6 +335,16 @@ func (h *hub) tick(r *match, now time.Time) error {
 			return asleep
 		}
 	}
+	if r.instance != nil {
+		if r.players != [maxPlayers]*seat{} {
+			r.instance.lastOccupied = now
+		}
+		if !r.instance.persistent && now.Sub(r.instance.lastOccupied) >= r.instance.idleAfter {
+			return errInstanceSleep
+		}
+		// Always-on modules keep ticking, even when there are no players.
+		return h.dispatch(r, 3, 0, nil)
+	}
 	if r.players == [maxPlayers]*seat{} {
 		return asleep
 	}
@@ -367,9 +380,16 @@ func (h *hub) run(r *match) {
 	defer ticks.Stop()
 	refresh := time.NewTicker(5 * time.Second)
 	defer refresh.Stop()
+	var control <-chan struct{}
+	if r.instance != nil {
+		control = r.instance.stop
+	}
 	for {
 		var err error
 		select {
+		case <-control:
+			r.mu.Lock()
+			err = errInstanceStopped
 		case <-h.stop:
 			r.mu.Lock()
 			err = asleep
@@ -386,7 +406,11 @@ func (h *hub) run(r *match) {
 		if err != nil {
 			r.closed = true
 			if r.machine != nil && (r.machine.module.IsClosed() || err == invalidModule || errors.Is(err, errRuntimeBudget) || errors.Is(err, errRuntimeDeadline)) {
-				reportFailure(r.room.Game, r.room.Version, "match", err)
+				kind := "match"
+				if r.instance != nil {
+					kind = "instance"
+				}
+				reportFailure(r.room.Game, r.room.Version, kind, err)
 				log.Printf("game %s stopped: %v", r.room.Game, err)
 			}
 			if r.machine != nil {
@@ -407,6 +431,7 @@ func (h *hub) run(r *match) {
 				}
 			}
 			r.mu.Unlock()
+			h.instanceExit(r, err)
 			h.mu.Lock()
 			for id, room := range h.routes {
 				if room == r {
@@ -415,6 +440,9 @@ func (h *hub) run(r *match) {
 			}
 			delete(h.rooms, r.room.Code)
 			h.mu.Unlock()
+			if r.instance != nil {
+				close(r.instance.done)
+			}
 
 			return
 		}

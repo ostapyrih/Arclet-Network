@@ -112,6 +112,11 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	runtimeCtx, cancelRuntime := context.WithTimeout(context.Background(), 2*time.Second)
+	if !matches.startRuntimeManager(runtimeCtx) {
+		log.Print("Runtime worker not available; Sessions are unaffected")
+	}
+	cancelRuntime()
 	if allowPublicStoreWatch(os.Getenv("ARCLET_ENV")) {
 		go watchStore(db)
 		go reconcileDeveloperReleases(db)
@@ -151,6 +156,7 @@ func main() {
 	assets := developerAssets(db, make(chan struct{}, 6))
 	handler.Handle("POST /api/v1/developer/services/{game}", serviceSettings(db))
 	handler.Handle("POST /api/v1/developer/matchmaking/{game}", queueSettings(db))
+	handler.HandleFunc("POST /api/v1/developer/runtime/{game}", matches.runtimeAdmin)
 	achievementEditor := achievementDrafts(db)
 	handler.HandleFunc("GET /api/v1/developer/achievement-drafts/{game}", achievementEditor)
 	handler.HandleFunc("POST /api/v1/developer/achievement-drafts/{game}", achievementEditor)

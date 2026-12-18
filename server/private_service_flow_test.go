@@ -89,6 +89,11 @@ func TestPrivateServiceFlow(t *testing.T) {
 		sqlRun(db, "INSERT INTO developer_projects(game,owner_id,title) VALUES('garden',1,'Garden')")
 		return db
 	}
+	t.Run("runtime-instances", func(t *testing.T) {
+		db := fresh("arclet_runtime_instances")
+		defer db.Close()
+		verifyRuntimeInstances(t, db)
+	})
 	t.Run("automatic-queue", func(t *testing.T) {
 		db := fresh("arclet_automatic_queue")
 		defer db.Close()

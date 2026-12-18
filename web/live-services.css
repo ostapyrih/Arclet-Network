@@ -45,3 +45,11 @@
 .services .svc-probe button{min-height:34px}
 .svc-probe small{font-size:12px}
 .svc-probe p{width:100%;margin:1px 0 3px;color:#c6d6e5;font-size:13px}
+
+/* A fieldset's default min-content size can make the wide usage panel
+   overflow on small screens when there are several configuration controls. */
+.services .svc-policy,.services .svc-policy fieldset,.svc-runtime-servers{min-inline-size:0}
+.services .svc-policy input:not([type=checkbox]),.services .svc-policy select{box-sizing:border-box;min-inline-size:0;max-inline-size:100%}
+.svc-runtime-servers .svc-line,.svc-runtime-servers li{overflow-wrap:anywhere}
+.svc-runtime-servers .svc-line ul{grid-column:1/-1;margin:4px 0;padding-inline-start:20px}
+.svc-runtime-servers .svc-line button{white-space:normal}

@@ -25,6 +25,8 @@ samples = [
 mode = dict(usage='fail', write=200, reads=0, nick='Sample', environment='Production')
 held, writes, errors, probes, queue_writes = [], [], [], [], []
 queues = []
+runtime_templates, runtime_servers, runtime_calls = [], [], []
+
 
 
 def route(r):
@@ -49,6 +51,22 @@ def route(r):
         assert body['action'] in ('list', 'get'), body
         data = [project] if body['action']=='list' else dict(project, assets={}, builds=[], submissions=[], testers=[])
         return r.fulfill(json=dict(developer=data))
+    if u.endswith('/developer/runtime/'+game):
+        body=r.request.post_data_json
+        action=body['action']
+        if action=='list':
+            return r.fulfill(json=dict(workerReady=True,environment=mode['environment'],templates=runtime_templates,instances=runtime_servers))
+        runtime_calls.append(body)
+        if action=='configure':
+            runtime_templates[:]=[body['spec']]
+        if action=='start':
+            runtime_servers[:]=[dict(id=13,key=body['key'],template=body['template'],version=0x10001,
+                                    desired='running',state='ready',generation=1,players=0,seats=4,cpuMillis=2)]
+        if action=='events':
+            return r.fulfill(json=dict(events=[dict(event='started',at='2026-12-18T13:45:00Z')]))
+        if action=='stop':
+            runtime_servers[0].update(state='stopped',desired='stopped')
+        return r.fulfill(json=dict(ok=True))
     if u.endswith('/developer/matchmaking/'+game):
         body=r.request.post_data_json
         queue_writes.append(body)
@@ -151,6 +169,21 @@ with sync_playwright() as pw:
     expect(auto).to_contain_text('2 waiting')
     assert queue_writes==[dict(version=0x10001,seats=3,transport='wasm',enabled=True)]
     assert writes==[dict(revision=3,services=dict(runtime=True))]
+    tab('runtime')
+    servers=svc.get_by_role('region',name='Servers')
+    servers.get_by_role('button',name='New template').click()
+    servers.get_by_role('textbox',name='Template').fill('sector')
+    servers.get_by_role('checkbox',name='Start missing instances on request').check()
+    servers.get_by_role('button',name='Save template').click()
+    servers.get_by_role('textbox',name='Instance key').fill('β/zone-2')
+    servers.get_by_role('button',name='Start server').click()
+    expect(servers.get_by_text('β/zone-2',exact=True)).to_be_visible()
+    servers.get_by_role('button',name='Events').click()
+    expect(servers.get_by_text('Started ·',exact=False)).to_be_visible()
+    servers.get_by_role('button',name='Stop',exact=True).click()
+    expect(servers).to_contain_text('Stopped')
+    assert [a['action'] for a in runtime_calls]==['configure','start','events','stop','events']
+    tab('matches')
     svc.get_by_text('Multiplayer traffic and activity',exact=True).click()
     expect(svc.locator('.svc-usage')).to_contain_text('Not matchmaking searches')
     svc.locator('input[type=month]').fill('2023-02')

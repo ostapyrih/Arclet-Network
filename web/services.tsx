@@ -1,3 +1,4 @@
+import {RuntimeInstances} from './runtime-instances'
 import {MatchQueue,type QueueView} from './match-queue'
 import {CloudData} from './cloud-data'
 import {DeveloperAchievements} from './developer-achievements'
@@ -250,6 +251,7 @@ export function Services({nick,game,owner}:{nick:string;game:string;owner:boolea
         <MatchSessions rows={rooms}/>
       </>}
       {s&&active==='runtime'&&<>
+        {owner&&<RuntimeInstances key={game} game={game} releases={s.releases||[]}/>}
         <section className="svc-section svc-readiness">
           <Registration service={active} services={s} probeGame={owner&&u?.Environment==='Development'?game:undefined}/>
           {owner&&<div className="svc-test">

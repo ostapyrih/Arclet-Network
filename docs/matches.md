@@ -179,3 +179,5 @@ The queue metrics count live waiting tickets, rosters assigned and average
 wait to assignment. A roster assignment does not assert a completed game.
 This version documents the wire API; released SDK clients do not expose these
 new queue calls until updated.
+
+[Managed Runtime instances](runtime-instances.md) are separate from Sessions and automatic matchmaking.

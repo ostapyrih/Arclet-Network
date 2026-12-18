@@ -132,6 +132,18 @@ func (h *hub) sessionRequest(ctx context.Context, in request, out *result) error
 				out.Items = append(out.Items, socialItem{Text: r.room.Code, Status: c.tag, State: c.mode, Online: used, ID: int64(c.capacity)})
 				continue
 			}
+			if r.instance != nil {
+				// A managed instance only accepts its own admission API.
+				// Members can leave via the ordinary Session channel.
+				if in.Action == "sessionFind" {
+					r.mu.Unlock()
+					continue
+				}
+				if member < 0 || in.Action != "sessionLeave" {
+					r.mu.Unlock()
+					return errDenied
+				}
+			}
 			if r.queued && (member < 0 || in.Action == "sessionInvite" || in.Action == "sessionStart") {
 				r.mu.Unlock()
 				return errDenied

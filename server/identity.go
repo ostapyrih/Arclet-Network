@@ -70,6 +70,8 @@ type request struct {
 	javaIcons           bool
 }
 type result struct {
+	Instance       *playerInstance `json:"instance,omitempty"`
+	instanceOwner  bool
 	Queue          *queueReply `json:"queue,omitempty"`
 	ServiceBuild   string      `json:"buildSHA512,omitempty"`
 	private        bool
@@ -326,6 +328,9 @@ func action(ctx context.Context, tx *sql.Tx, op string, in request, out *result)
 				}
 				if strings.HasPrefix(in.Action, "data") {
 					return errDenied
+				}
+				if instanceAction(in.Action) {
+					return instanceAuthorization(ctx, tx, uid, in, out)
 				}
 				if queueAction(in.Action) {
 					return authorizeQueue(in, uid, out)
@@ -618,6 +623,24 @@ func identity(db *sql.DB, matches *hub, cloudRPC ...func(context.Context, reques
 				return
 			}
 			out.Developer = nil
+		}
+		if op == "lobby" && instanceAction(in.Action) {
+			if err := matches.instanceRequest(ctx, in, &out); err != nil {
+				switch {
+				case errors.Is(err, errInstanceDenied):
+					fail(403, "instance denied")
+				case errors.Is(err, errInstanceQuota):
+					fail(429, "instance quota")
+				case errors.Is(err, errInstanceStopped), errors.Is(err, errConflict):
+					fail(409, "instance unavailable")
+				default:
+					fail(503, "instance starting or unavailable")
+				}
+				return
+			}
+			if out.Ticket != "" {
+				out.MatchHost = matchHost
+			}
 		}
 		if op == "lobby" && queueAction(in.Action) {
 			if err := matches.queueRequest(ctx, in, &out); err != nil {

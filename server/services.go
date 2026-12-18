@@ -78,7 +78,7 @@ func (h *hub) liveServices(g *gameUsage) {
 	g.Services.SnapshotAt = time.Now().UTC()
 	for _, r := range rooms {
 		r.mu.Lock()
-		if !r.closed && r.config != nil {
+		if !r.closed && r.config != nil && r.instance == nil {
 			room := liveRoom{Version: r.room.Version, Mode: "relay", Players: bits.OnesCount32(r.mask()),
 				Kind: "session", Public: r.room.Public}
 			if r.machine != nil {
