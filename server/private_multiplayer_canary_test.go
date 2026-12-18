@@ -156,7 +156,9 @@ func verifyPrivateMultiplayerCanary(t *testing.T, db *sql.DB) {
 	other.Action = "queueJoin"
 	other.ServiceBuild = "" // Normal Development Studio lobby requests have no scoped envelope.
 	call(lobby, other, "", "", 401)
-	if os.Getenv("ARCLET_PRIVATE_CANARY_SIM") != "" {
+	if os.Getenv("ARCLET_PRIVATE_CANARY_SIM") != "" && os.Getenv("ARCLET_RUN_SCOPED_CANARY") == "1" {
+		verifyScopedCanaryStudio(t, db, h, game, hash, pkg.version, ed25519.NewKeyFromSeed(seed).Public().(ed25519.PublicKey))
+	} else if os.Getenv("ARCLET_PRIVATE_CANARY_SIM") != "" {
 		srv := httptest.NewServer(mux)
 		defer srv.Close()
 		args := []any{srv.URL, map[string]string{"device": a.Device, "token": a.Token}, map[string]string{"device": b.Device, "token": b.Token}}

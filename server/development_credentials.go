@@ -398,42 +398,26 @@ func (c devCredentialConfig) exchange(ctx context.Context, raw, proof string) (a
 
 func (c devCredentialConfig) scoped(ctx context.Context, token, path string, in request) (result, error) {
 	var out result
-	var raw string
-	var localUID int64
-	if err := c.DB.QueryRowContext(ctx, `SELECT claims->>'delegation',(claims->>'account')::bigint FROM development_service_credentials
- WHERE credential_digest=$1 AND valid_until>$2`, digest(token), c.Clock().UTC()).Scan(&raw, &localUID); err != nil {
-		return out, err
-	}
-	g, err := c.claims(raw, c.Clock().UTC(), false)
-	if err != nil || !g.devBuildScope.matches(in) || in.Device != g.Device {
-		return out, errDenied
-	}
-	uid, err := c.Authority.Current(ctx, g)
+	g, uid, err := c.scopedPrincipal(ctx, token, in)
 	if err != nil {
 		return out, err
-	}
-	if uid < 1 || uid != localUID {
-		return out, errDenied
 	}
 	tx, err := c.DB.BeginTx(ctx, nil)
 	if err != nil {
 		return out, err
 	}
 	defer tx.Rollback()
-	var live bool
-	if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM development_service_credentials WHERE credential_digest=$1 AND valid_until>$2)`,
-		digest(token), c.Clock().UTC()).Scan(&live); err != nil {
+	if _, err = c.checkScopedCredential(ctx, tx, token, uid, in); err != nil {
 		return out, err
 	}
-	if !live {
+	// A normal linked Testers bridge may never acquire arbitrary WASM RPCs.
+	// Private multiplayer has its own allowlist and lease-bound route.
+	if path == "/api/v1/services/scoped-lobby" && g.BridgeRef != "" {
 		return out, errDenied
 	}
 	in.serviceOp = "lobby"
 	if path == "/api/v1/services/scoped-preflight" {
 		in.serviceOp = "preflight"
-	}
-	if _, err = c.checkScope(ctx, tx, uid, in); err != nil {
-		return out, err
 	}
 	if err = developmentOperation(ctx, tx, uid, in, &out); err != nil {
 		return out, err
@@ -445,6 +429,44 @@ func (c devCredentialConfig) scoped(ctx context.Context, token, path string, in 
 		c.Meter(in.Game, out.cost)
 	}
 	return out, nil
+}
+
+// Resolve only a still-live credential bound to the exact device, slot,
+// artifact and build. Never expose the source account ID or session token.
+func (c devCredentialConfig) scopedPrincipal(ctx context.Context, token string, in request) (devClaims, int64, error) {
+	var raw string
+	var localUID int64
+	if err := c.DB.QueryRowContext(ctx, `SELECT claims->>'delegation',(claims->>'account')::bigint FROM development_service_credentials
+ WHERE credential_digest=$1 AND valid_until>$2`, digest(token), c.Clock().UTC()).Scan(&raw, &localUID); err != nil {
+		return devClaims{}, 0, err
+	}
+	g, err := c.claims(raw, c.Clock().UTC(), false)
+	if err != nil || !g.devBuildScope.matches(in) || in.Device != g.Device {
+		return devClaims{}, 0, errDenied
+	}
+	uid, err := c.Authority.Current(ctx, g)
+	if err != nil {
+		return devClaims{}, 0, err
+	}
+	if uid < 1 || uid != localUID {
+		return devClaims{}, 0, errDenied
+	}
+	return g, uid, nil
+}
+
+func (c devCredentialConfig) checkScopedCredential(ctx context.Context, tx *sql.Tx, token string, uid int64, in request) (time.Time, error) {
+	var expires time.Time
+	err := tx.QueryRowContext(ctx, `SELECT valid_until FROM development_service_credentials
+ WHERE credential_digest=$1 AND valid_until>$2 AND (claims->>'account')::bigint=$3`,
+		digest(token), c.Clock().UTC(), uid).Scan(&expires)
+	if err != nil {
+		return time.Time{}, err
+	}
+	at28, err := c.checkScope(ctx, tx, uid, in)
+	if err != nil {
+		return time.Time{}, err
+	}
+	return minTime(expires, at28), nil
 }
 
 func minTime(a time.Time, rest ...time.Time) time.Time {

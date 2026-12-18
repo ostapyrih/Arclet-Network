@@ -46,7 +46,7 @@ services:
       migrate:
         condition: service_completed_successfully
     ports:
-      - "${MATCH_BIND:-0.0.0.0}:8788:8788/udp"
+      - "${MATCH_BIND:-0.0.0.0}:${MATCH_PORT:-8788}:8788/udp"
       - "127.0.0.1:${API_PORT:-8787}:8080"
     healthcheck:
       test: ["CMD", "/arclet", "check"]

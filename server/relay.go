@@ -26,30 +26,34 @@ type packet struct {
 	data []byte
 }
 type seat struct {
-	player   int64
-	key      []byte
-	hash     []byte
-	id       uint64
-	addr     *net.UDPAddr
-	last     time.Time
-	in, out  uint32
-	received int
+	privateMatch bool
+	player       int64
+	key          []byte
+	hash         []byte
+	id           uint64
+	addr         *net.UDPAddr
+	last         time.Time
+	in, out      uint32
+	received     int
 }
 type match struct {
-	instance *liveInstance
-	queued   bool
-	readyBy  time.Time
-	config   *sessionConfig
-	sealed   bool
-	saved    []byte
-	room     lobbyView
-	players  [maxPlayers]*seat
-	queue    chan packet
-	machine  *vm
-	mu       sync.Mutex
-	closed   bool
+	privateMatch bool
+	publicMatch  bool
+	instance     *liveInstance
+	queued       bool
+	readyBy      time.Time
+	config       *sessionConfig
+	sealed       bool
+	saved        []byte
+	room         lobbyView
+	players      [maxPlayers]*seat
+	queue        chan packet
+	machine      *vm
+	mu           sync.Mutex
+	closed       bool
 }
 type hub struct {
+	privatePlay    privateMatchLeases
 	runtimeHealthy atomic.Bool
 	usage          meter
 	stop           chan struct{}
@@ -154,7 +158,7 @@ func (h *hub) reserveLocked(reply *result, mode string, create bool) error {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.closed || r.config != reply.config || (r.machine != nil) != (mode == "wasm") || r.room.Game != room.Game || r.room.Version != room.Version {
+	if r.closed || r.privateMatch != reply.privateMatch || r.config != reply.config || (r.machine != nil) != (mode == "wasm") || r.room.Game != room.Game || r.room.Version != room.Version {
 		return errConflict
 	}
 	for i, s := range r.players[:reply.Capacity] {
@@ -187,7 +191,7 @@ func (h *hub) reserveLocked(reply *result, mode string, create bool) error {
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	r.players[pos] = &seat{id: id, key: key, hash: reply.session, last: time.Now(), player: reply.player}
+	r.players[pos] = &seat{id: id, key: key, hash: reply.session, privateMatch: reply.privateMatch, last: time.Now(), player: reply.player}
 	h.routes[id] = r
 	return nil
 }
@@ -234,7 +238,8 @@ func (h *hub) dispatch(r *match, kind, src int, data []byte) error {
 	}
 	if len(data) > 0 {
 		for i, s := range r.players {
-			if (target < 0 || i == target) && i != src && s != nil && s.addr != nil {
+			if (target < 0 || i == target) && i != src && s != nil && s.addr != nil &&
+				(!s.privateMatch || h.privatePlay.active(s.hash, s.player, r.room.Game, r.room.Version, "", time.Now())) {
 				h.send(r, s, 2, byte(src), data)
 			}
 		}
@@ -248,6 +253,9 @@ func (h *hub) handle(r *match, p packet, now time.Time) error {
 	for i, s := range r.players {
 		if s == nil || s.key == nil || s.id != id {
 			continue
+		}
+		if s.privateMatch && !h.privatePlay.active(s.hash, s.player, r.room.Game, r.room.Version, "", now) {
+			return h.drop(r, i)
 		}
 		// At most eight authenticated or malformed attempts per seat per tick.
 		if s.received >= 8 {
@@ -313,13 +321,19 @@ func (h *hub) tick(r *match, now time.Time) error {
 		if s == nil {
 			continue
 		}
+		if s.privateMatch && !h.privatePlay.active(s.hash, s.player, r.room.Game, r.room.Version, "", now) {
+			if err := h.drop(r, i); err != nil {
+				return err
+			}
+			continue
+		}
 		s.received = 0
 		if r.config != nil && s.addr != nil && now.Sub(s.last) > idleLimit {
 			// Keep the seat for a fresh HTTPS ticket, without counting disconnected time.
 			if err := h.drop(r, i); err != nil {
 				return err
 			}
-			r.players[i] = &seat{player: s.player, hash: s.hash, last: now}
+			r.players[i] = &seat{player: s.player, hash: s.hash, last: now, privateMatch: s.privateMatch}
 			continue
 		}
 		if (s.addr == nil && now.Sub(s.last) > 30*time.Second) || (s.addr != nil && now.Sub(s.last) > idleLimit) {

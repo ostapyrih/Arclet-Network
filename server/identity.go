@@ -72,6 +72,7 @@ type request struct {
 type result struct {
 	Instance       *playerInstance `json:"instance,omitempty"`
 	instanceOwner  bool
+	privateMatch   bool
 	Queue          *queueReply `json:"queue,omitempty"`
 	ServiceBuild   string      `json:"buildSHA512,omitempty"`
 	private        bool
@@ -105,6 +106,7 @@ type result struct {
 	Code           string          `json:"code,omitempty"`
 	Ticket         string          `json:"ticket,omitempty"`
 	MatchHost      string          `json:"matchHost,omitempty"`
+	MatchPort      int             `json:"matchPort,omitempty"`
 	Owner          bool            `json:"owner"`
 	Error          string          `json:"error,omitempty"`
 

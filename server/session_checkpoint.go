@@ -73,7 +73,9 @@ func (h *hub) refreshSession(ctx context.Context, r *match) error {
 			continue
 		}
 		var valid bool
-		if err := h.db.QueryRowContext(ctx, "SELECT EXISTS(SELECT FROM sessions WHERE digest=$1 AND account_id=$2 AND expires>now())", s.hash, s.player).Scan(&valid); err != nil {
+		if s.privateMatch {
+			valid = h.privatePlay.active(s.hash, s.player, r.room.Game, r.room.Version, "", time.Now())
+		} else if err := h.db.QueryRowContext(ctx, "SELECT EXISTS(SELECT FROM sessions WHERE digest=$1 AND account_id=$2 AND expires>now())", s.hash, s.player).Scan(&valid); err != nil {
 			return err
 		}
 		if !valid {

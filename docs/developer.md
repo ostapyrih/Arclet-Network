@@ -355,3 +355,53 @@ from the same Canary source), and `ARCLET_INSTANCE_STUDIO_DIR` (Studio source
 root). With disposable PostgreSQL tools available, run
 `ARCLET_ISOLATED_SERVICES=1 go test -count=1 -run '^TestPrivateServiceFlow$/^private-multiplayer-canary$' -v ./server`.
 The fixture uses a temporary database and signing key, never a Store token.
+
+#### Managed device Testers: private multiplayer deployment
+
+A managed firmware build that supports the device gateway keeps general
+network access disabled while the test runs. It sends its paired console
+session, the running Testers command ID, and the original signed package
+digest to the same-origin `/api/v1/id/testers-multiplayer` only. Production
+proxies the narrow control actions using a scoped Development credential;
+it never forwards the Production device token to Development. UDP
+admissions expire after at most 15 seconds without an authorized heartbeat.
+The device renews every five seconds once multiplayer has started.
+
+This route is off by default. To enable it, first configure the existing
+Testers delegation/mTLS bridge with a dedicated Development database named
+`arclet_development`, signed permit public key, and fixed TLS issuer,
+audience and current-rights origins. Apply the two optional Development
+schemas for scoped credentials and bridge subjects only there. Register
+the same complete WASM package there, including its original permit and
+digest, enable its bridge project, and configure its queue and Runtime
+template. Registration never downloads executable code from a metadata
+response. Only owner-authorized or shared current builds can launch.
+
+- Development: `ARCLET_ENABLE_PRIVATE_MULTIPLAYER=1`,
+  `ARCLET_ENABLE_SCOPED_DEVELOPMENT_SERVICES=1`,
+  `ARCLET_DEV_RUNTIME_AUTHORITY=bridge`, and `MATCH_HOST` must identify
+  the dedicated UDP host. Do not mount the Development Cloud Data endpoints
+  with this credential audience. The ordinary lobby cannot open a private
+  room or attach a public client to its Runtime instance.
+- Production: enable the existing Testers issuer and set
+  `ARCLET_ENABLE_DEVICE_PRIVATE_MULTIPLAYER=1`,
+  `ARCLET_PRIVATE_MATCH_UDP_HOST` and `ARCLET_PRIVATE_MATCH_UDP_PORT`.
+  The host must equal Development's `MATCH_HOST`. Pin the HTTPS reverse
+  proxy peer using `ARCLET_PRIVATE_MATCH_PROXY_IP` and a dedicated
+  `ARCLET_PRIVATE_MATCH_PROXY_KEY`. The HTTPS proxy must overwrite the
+  `X-Arclet-Multiplayer-Inlet` header for this exact route; do not accept
+  a user-supplied marker or rely on X-Forwarded-Proto. For private service
+  DNS names on a shared Docker network, mount the issuing CA bundle as
+  `ARCLET_PRIVATE_MATCH_CA_FILE`. A Compose override can
+  supply deployment-only settings and TLS files without committing secrets.
+- The two deployments can run on one machine with separate databases and
+  Compose projects. Set Development `MATCH_PORT` to an unused external
+  UDP port, e.g. 18788, while Production keeps 8788. Do not publish Canary
+  to obtain the service. Start with an explicit project allowlist and verify
+  uninvite, signed deadline and failed transfer, then test on both consoles.
+- To exercise the scoped HTTPS/UDP path locally, add
+  `ARCLET_RUN_SCOPED_CANARY=1` to the isolated Canary command above. The
+  test uses a mock current-rights TLS authority and the real queue, WASM,
+  Runtime and Studio clients. The gateway also has a separate TLS test for
+  issuer delegation, proof, denial and UDP destination pinning. This does
+  not substitute for a physical device or a configured live deployment.

@@ -98,7 +98,7 @@ func (h *hub) sessionRequest(ctx context.Context, in request, out *result) error
 				continue
 			}
 			r.mu.Lock()
-			if r.closed {
+			if r.closed || r.privateMatch != out.privateMatch {
 				r.mu.Unlock()
 				continue
 			}
@@ -110,7 +110,7 @@ func (h *hub) sessionRequest(ctx context.Context, in request, out *result) error
 				if s != nil {
 					used++
 					ids = append(ids, s.player)
-					if s.player == uid {
+					if s.player == uid && (!s.privateMatch || equal(s.hash, out.session)) {
 						member = i
 					}
 				}

@@ -137,6 +137,12 @@ func main() {
 	}
 	go expirePackages(db)
 	handler := http.NewServeMux()
+	multiplayerGateway, gatewayErr := configuredDevicePrivateMultiplayer()
+	if gatewayErr != nil {
+		log.Print("private multiplayer device route left unmounted: ", gatewayErr)
+	} else if multiplayerGateway != nil {
+		handler.Handle("POST "+devicePrivateMultiplayerPath, multiplayerGateway)
+	}
 	var cloudRPC func(context.Context, request) (result, error)
 	if err := mountConfiguredGameCloud(db, handler, func(cfg gameCloudConfig) { cloudRPC = cfg.legacyCloudRPC }); err != nil {
 		log.Print("Cloud Data game routes left unmounted: ", err)

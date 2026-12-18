@@ -73,6 +73,9 @@ func (h *hub) queueRequest(ctx context.Context, in request, out *result) error {
 	if e != nil {
 		return e
 	}
+	if out.privateMatch && transport != "wasm" {
+		return errQueueUnavailable
+	}
 	// Discard abandoned searches. Keep assigned rows long enough to support
 	// active matches; regular Sessions resume also works without a queue ticket.
 	if _, e = tx.ExecContext(ctx, `DELETE FROM matchmaking_tickets WHERE game=$1 AND version=$2 AND
@@ -98,7 +101,7 @@ func (h *hub) queueRequest(ctx context.Context, in request, out *result) error {
 		h.mu.RUnlock()
 		if r != nil && in.Action == "queueCancel" {
 			r.mu.Lock()
-			closed := r.closed
+			closed := r.closed || r.privateMatch != out.privateMatch
 			room := r.room
 			room.Started = r.sealed
 			r.mu.Unlock()
@@ -150,8 +153,11 @@ func (h *hub) queueRequest(ctx context.Context, in request, out *result) error {
 		// A second device can't displace a ticket while the first device session
 		// is valid. An expired session must not block a fresh sign-in.
 		var alive bool
-		if e = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM sessions WHERE digest=$1 AND account_id=$2 AND expires>now())`, hash, out.player).Scan(&alive); e != nil {
-			return e
+		alive = h.privatePlay.active(hash, out.player, in.Game, v, "", time.Now())
+		if !alive {
+			if e = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM sessions WHERE digest=$1 AND account_id=$2 AND expires>now())`, hash, out.player).Scan(&alive); e != nil {
+				return e
+			}
 		}
 		if alive {
 			return errConflict
@@ -171,14 +177,14 @@ func (h *hub) queueRequest(ctx context.Context, in request, out *result) error {
 		return e
 	}
 	out.Queue = &queueReply{State: "waiting", Ticket: ticket}
-	roster, e := waitingRoster(ctx, tx, in, seats)
+	roster, e := h.waitingRoster(ctx, tx, in, seats, out.privateMatch)
 	if e != nil {
 		return e
 	}
 	if len(roster) != seats {
 		return tx.Commit()
 	}
-	r, e := h.makeQueuedRoom(ctx, tx, in, roster, transport)
+	r, e := h.makeQueuedRoom(ctx, tx, in, roster, transport, out.privateMatch)
 	if e != nil {
 		// No room, no consumed tickets. A later client poll can retry. If the
 		// context/transaction failed, rollback instead of claiming placement.
@@ -220,13 +226,23 @@ func (h *hub) queueRequest(ctx context.Context, in request, out *result) error {
 	return nil
 }
 
-func waitingRoster(ctx context.Context, tx *sql.Tx, in request, seats int) ([]queuePlayer, error) {
-	// Lock-free candidates under this queue's config-row lock. A valid,
-	// current Arclet ID session must still exist at allocation time.
-	rows, e := tx.QueryContext(ctx, `SELECT t.player,t.session_hash FROM matchmaking_tickets t JOIN sessions s
-   ON s.digest=t.session_hash AND s.account_id=t.player AND s.expires>now()
-   WHERE t.game=$1 AND t.version=$2 AND t.room IS NULL
-   ORDER BY t.entered_at,t.player LIMIT 96`, in.Game, *in.Version)
+func (h *hub) waitingRoster(ctx context.Context, tx *sql.Tx, in request, seats int, private bool) ([]queuePlayer, error) {
+	var rows *sql.Rows
+	var e error
+	if private {
+		eligible := h.privatePlay.hashes(in.Game, *in.Version, in.ServiceBuild, time.Now())
+		if len(eligible) < seats {
+			return nil, nil
+		}
+		rows, e = tx.QueryContext(ctx, `SELECT t.player,t.session_hash FROM matchmaking_tickets t
+ WHERE t.game=$1 AND t.version=$2 AND t.room IS NULL AND t.session_hash=ANY($3::bytea[])
+ ORDER BY t.entered_at,t.player LIMIT 96`, in.Game, *in.Version, pq.ByteaArray(eligible))
+	} else {
+		rows, e = tx.QueryContext(ctx, `SELECT t.player,t.session_hash FROM matchmaking_tickets t JOIN sessions s
+ ON s.digest=t.session_hash AND s.account_id=t.player AND s.expires>now()
+ WHERE t.game=$1 AND t.version=$2 AND t.room IS NULL
+ ORDER BY t.entered_at,t.player LIMIT 96`, in.Game, *in.Version)
+	}
 	if e != nil {
 		return nil, e
 	}
@@ -270,6 +286,12 @@ func waitingRoster(ctx context.Context, tx *sql.Tx, in request, seats int) ([]qu
 	}
 	eligible := candidates[:0]
 	for _, c := range candidates {
+		if private {
+			if h.privatePlay.active(c.hash, c.id, in.Game, *in.Version, in.ServiceBuild, time.Now()) {
+				eligible = append(eligible, c)
+			}
+			continue
+		}
 		if e := checkDevelopment(ctx, tx, c.id, in); e == nil {
 			eligible = append(eligible, c)
 		} else if !errors.Is(e, errDenied) {
@@ -303,7 +325,7 @@ func compatibleRoster(eligible []queuePlayer, blocks map[[2]int64]bool, seats in
 	return nil
 }
 
-func (h *hub) makeQueuedRoom(ctx context.Context, tx *sql.Tx, in request, roster []queuePlayer, transport string) (*match, error) {
+func (h *hub) makeQueuedRoom(ctx context.Context, tx *sql.Tx, in request, roster []queuePlayer, transport string, private bool) (*match, error) {
 	h.mu.RLock()
 	full := len(h.rooms) >= maxRooms
 	h.mu.RUnlock()
@@ -312,7 +334,7 @@ func (h *hub) makeQueuedRoom(ctx context.Context, tx *sql.Tx, in request, roster
 	}
 	// Scope is a fixed game, exact version, default mode and home region.
 	cfg := &sessionConfig{tag: "auto", mode: transport, capacity: len(roster)}
-	r := &match{config: cfg, queued: true, room: lobbyView{Code: secret(6), Game: in.Game, Version: *in.Version}, queue: make(chan packet, 96)}
+	r := &match{config: cfg, queued: true, privateMatch: private, room: lobbyView{Code: secret(6), Game: in.Game, Version: *in.Version}, queue: make(chan packet, 96)}
 	r.readyBy = time.Now().Add(25 * time.Second)
 	if transport == "wasm" {
 		var code []byte
@@ -341,7 +363,7 @@ func (h *hub) makeQueuedRoom(ctx context.Context, tx *sql.Tx, in request, roster
 		}
 	}
 	for i, p := range roster {
-		r.players[i] = &seat{hash: p.hash, player: p.id, last: time.Now()}
+		r.players[i] = &seat{hash: p.hash, player: p.id, last: time.Now(), privateMatch: private}
 	}
 	return r, nil
 }
@@ -350,7 +372,7 @@ func (h *hub) makeQueuedRoom(ctx context.Context, tx *sql.Tx, in request, roster
 func (h *hub) queuedAdmission(r *match, out *result, ticket string) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.closed || !r.queued {
+	if r.closed || !r.queued || r.privateMatch != out.privateMatch {
 		return false
 	}
 	for i, s := range r.players {
@@ -360,7 +382,7 @@ func (h *hub) queuedAdmission(r *match, out *result, ticket string) bool {
 		if len(s.key) == 0 {
 			key, _ := hex.DecodeString(secret(32))
 			id := sha512.Sum512(key)
-			r.players[i] = &seat{key: key, hash: s.hash, id: le.Uint64(id[:8]), last: time.Now(), player: s.player}
+			r.players[i] = &seat{key: key, hash: s.hash, privateMatch: s.privateMatch, id: le.Uint64(id[:8]), last: time.Now(), player: s.player}
 			s = r.players[i]
 			h.mu.Lock()
 			h.routes[s.id] = r

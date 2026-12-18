@@ -406,7 +406,7 @@ func (h *hub) approveInstanceSwitch(in request, out *result) error {
 	}
 	source.mu.Lock()
 	defer source.mu.Unlock()
-	if source.closed {
+	if source.closed || source.privateMatch != out.privateMatch {
 		return errInstanceUnavailable
 	}
 	for _, s := range source.players {
@@ -466,14 +466,20 @@ func (h *hub) instanceRequest(ctx context.Context, in request, out *result) erro
 		return errConflict
 	}
 	out.Instance = &playerInstance{ID: id, State: "ready"}
-	if in.Action == "instancePrepare" {
-		return nil
-	}
 	r.mu.Lock()
 	room := r.room
-	if r.closed {
+	if r.closed || (out.privateMatch && r.publicMatch) || (!out.privateMatch && r.privateMatch) {
 		r.mu.Unlock()
 		return errInstanceUnavailable
+	}
+	if out.privateMatch {
+		r.privateMatch = true
+	} else {
+		r.publicMatch = true
+	}
+	if in.Action == "instancePrepare" {
+		r.mu.Unlock()
+		return nil
 	}
 	// An identical retry is not a second connection and doesn't eject the
 	// active client's socket before it has received the HTTP response.

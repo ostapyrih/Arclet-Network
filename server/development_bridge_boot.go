@@ -66,7 +66,7 @@ func developmentDBReady(ctx context.Context, db *sql.DB, bridge bool) bool {
 	return err == nil && name == "arclet_development" && base && (!bridge || projected)
 }
 
-func configuredDevBridge(ctx context.Context, db *sql.DB, meter func(string, consumption), extra developmentExtraMount) (http.Handler, error) {
+func configuredDevBridge(ctx context.Context, db *sql.DB, meter func(string, consumption), extra developmentExtraMount, matches *hub) (http.Handler, error) {
 	audience := os.Getenv("ARCLET_DEVELOPMENT_ORIGIN")
 	issuer := os.Getenv("ARCLET_DEV_BRIDGE_ISSUER_ORIGIN")
 	current := os.Getenv("ARCLET_DEV_BRIDGE_CURRENT_ORIGIN")
@@ -79,9 +79,23 @@ func configuredDevBridge(ctx context.Context, db *sql.DB, meter func(string, con
 	if e1 != nil || e2 != nil || e3 != nil || e4 != nil || e5 != nil || equal(attestation, verified) || !nickRE.MatchString(kid) {
 		return nil, errors.New("Development bridge key, pin, interval or mTLS configuration invalid")
 	}
-	auth := devBridgeAuthority{db: db, issuer: current, autoMetadata: attestation, client: &http.Client{
+	private := flagEnabled("ARCLET_ENABLE_PRIVATE_MULTIPLAYER")
+	if private && (matches == nil || matches.db != db || !matches.runtimeHealthy.Load() || !privateMatchHost(os.Getenv("MATCH_HOST")) || cloudDataRequested()) {
+		return nil, errors.New("private multiplayer requires its own Development bridge and UDP host")
+	}
+	auth := devBridgeAuthority{db: db, issuer: current, autoMetadata: attestation, allowPrivateWASM: private, client: &http.Client{
 		Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: roots, Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12}},
 	}}
+	if private {
+		extra = func(_ context.Context, mux *http.ServeMux, c devCredentialConfig) error {
+			h, err := developmentMultiplayerAdmissionHandler(c, matches.privateMultiplayerDispatch(os.Getenv("MATCH_HOST")))
+			if err != nil {
+				return err
+			}
+			mux.Handle("POST "+developmentMultiplayerPath, h)
+			return nil
+		}
+	}
 	return developmentBridgeMux(ctx, devCredentialConfig{
 		DB: db, Issuer: issuer, Audience: audience, Keys: map[string]devTrustedKey{kid: {Public: verified, NotBefore: nbf, NotAfter: end}},
 		Authority: auth, Meter: meter, scope: bridgeRegistrationScope(attestation),

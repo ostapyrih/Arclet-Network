@@ -42,6 +42,10 @@ func developmentTLSHandler(ctx context.Context, db *sql.DB, origin string, signe
 }
 
 func startDevelopmentTLS(db *sql.DB, matches *hub, extra developmentExtraMount) (*http.Server, error) {
+	if flagEnabled("ARCLET_ENABLE_PRIVATE_MULTIPLAYER") &&
+		(!flagEnabled("ARCLET_ENABLE_SCOPED_DEVELOPMENT_SERVICES") || os.Getenv("ARCLET_DEV_RUNTIME_AUTHORITY") != "bridge") {
+		return nil, errors.New("private multiplayer requires scoped Development bridge authority")
+	}
 	if !flagEnabled("ARCLET_ENABLE_SCOPED_DEVELOPMENT_SERVICES") {
 		if cloudDataRequested() {
 			return nil, errors.New("Cloud Data requires the dedicated Development listener")
@@ -56,7 +60,7 @@ func startDevelopmentTLS(db *sql.DB, matches *hub, extra developmentExtraMount) 
 	var err error
 	switch os.Getenv("ARCLET_DEV_RUNTIME_AUTHORITY") {
 	case "bridge":
-		h, err = configuredDevBridge(ctx, db, meter, extra)
+		h, err = configuredDevBridge(ctx, db, meter, extra, matches)
 	case "", "lab":
 		if cloudDataRequested() {
 			return nil, errors.New("Cloud Data requires the explicitly configured bridge authority in this rollout")
