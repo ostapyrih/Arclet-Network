@@ -58,7 +58,7 @@ type Store struct {
 	db           *sql.DB
 	env          string
 	gameDatabase bool
-	consoleFiles bool
+	consoleKind  Kind
 	resolve      Resolve
 	inspect      Inspect
 	uploads      chan struct{}
@@ -84,8 +84,8 @@ func (s *Store) authorize(ctx context.Context, k Kind) (Scope, error) {
 }
 
 func (s *Store) validateScope(a Scope, k Kind) (Scope, error) {
-	if s.consoleFiles {
-		if k != Files || a.Environment != s.env || !gameID.MatchString(a.Game) || a.AccountID < 1 || !a.Expires.After(time.Now()) {
+	if s.consoleKind != "" {
+		if k != s.consoleKind || a.Environment != s.env || !gameID.MatchString(a.Game) || a.AccountID < 1 || !a.Expires.After(time.Now()) {
 			return Scope{}, ErrDenied
 		}
 		return a, nil
@@ -138,7 +138,7 @@ func (s *Store) relation(name string) string {
 
 func (s *Store) getPolicy(ctx context.Context, tx *sql.Tx, a Scope, k Key, write bool) (policy, error) {
 	var p policy
-	if k.Owner < 1 || !label.MatchString(k.Collection) || s.consoleFiles && (k.Owner != a.AccountID || k.Kind != Files) {
+	if k.Owner < 1 || !label.MatchString(k.Collection) || s.consoleKind != "" && (k.Owner != a.AccountID || k.Kind != s.consoleKind) {
 		return p, ErrInvalid
 	}
 	cols := "schema_version,owner_limit,byte_limit,item_limit,read_acl,write_acl"
@@ -164,11 +164,11 @@ func (s *Store) getPolicy(ctx context.Context, tx *sql.Tx, a Scope, k Key, write
 		if err != nil || !p.rules.Supports(k.Kind) {
 			return p, ErrDenied
 		}
-	} else if p.shared || s.consoleFiles || s.gameDatabase && a.Server {
+	} else if p.shared || s.consoleKind == Files || s.gameDatabase && a.Server {
 		return p, ErrDenied
 	}
 	if p.rules != nil {
-		if !s.consoleFiles && !write && !p.allows(RuleRead, a, k) {
+		if s.consoleKind == "" && !write && !p.allows(RuleRead, a, k) {
 			return p, ErrDenied
 		}
 		return p, nil
@@ -290,7 +290,7 @@ func (s *Store) changeInTx(ctx context.Context, tx *sql.Tx, a Scope, u mutation,
 	if !label.MatchString(u.k.Name) || u.cond.Revision < 0 || u.cond.Schema <= 0 {
 		return 0, ErrInvalid
 	}
-	if s.consoleFiles && s.checkTx(ctx, tx, a) != nil {
+	if s.consoleKind != "" && s.checkTx(ctx, tx, a) != nil {
 		return 0, ErrDenied
 	}
 	p, err := s.getPolicy(ctx, tx, a, u.k, true)
@@ -311,7 +311,7 @@ func (s *Store) changeInTx(ctx context.Context, tx *sql.Tx, a Scope, u mutation,
 		} else if old == 0 {
 			action = RuleCreate
 		}
-		if !s.consoleFiles && !p.allows(action, a, u.k) {
+		if s.consoleKind == "" && !p.allows(action, a, u.k) {
 			return 0, ErrDenied
 		}
 		if u.size > 0 && u.k.Kind == Files && !preflight {
@@ -376,8 +376,10 @@ func (s *Store) changeInTx(ctx context.Context, tx *sql.Tx, a Scope, u mutation,
 
 // Limit nesting and numeric expansion before parsing into JSONB. Keep
 // exact numeric strings: no round trip through a binary float.
-func validDocument(doc []byte) bool {
-	if len(doc) > maxDocument || !utf8.Valid(doc) || !json.Valid(doc) {
+func validDocument(doc []byte) bool { return validDocumentLimit(doc, maxDocument) }
+
+func validDocumentLimit(doc []byte, limit int) bool {
+	if len(doc) > limit || !utf8.Valid(doc) || !json.Valid(doc) {
 		return false
 	}
 	dec := json.NewDecoder(bytes.NewReader(doc))
@@ -457,17 +459,29 @@ func uniqueGameDocument(b []byte) bool {
 	return walk()
 }
 
+const MaxGameDocumentBytes = 64 << 10
+const GameDocumentsCollectionBytes = 64 << 20
+const GameDocumentsCollectionItems = 1024
+const GameDocumentsOwnerItems = 256
+
+func (s *Store) documentSizeLimit() int {
+	if s.gameDatabase {
+		return MaxGameDocumentBytes
+	}
+	return maxDocument
+}
+
 func (s *Store) Put(ctx context.Context, k Key, c Condition, doc json.RawMessage) (int64, error) {
 	a, err := s.authorize(ctx, k.Kind)
 	if err != nil {
 		return 0, err
 	}
-	if k.Kind != Database || !validDocument(doc) || s.gameDatabase && !uniqueGameDocument(doc) {
+	if k.Kind != Database || !validDocumentLimit(doc, s.documentSizeLimit()) || s.gameDatabase && !uniqueGameDocument(doc) {
 		return 0, ErrInvalid
 	}
 	// Bound the stored representation as well (JSONB expands numeric exponents).
 	var canonical string
-	err = s.db.QueryRowContext(ctx, "SELECT d::text FROM (SELECT $1::jsonb AS d) v WHERE jsonb_typeof(d)='object' AND octet_length(d::text)<=$2", string(doc), maxDocument).Scan(&canonical)
+	err = s.db.QueryRowContext(ctx, "SELECT d::text FROM (SELECT $1::jsonb AS d) v WHERE jsonb_typeof(d)='object' AND octet_length(d::text)<=$2", string(doc), s.documentSizeLimit()).Scan(&canonical)
 	if err != nil {
 		var dataErr interface{ SQLState() string }
 		if errors.Is(err, sql.ErrNoRows) || errors.As(err, &dataErr) && strings.HasPrefix(dataErr.SQLState(), "22") {

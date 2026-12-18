@@ -75,7 +75,7 @@ underscore or hyphen. Collections are private per account by default and can be
 shared via [Cloud Data rules](cloud-data-rules.md). Game versions share per-realm
 data, never data in another environment.
 
-- PUT `/{key}`: JSON object, maximum 4096 bytes, no Content-Encoding, exact
+- PUT `/{key}`: JSON object, maximum 64 KiB on Network (current firmware remains 4 KiB), no Content-Encoding, exact
   Content-Length (not chunked); maximum 32 levels; no duplicate object keys.
   Supply `Arclet-Schema: 1` and `Arclet-Revision: 0` for creation or the exact
   revision for replacement. 204 returns both headers; revisions are opaque
@@ -102,7 +102,7 @@ Origin and the existing owner web session cookie. Body application/json:
 `{"environment":"testers","action":"status"}`. Environment is **only**
 a control-plane field. Supported environments: development, testers and production.
 Actions: status, enable, disable, create (also supplies `"name":"inventory"`).
-Maximum 8 owner-private collections per realm, each 64 KiB, 64 objects, 8 per
+Maximum 32 Database collections per project per realm, each 64 MiB, 1,024 documents, 256 per
 player. Removing/repurposing state is not a Console action. Returns enabled,
 collection/schema/quota/status aggregates, never content, keys or tokens.
 Runtime/cloud policy is separate from signed builds and the old SDK draft.
@@ -202,3 +202,17 @@ Release in coordination:
    explicitly opted-in project. For Store confirm the exact upload digest,
    review and signed catalog variant. Verify paired console behavior before
    enabling any realm. Testers and Store remain separately off by default.
+
+## Database document manager
+
+In **Developer Console → Services → Cloud Database**, select an environment
+and a collection. **Documents** provides JSON creation, editing, download and
+deletion. **Rules** is separate; its buttons indicate successful validation or
+application in place. The project owner can manage shared documents and their
+own private documents; another player's private documents are not exposed.
+Project-owner administration still obeys document validation and revision checks;
+client access remains governed by the collection's rules.
+
+The primary Network accepts documents up to 64 KiB, with up to 64 MiB and
+1,024 documents per collection (256 private documents per player per collection).
+Current device buffers and older isolated Development bridges are unchanged.

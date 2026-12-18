@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"strconv"
@@ -17,21 +18,30 @@ const consoleFileBytes = clouddata.MaxGameFileBytes
 const consoleFileRequestBytes = (consoleFileBytes+2)/3*4 + 2048
 
 type consoleFileRequest struct {
-	Environment string `json:"environment"`
-	Collection  string `json:"collection"`
-	Action      string `json:"action"`
-	Key         string `json:"key,omitempty"`
-	Revision    string `json:"revision,omitempty"`
-	Schema      int    `json:"schema,omitempty"`
-	Bytes       []byte `json:"bytes,omitempty"`
+	Environment string          `json:"environment"`
+	Collection  string          `json:"collection"`
+	Action      string          `json:"action"`
+	Key         string          `json:"key,omitempty"`
+	Revision    string          `json:"revision,omitempty"`
+	Schema      int             `json:"schema,omitempty"`
+	Bytes       []byte          `json:"bytes,omitempty"`
+	Document    json.RawMessage `json:"document,omitempty"`
 }
 
 // The existing owner URL keeps ingress unchanged. A browser-only header
 // selects the separately limited files protocol; it never grants authority.
-func (cfg gameCloudConfig) ownerFilesHTTP(w http.ResponseWriter, r *http.Request, slots chan struct{}) {
+func (cfg gameCloudConfig) ownerObjectsHTTP(w http.ResponseWriter, r *http.Request, slots chan struct{}) {
+	kind := clouddata.Files
+	maxBody := int64(consoleFileRequestBytes)
+	fileHeader, docHeader := len(r.Header.Values("Arclet-Console-Files")), len(r.Header.Values("Arclet-Console-Documents"))
+	validHeader := fileHeader == 1 && docHeader == 0 && gameCloudHeader(r, "Arclet-Console-Files") == "1"
+	if fileHeader == 0 && docHeader == 1 && gameCloudHeader(r, "Arclet-Console-Documents") == "1" {
+		kind, maxBody, validHeader = clouddata.Database, int64(clouddata.MaxGameDocumentBytes+2048), true
+	}
+
 	game := r.PathValue("game")
-	if !cfg.transport(r) || !cfg.projects[game] || cfg.filesInspect == nil ||
-		!gameCloudPayload(r, consoleFileRequestBytes) || gameCloudHeader(r, "Arclet-Console-Files") != "1" ||
+	if !cfg.transport(r) || !cfg.projects[game] || kind == clouddata.Files && cfg.filesInspect == nil ||
+		!gameCloudPayload(r, maxBody) || !validHeader ||
 		len(r.Header.Values("Authorization")) != 0 || gameCloudHeader(r, "Origin") != "https://"+cfg.host || !sameOriginAccountJSON(r) {
 		gameCloudError(w, 403, "denied")
 		return
@@ -65,26 +75,27 @@ func (cfg gameCloudConfig) ownerFilesHTTP(w http.ResponseWriter, r *http.Request
 		return
 	}
 	var in consoleFileRequest
-	if !gameCloudDecodeLimit(w, r, &in, consoleFileRequestBytes) || !cloudCollectionName.MatchString(in.Collection) ||
+	if !gameCloudDecodeLimit(w, r, &in, maxBody) || !cloudCollectionName.MatchString(in.Collection) ||
 		!(in.Environment == "development" || in.Environment == "testers" || in.Environment == "production") {
 		gameCloudError(w, 400, "invalid")
 		return
 	}
 	rev, re := strconv.ParseInt(in.Revision, 10, 64)
+	validKey := cloudCollectionName.MatchString(in.Key)
+	payloadOK := kind == clouddata.Files && len(in.Document) == 0 && len(in.Bytes) > 0 && len(in.Bytes) <= consoleFileBytes ||
+		kind == clouddata.Database && len(in.Bytes) == 0 && len(in.Document) > 0 && len(in.Document) <= clouddata.MaxGameDocumentBytes
+	empty := len(in.Bytes) == 0 && len(in.Document) == 0
+	valid := false
 	switch in.Action {
-	case "list", "download":
-		if in.Revision != "" || in.Schema != 0 || len(in.Bytes) != 0 || in.Action == "list" && in.Key != "" || in.Action == "download" && !cloudCollectionName.MatchString(in.Key) {
-			gameCloudError(w, 400, "invalid")
-			return
-		}
+	case "list":
+		valid = empty && in.Revision == "" && in.Schema == 0 && (in.Key == "" || kind == clouddata.Database && validKey)
+	case "download":
+		valid = empty && in.Revision == "" && in.Schema == 0 && validKey
 	case "upload", "delete":
-		if !cloudCollectionName.MatchString(in.Key) || in.Schema != 1 || re != nil || rev < 0 || strconv.FormatInt(rev, 10) != in.Revision ||
-			in.Action == "upload" && (len(in.Bytes) == 0 || len(in.Bytes) > consoleFileBytes) ||
-			in.Action == "delete" && (len(in.Bytes) != 0 || rev == 0) {
-			gameCloudError(w, 400, "invalid")
-			return
-		}
-	default:
+		valid = validKey && in.Schema == 1 && re == nil && rev >= 0 && strconv.FormatInt(rev, 10) == in.Revision &&
+			(in.Action == "upload" && payloadOK || in.Action == "delete" && empty && rev > 0)
+	}
+	if !valid {
 		gameCloudError(w, 400, "invalid")
 		return
 	}
@@ -109,15 +120,24 @@ func (cfg gameCloudConfig) ownerFilesHTTP(w http.ResponseWriter, r *http.Request
 		}
 		return nil
 	}
-	store, e := clouddata.NewConsoleFiles(cfg.db, in.Environment, scope, cfg.filesInspect, make(chan struct{}, 1), check)
+	store, e := clouddata.NewConsoleData(cfg.db, in.Environment, kind, scope, cfg.filesInspect, make(chan struct{}, 1), check)
 	if e != nil {
 		consoleFilesError(w, e)
 		return
 	}
-	k := clouddata.Key{Kind: clouddata.Files, Collection: in.Collection, Name: in.Key, Owner: owner}
+	k := clouddata.Key{Kind: kind, Collection: in.Collection, Name: in.Key, Owner: owner}
 	cond := clouddata.Condition{Schema: in.Schema, Revision: rev}
 	switch in.Action {
 	case "list":
+		if kind == clouddata.Database {
+			rows, e := store.ConsoleListDocuments(ctx, k)
+			if e != nil {
+				consoleFilesError(w, e)
+				return
+			}
+			gameCloudJSON(w, 200, map[string]any{"files": rows})
+			return
+		}
 		rows, e := store.ConsoleListFiles(ctx, k)
 		if e != nil {
 			consoleFilesError(w, e)
@@ -125,6 +145,15 @@ func (cfg gameCloudConfig) ownerFilesHTTP(w http.ResponseWriter, r *http.Request
 		}
 		gameCloudJSON(w, 200, map[string]any{"files": rows})
 	case "download":
+		if kind == clouddata.Database {
+			m, b, e := store.Get(ctx, k)
+			if e != nil {
+				consoleFilesError(w, e)
+				return
+			}
+			gameCloudJSON(w, 200, map[string]string{"documentText": string(b), "revision": strconv.FormatInt(m.Revision, 10)})
+			return
+		}
 		var b bytes.Buffer
 		m, e := store.Download(ctx, k, &b)
 		if e != nil {
@@ -133,7 +162,13 @@ func (cfg gameCloudConfig) ownerFilesHTTP(w http.ResponseWriter, r *http.Request
 		}
 		gameCloudJSON(w, 200, map[string]any{"bytes": b.Bytes(), "revision": strconv.FormatInt(m.Revision, 10)})
 	case "upload":
-		revision, e := store.Upload(ctx, k, cond, len(in.Bytes), sha256.Sum256(in.Bytes), bytes.NewReader(in.Bytes))
+		var revision int64
+		var e error
+		if kind == clouddata.Database {
+			revision, e = store.Put(ctx, k, cond, in.Document)
+		} else {
+			revision, e = store.Upload(ctx, k, cond, len(in.Bytes), sha256.Sum256(in.Bytes), bytes.NewReader(in.Bytes))
+		}
 		if e != nil {
 			consoleFilesError(w, e)
 			return

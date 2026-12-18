@@ -11,7 +11,12 @@ import (
 	"github.com/ostapyrih/Arclet-Network/server/internal/clouddata"
 )
 
-const gameCloudCollections = 8
+func gameCloudCollectionLimit(kind string) int {
+	if kind == "database" {
+		return 32
+	}
+	return 8
+}
 
 var gameCloudCollectionQuota = errors.New("Game Cloud Data collection quota")
 var gameCloudRulesInvalid = errors.New("invalid or oversized Cloud Data rules")
@@ -93,7 +98,7 @@ func (cfg gameCloudConfig) ownerHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
-	out := gameCloudOwnerView{Game: game, Environment: in.Environment, CollectionLimit: gameCloudCollections, FilesAvailable: cfg.filesInspect != nil}
+	out := gameCloudOwnerView{Game: game, Environment: in.Environment, CollectionLimit: gameCloudCollectionLimit(in.Kind), FilesAvailable: cfg.filesInspect != nil}
 	if in.Kind == "files" {
 		out.Kind = in.Kind
 	}
@@ -188,7 +193,7 @@ func gameCloudOwnerRun(ctx context.Context, tx *sql.Tx, session []byte, in gameC
 			if e = tx.QueryRowContext(ctx, `SELECT count(*) FROM arclet_game_cloud.cd_collections WHERE environment=$1 AND game=$2 AND kind=$3`, in.Environment, out.Game, kind).Scan(&n); e != nil {
 				return e
 			}
-			if n >= gameCloudCollections {
+			if n >= gameCloudCollectionLimit(kind) {
 				return gameCloudCollectionQuota
 			}
 		}
@@ -198,9 +203,13 @@ func gameCloudOwnerRun(ctx context.Context, tx *sql.Tx, session []byte, in gameC
  SET shared=$4,access_rules=$5::jsonb,rules_revision=rules_revision+1
  WHERE environment=$1 AND game=$2 AND kind=$6 AND name=$3`, in.Environment, out.Game, in.Name, *in.Shared, string(in.Rules), kind)
 			} else {
+				ownerLimit, byteLimit, itemLimit := clouddata.GameDocumentsOwnerItems, clouddata.GameDocumentsCollectionBytes, clouddata.GameDocumentsCollectionItems
+				if kind == "files" {
+					ownerLimit, byteLimit, itemLimit = 8, clouddata.GameFilesCollectionBytes, 64
+				}
 				_, e = tx.ExecContext(ctx, `INSERT INTO arclet_game_cloud.cd_collections
  (environment,game,name,kind,schema_version,owner_limit,byte_limit,item_limit,shared,access_rules,rules_revision)
- VALUES($1,$2,$3,$6,1,8,CASE WHEN $6='files' THEN $7 ELSE 65536 END,64,$4,$5::jsonb,1)`, in.Environment, out.Game, in.Name, *in.Shared, string(in.Rules), kind, clouddata.GameFilesCollectionBytes)
+ VALUES($1,$2,$3,$6,1,$7,$8,$9,$4,$5::jsonb,1)`, in.Environment, out.Game, in.Name, *in.Shared, string(in.Rules), kind, ownerLimit, byteLimit, itemLimit)
 			}
 			if e != nil {
 				return e
@@ -215,12 +224,12 @@ func gameCloudOwnerRun(ctx context.Context, tx *sql.Tx, session []byte, in gameC
  WHERE environment=$1 AND game=$2 AND kind='database'`, in.Environment, out.Game).Scan(&n); e != nil {
 			return e
 		}
-		if n >= gameCloudCollections {
+		if n >= gameCloudCollectionLimit(kind) {
 			return gameCloudCollectionQuota
 		}
 		res, e := tx.ExecContext(ctx, `INSERT INTO arclet_game_cloud.cd_collections
  (environment,game,name,kind,schema_version,owner_limit,byte_limit,item_limit)
- VALUES($1,$2,$3,'database',1,8,65536,64) ON CONFLICT DO NOTHING`, in.Environment, out.Game, in.Name)
+ VALUES($1,$2,$3,'database',1,$4,$5,$6) ON CONFLICT DO NOTHING`, in.Environment, out.Game, in.Name, clouddata.GameDocumentsOwnerItems, clouddata.GameDocumentsCollectionBytes, clouddata.GameDocumentsCollectionItems)
 		if e != nil {
 			return e
 		}

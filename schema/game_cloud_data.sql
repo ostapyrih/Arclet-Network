@@ -34,9 +34,9 @@ CREATE TABLE arclet_game_cloud.cd_collections (
  CONSTRAINT cd_rules_shape CHECK (access_rules IS NULL OR (jsonb_typeof(access_rules)='object' AND octet_length(access_rules::text)<=8192)),
  CONSTRAINT cd_files_need_rules CHECK (kind<>'files' OR access_rules IS NOT NULL),
  CONSTRAINT cd_shared_needs_rules CHECK (NOT shared OR access_rules IS NOT NULL),
- owner_limit integer NOT NULL CHECK(owner_limit=8),
- byte_limit bigint NOT NULL CHECK((kind='database' AND byte_limit=65536) OR (kind='files' AND byte_limit IN (4194304,67108864))),
- item_limit integer NOT NULL CHECK(item_limit=64),
+ owner_limit integer NOT NULL CONSTRAINT cd_collections_owner_limit_check CHECK((kind='database' AND owner_limit IN (8,256)) OR (kind='files' AND owner_limit=8)),
+ byte_limit bigint NOT NULL CONSTRAINT cd_collections_byte_limit_check CHECK((kind='database' AND byte_limit IN (65536,67108864)) OR (kind='files' AND byte_limit IN (4194304,67108864))),
+ item_limit integer NOT NULL CONSTRAINT cd_collections_item_limit_check CHECK((kind='database' AND item_limit IN (64,1024)) OR (kind='files' AND item_limit=64)),
  FOREIGN KEY(environment,game) REFERENCES arclet_game_cloud.game_access,
  PRIMARY KEY(environment,game,name,kind)
 );
@@ -50,7 +50,7 @@ CREATE TABLE arclet_game_cloud.cd_objects (
  document jsonb,
  sha256 bytea,
  CONSTRAINT cd_objects_kind_payload CHECK
-    ((kind='database' AND bytes BETWEEN 1 AND 4096 AND document IS NOT NULL
+    ((kind='database' AND bytes BETWEEN 1 AND 65536 AND document IS NOT NULL
       AND jsonb_typeof(document)='object' AND sha256 IS NULL)
     OR (kind='files' AND bytes BETWEEN 1 AND 8388608 AND document IS NULL
       AND sha256 IS NOT NULL AND octet_length(sha256)=32)),

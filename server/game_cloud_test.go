@@ -111,7 +111,7 @@ func verifyPrimaryGameCloud(t *testing.T, db *sql.DB) {
 	legacy = strings.ReplaceAll(legacy, "session bytea NOT NULL REFERENCES public.sessions(digest) ON DELETE CASCADE,\n kind text NOT NULL DEFAULT 'database' CHECK(kind IN ('database','files')),\n PRIMARY KEY(session,kind),", "session bytea PRIMARY KEY REFERENCES public.sessions(digest) ON DELETE CASCADE,")
 	legacy = strings.ReplaceAll(legacy, "kind text NOT NULL CHECK(kind IN ('database','files'))", "kind text NOT NULL CHECK(kind='database')")
 	legacy = strings.ReplaceAll(legacy, " CONSTRAINT cd_files_need_rules CHECK (kind<>'files' OR access_rules IS NOT NULL),\n", "")
-	legacy = strings.ReplaceAll(legacy, "CHECK((kind='database' AND byte_limit=65536) OR (kind='files' AND byte_limit IN (4194304,67108864)))", "CHECK(byte_limit=65536)")
+	legacy = strings.ReplaceAll(legacy, "CHECK((kind='database' AND byte_limit IN (65536,67108864)) OR (kind='files' AND byte_limit IN (4194304,67108864)))", "CHECK(byte_limit=65536)")
 	payload, scope := strings.Index(legacy, " bytes integer NOT NULL,"), strings.Index(legacy, " CONSTRAINT cd_object_scope_key")
 	// The legacy fixture's primary key has no constraint name.
 	if scope < 0 {
@@ -134,7 +134,7 @@ func verifyPrimaryGameCloud(t *testing.T, db *sql.DB) {
 	must(e)
 	_, e = tx.Exec(string(moduleMigration))
 	must(e)
-	for _, filename := range []string{"048_game_cloud_files_storage.sql", "049_game_cloud_files_leases.sql", "050_game_cloud_files_capacity.sql"} {
+	for _, filename := range []string{"048_game_cloud_files_storage.sql", "049_game_cloud_files_leases.sql", "050_game_cloud_files_capacity.sql", "051_game_cloud_database_capacity.sql"} {
 		patch, e := os.ReadFile("../migrations/" + filename)
 		must(e)
 		_, e = tx.Exec(string(patch))
@@ -472,7 +472,7 @@ func verifyPrimaryGameCloud(t *testing.T, db *sql.DB) {
 	key := gameCloudDBPath + "inventory/slot1"
 	call("GET", key, session, "", nil, "", 403)
 	call("PUT", key, testLease, "", []byte("[]"), "0", 400)
-	call("PUT", key, testLease, "", []byte(`{"p":"`+strings.Repeat("q", 4090)+`"}`), "0", 413)
+	call("PUT", key, testLease, "", []byte(`{"p":"`+strings.Repeat("q", clouddata.MaxGameDocumentBytes)+`"}`), "0", 413)
 	call("PUT", key, testLease, "", []byte(`{"nested":[{"dup":1,"d\u0075p":2}]}`), "0", 400)
 	initial := []byte(`{"t":5}`)
 	_, heads := call("PUT", key, testLease, "", initial, "0", 204)
@@ -488,10 +488,14 @@ func verifyPrimaryGameCloud(t *testing.T, db *sql.DB) {
 	for i := 1; i < 8; i++ {
 		call("PUT", fmt.Sprintf("%s/inventory/record%d", strings.TrimSuffix(gameCloudDBPath, "/"), i), testLease, "", initial, "0", 204)
 	}
+	// Verify quota enforcement with a small explicit fixture; defaults are larger.
+	exec("UPDATE arclet_game_cloud.cd_collections SET owner_limit=8 WHERE environment='testers' AND game=$1 AND kind='database' AND name='inventory'", game)
 	quota, _ := call("PUT", gameCloudDBPath+"inventory/too-many", testLease, "", initial, "0", 429)
 	if !bytes.Contains(quota, []byte("quota_owner")) {
 		t.Fatal("wrong quota")
 	}
+	exec("UPDATE arclet_game_cloud.cd_collections SET owner_limit=$2 WHERE environment='testers' AND game=$1 AND kind='database' AND name='inventory'", game, clouddata.GameDocumentsOwnerItems)
+
 	call("GET", "/api/v1/cloud-data/files/inventory/slot1", testLease, "", nil, "", 403)
 	if data := control(ownerCookie, "testers", "status", "", 200); !bytes.Contains(data, []byte(`"items":8`)) || bytes.Contains(data, []byte("slot1")) {
 		t.Fatal("owner usage leaked raw state or missing")
@@ -519,6 +523,54 @@ func verifyPrimaryGameCloud(t *testing.T, db *sql.DB) {
 	if sharedRows != 1 {
 		t.Fatal("shared document incorrectly bound to player")
 	}
+	t.Run("owner-document-manager", func(t *testing.T) {
+		req := func(cookie string, in consoleFileRequest, want int) []byte {
+			t.Helper()
+			b, e := json.Marshal(in)
+			must(e)
+			r, e := http.NewRequestWithContext(t.Context(), "POST", srv.URL+strings.Replace(gameCloudOwnerPath, "{game}", game, 1), bytes.NewReader(b))
+			must(e)
+			r.Header.Set("Content-Type", "application/json")
+			r.Header.Set("Origin", srv.URL)
+			r.Header.Set("Arclet-Console-Documents", "1")
+			r.AddCookie(&http.Cookie{Name: cookieName, Value: cookie})
+			resp, e := srv.Client().Do(r)
+			must(e)
+			defer resp.Body.Close()
+			got, e := io.ReadAll(resp.Body)
+			must(e)
+			if resp.StatusCode != want {
+				t.Fatalf("%s: %d != %d %s", in.Action, resp.StatusCode, want, got)
+			}
+			return got
+		}
+		c := consoleFileRequest{Environment: "testers", Collection: "inventory", Action: "list"}
+		req(testCookie, c, 403)
+		var rows struct{ Files []clouddata.ConsoleFile }
+		must(json.Unmarshal(req(ownerCookie, c, 200), &rows))
+		if len(rows.Files) != 0 {
+			t.Fatal("owner list disclosed a player's private documents")
+		}
+		c.Action, c.Key = "download", "slot1"
+		req(ownerCookie, c, 404)
+		c.Action, c.Key, c.Schema, c.Revision = "upload", "big-document", 1, "0"
+		prefix, suffix := "{\"blob\": \"", "\"}"
+		raw := prefix + strings.Repeat("x", clouddata.MaxGameDocumentBytes-len(prefix)-len(suffix)) + suffix
+		c.Document = json.RawMessage(raw)
+		var rev struct{ Revision string }
+		must(json.Unmarshal(req(ownerCookie, c, 200), &rev))
+		req(ownerCookie, c, 409)
+		c.Action, c.Schema, c.Revision, c.Document = "download", 0, "", nil
+		var doc struct{ DocumentText, Revision string }
+		must(json.Unmarshal(req(ownerCookie, c, 200), &doc))
+		if len(doc.DocumentText) != clouddata.MaxGameDocumentBytes || doc.Revision != rev.Revision {
+			t.Fatal("large JSON round trip mismatch")
+		}
+		c.Environment = "production"
+		req(ownerCookie, c, 404)
+		c.Environment, c.Action, c.Schema, c.Revision = "testers", "delete", 1, rev.Revision
+		req(ownerCookie, c, 200)
+	})
 	if browser {
 		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 		cmd := osExec.CommandContext(ctx, "python3", "../tests/primary_cloud_browser.py", srv.URL, game)

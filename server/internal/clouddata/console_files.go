@@ -5,18 +5,19 @@ import (
 	"database/sql"
 	"mime"
 	"net/http"
+	"strconv"
 )
 
-// NewConsoleFiles is a separate control-plane principal. It cannot issue or
+// NewConsoleData is a separate control-plane principal. It cannot issue or
 // substitute for a game lease. It sees shared objects and the project owner's
 // own private objects only. File validation, quota and CAS still apply.
-func NewConsoleFiles(db *sql.DB, env string, scope Scope, inspect Inspect, slots chan struct{},
+func NewConsoleData(db *sql.DB, env string, kind Kind, scope Scope, inspect Inspect, slots chan struct{},
 	check func(context.Context, *sql.Tx, Scope) error) (*Store, error) {
-	if db == nil || inspect == nil || slots == nil || check == nil || !(env == "development" || env == "testers" || env == "production") {
+	if db == nil || (kind != Files && kind != Database) || kind == Files && inspect == nil || slots == nil || check == nil || !(env == "development" || env == "testers" || env == "production") {
 		return nil, ErrDenied
 	}
-	s := &Store{db: db, env: env, gameDatabase: true, consoleFiles: true, inspect: inspect, uploads: slots, checkTx: check}
-	if _, err := s.validateScope(scope, Files); err != nil {
+	s := &Store{db: db, env: env, gameDatabase: true, consoleKind: kind, inspect: inspect, uploads: slots, checkTx: check}
+	if _, err := s.validateScope(scope, kind); err != nil {
 		return nil, err
 	}
 	s.resolve = func(ctx context.Context) (Scope, error) { return scope, check(ctx, nil, scope) }
@@ -34,7 +35,7 @@ type ConsoleFile struct {
 // ConsoleListFiles is bounded by the collection's hard 64-object ceiling.
 // Use verified stored bytes, not a filename or an upload's claimed MIME type.
 func (s *Store) ConsoleListFiles(ctx context.Context, k Key) (out []ConsoleFile, err error) {
-	if !s.consoleFiles || k.Kind != Files || k.Name != "" {
+	if s.consoleKind != Files || k.Kind != Files || k.Name != "" {
 		return nil, ErrDenied
 	}
 	out = make([]ConsoleFile, 0)
@@ -64,4 +65,19 @@ WHERE o.environment=$1 AND o.game=$2 AND o.name=$3 AND o.kind=$4 AND o.owner_id 
 		return rows.Err()
 	})
 	return
+}
+
+func (s *Store) ConsoleListDocuments(ctx context.Context, k Key) ([]ConsoleFile, error) {
+	if s.consoleKind != Database || k.Kind != Database {
+		return nil, ErrDenied
+	}
+	rows, e := s.List(ctx, k)
+	if e != nil {
+		return nil, e
+	}
+	out := make([]ConsoleFile, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, ConsoleFile{Key: r.Name, Size: r.Bytes, Type: "application/json", Schema: r.Schema, Revision: strconv.FormatInt(r.Revision, 10)})
+	}
+	return out, nil
 }

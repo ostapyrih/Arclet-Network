@@ -160,8 +160,8 @@ func mountGameCloud(mux *http.ServeMux, cfg gameCloudConfig) error {
 	}
 	fileRequests := make(chan struct{}, 2)
 	mux.HandleFunc("POST "+gameCloudOwnerPath, func(w http.ResponseWriter, r *http.Request) {
-		if len(r.Header.Values("Arclet-Console-Files")) != 0 {
-			cfg.ownerFilesHTTP(w, r, fileRequests)
+		if len(r.Header.Values("Arclet-Console-Files")) != 0 || len(r.Header.Values("Arclet-Console-Documents")) != 0 {
+			cfg.ownerObjectsHTTP(w, r, fileRequests)
 			return
 		}
 		cfg.ownerHTTP(w, r)

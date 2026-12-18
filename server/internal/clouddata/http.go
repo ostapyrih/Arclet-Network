@@ -183,7 +183,7 @@ func (api *localAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
-	mime, limit := "application/json", int64(maxDocument)
+	mime, limit := "application/json", int64(s.documentSizeLimit())
 	if k.Kind == Files {
 		mime, limit = "application/octet-stream", int64(s.fileSizeLimit())
 	}

@@ -96,3 +96,4 @@
 .cd-draft-row{margin-top:7px;min-width:0}
 .cd-root .cd-draft-row input{width:100%;margin:0;padding:6px 8px;min-height:32px;border-radius:7px;font:13px/1.35 system-ui,sans-serif}
 .cd-root .cd-draft-row [role=alert]{display:block;color:#ffb5a7;margin-top:3px}
+.cd-root .cd-rules .dev-secondary[data-success=true]{background:#293e2a;color:#c5f499;border:1px solid #6f9c5e}
