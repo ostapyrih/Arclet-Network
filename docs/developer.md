@@ -355,3 +355,12 @@ from the same Canary source), and `ARCLET_INSTANCE_STUDIO_DIR` (Studio source
 root). With disposable PostgreSQL tools available, run
 `ARCLET_ISOLATED_SERVICES=1 go test -count=1 -run '^TestPrivateServiceFlow$/^private-multiplayer-canary$' -v ./server`.
 The fixture uses a temporary database and signing key, never a Store token.
+
+#### Device bridge work in progress
+
+The metadata projection for a dedicated private multiplayer bridge can only
+recognize a WASM artifact that the Development owner has already registered
+with the same AT28 permit and SHA-512 digest. It does not import server code.
+The Cloud Data and general device lobby paths do not opt in. A managed device
+still needs its own multiplayer-only launch route plus short-lived admission
+and removal of revoked seats before this can be enabled for Testers.

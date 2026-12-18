@@ -166,10 +166,11 @@ func (a prodBridgeAuthority) readHandler(origin devOrigin, spki [32]byte) http.H
 }
 
 type devBridgeAuthority struct {
-	db           *sql.DB
-	issuer       string
-	client       *http.Client      // only mTLS transport with trusted roots and fixed origin; no cookies
-	autoMetadata ed25519.PublicKey // optional P-256 bridge only
+	db               *sql.DB
+	issuer           string
+	client           *http.Client      // only mTLS transport with trusted roots and fixed origin; no cookies
+	autoMetadata     ed25519.PublicKey // optional P-256 bridge only
+	allowPrivateWASM bool              // only the future dedicated multiplayer mount can opt in; never Cloud Data
 
 }
 

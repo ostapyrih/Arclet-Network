@@ -286,6 +286,9 @@ func TestPrivateServiceFlow(t *testing.T) {
 	checkPaired(200)
 	checkSQL := verifySQLDevAuthority(t, dev, control, game, hash, v)
 	verifyProdBridge(t, control, dev, blob, seed, v)
+	t.Run("bridge-registered-multiplayer", func(t *testing.T) {
+		verifyBridgeRegisteredMultiplayer(t, dev)
+	})
 
 	post("developer", request{Action: "uninvite", Game: game, Text: "GardenTester"}, 200)
 	checkPaired(401)
