@@ -18,6 +18,10 @@ import (
 )
 
 func migrate(ctx context.Context, db *sql.DB) error {
+	return migrateFrom(ctx, db, "/migrations")
+}
+
+func migrateFrom(ctx context.Context, db *sql.DB, dir string) error {
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -29,7 +33,7 @@ func migrate(ctx context.Context, db *sql.DB) error {
 	if _, err = tx.ExecContext(ctx, "CREATE TABLE IF NOT EXISTS schema_migrations(name text PRIMARY KEY, digest text NOT NULL, applied_at timestamptz NOT NULL DEFAULT now())"); err != nil {
 		return err
 	}
-	files, err := filepath.Glob("/migrations/*.sql")
+	files, err := filepath.Glob(filepath.Join(dir, "*.sql"))
 	if err != nil || len(files) == 0 {
 		return fmt.Errorf("missing migrations")
 	}

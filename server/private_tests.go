@@ -142,7 +142,7 @@ func activateTest(ctx context.Context, tx *sql.Tx, uid int64, in request, fetch 
 			}
 		}
 	}
-	_, err = tx.ExecContext(ctx, "INSERT INTO session_policy VALUES($1,$2,$3,$4,$5,$6,$7)", in.Game, version, flags>>8&255, flags&1 != 0, flags&2 != 0, flags&4 != 0, flags&8 != 0)
+	_, err = tx.ExecContext(ctx, "INSERT INTO session_policy VALUES($1,$2,$3,$4,$5,$6,$7)", in.Game, version, flags>>8&255, flags&1 != 0, flags&2 != 0, flags&4 != 0, false)
 	return err
 }
 func checkDevelopment(ctx context.Context, tx *sql.Tx, uid int64, in request) error {

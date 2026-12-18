@@ -10,10 +10,6 @@ func TestSessionPolicy(t *testing.T) {
 	if !p.valid(catalogGame{}) || p.valid(catalogGame{Server: 1}) {
 		t.Fatal("transport")
 	}
-	p.Save = true
-	if p.valid(catalogGame{}) {
-		t.Fatal("relay save")
-	}
 	p.WASM = true
 	if !p.valid(catalogGame{Server: 1}) {
 		t.Fatal("dual transport")

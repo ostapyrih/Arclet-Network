@@ -156,7 +156,7 @@ func TestDevelopmentBuild(t *testing.T) {
 	if os.Getenv("ARCLET_TEST_STORE") != "1" {
 		t.Skip("requires disposable Compose DB")
 	}
-	blob, err := os.ReadFile("/site/games/session-lab-0.4.0.arc")
+	blob, err := os.ReadFile("/site/games/session-lab-0.4.1.arc")
 	if os.IsNotExist(err) {
 		t.Skip("build session-lab first")
 	}
@@ -167,7 +167,7 @@ func TestDevelopmentBuild(t *testing.T) {
 	clear(blob[76:104])
 	copy(blob[76:], game)
 	pkg, err := inspectDeveloperPackage(game, blob)
-	if err != nil || pkg.policy != 0x5301080f {
+	if err != nil || pkg.policy != 0x53010807 {
 		t.Fatal(pkg, err)
 	}
 	db, err := sql.Open("postgres", "sslmode=disable")

@@ -7,8 +7,8 @@ type Target = {
 export type PackageInspection = {
  schema:number;format:string;format_version:number;native_abi:string;package_api_mode:string
  targets:Target[];declared_network_hosts:string[]
- wasm?:{version:number;bytes:number;rpc_export:boolean;world_export:boolean}
- sessions_policy?:{max_players:number;player_create:boolean;relay:boolean;wasm:boolean;save:boolean}
+ wasm?:{version:number;bytes:number;rpc_export:boolean}
+ sessions_policy?:{max_players:number;player_create:boolean;relay:boolean;wasm:boolean}
 }
 
 const layouts:Record<string,string>={
@@ -36,7 +36,6 @@ export function BuildDetailsFacts({compatibility,inspection}:{compatibility?:Bui
   rows.push([t('WASM interface','Інтерфейс WASM'),[
    `WASM v${wasm.version}`,
    wasm.rpc_export?t('RPC export','Експорт RPC'):'',
-   wasm.world_export?t('Legacy checkpoint export (inactive)','Старий експорт збережень (неактивний)'):'',
   ].filter(Boolean).join(' · ')])
  }
  if(report?.sessions_policy) {
@@ -44,7 +43,6 @@ export function BuildDetailsFacts({compatibility,inspection}:{compatibility?:Bui
   rows.push([t('Sessions policy','Політика сесій'),[
    t(`Max players: ${p.max_players}`,`Гравців: до ${p.max_players}`),
    [p.relay?'Relay':'',p.wasm?'WASM':''].filter(Boolean).join(' + '),
-   p.save?t('Legacy checkpoints retired','Старі збереження сесій вимкнено'):'',
   ].filter(Boolean).join(' · ')])
  }
  return <div className="build-inspection">

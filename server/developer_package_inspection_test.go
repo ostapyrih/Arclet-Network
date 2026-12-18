@@ -101,9 +101,9 @@ func inspectedPackageFixture(layout byte, wasm []byte, uses, policy uint32, alte
 }
 
 func TestServerPackageInspection(t *testing.T) {
-	wasm := serviceWASMFixture(true, true)
+	wasm := serviceWASMFixture(true, false)
 	mask := uint32(packageFeatureMatch | packageFeatureServer | packageFeatureSessions | packageFeatureNet)
-	policy := uint32(0x5301080f)
+	policy := uint32(0x53010807)
 	pkg, err := inspectNewBuildUpload("test-game", inspectedPackageFixture(3, wasm, mask, policy, func(b []byte) {
 		copy(b[28+188:], "example.test,assets.example.test")
 	}))
@@ -113,8 +113,8 @@ func TestServerPackageInspection(t *testing.T) {
 	r := pkg.inspection
 	if r == nil || r.Format != "ACL0" || r.NativeABI != "0.1" || r.Signature != "envelope_only" ||
 		len(r.Targets) != 1 || r.Targets[0].Architecture != "esp32s3" || r.Targets[0].Layout != "streamed_resources" ||
-		r.Targets[0].ResourceBytes != 4 || r.WASM == nil || !r.WASM.RPCExport || !r.WASM.WorldExport ||
-		r.Sessions == nil || r.Sessions.Capacity != 8 || !r.Sessions.Persist || len(r.DeclaredHosts) != 2 {
+		r.Targets[0].ResourceBytes != 4 || r.WASM == nil || !r.WASM.RPCExport ||
+		r.Sessions == nil || r.Sessions.Capacity != 8 || len(r.DeclaredHosts) != 2 {
 		t.Fatalf("incorrect independent package facts: %+v", r)
 	}
 	for _, c := range []struct {
@@ -130,7 +130,7 @@ func TestServerPackageInspection(t *testing.T) {
 		{"segment flags", "Unknown native segment resource mode", inspectedPackageFixture(2, nil, 0, 0, nil)},
 		{"claims server without module", "do not match its WASM segment", inspectedPackageFixture(0, nil, packageFeatureMatch|packageFeatureServer, 0, nil)},
 		{"omits server claim", "do not match its WASM segment", inspectedPackageFixture(0, serviceWASMFixture(false, false), packageFeatureMatch, 0, nil)},
-		{"persistence missing export", "does not match the WASM arc_world export", inspectedPackageFixture(0, serviceWASMFixture(true, false), mask, policy, nil)},
+		{"retired checkpoint policy", "Invalid game package", inspectedPackageFixture(0, serviceWASMFixture(true, true), mask, policy|8, nil)},
 		{"WASM interface absent", "missing the required memory", inspectedPackageFixture(0, []byte{0, 'a', 's', 'm', 1, 0, 0, 0}, packageFeatureMatch|packageFeatureServer, 0, nil)},
 		{"declared hosts without Wi-Fi", "without the Wi-Fi capability", inspectedPackageFixture(0, nil, 0, 0,
 			func(b []byte) { copy(b[28+188:], "example.test") })},

@@ -79,9 +79,8 @@ Arclet Worlds has been retired. Its old list/create/join operations return HTTP 
 For durable game state, a trusted game server or module reads and writes Cloud Database
 under the project's service rules. The server owns simulation and decides when to load
 each sector or room; Cloud Database does not launch a server. Stand-alone Worlds
-snapshots were removed. Named Sessions checkpoints are also retired; old checkpoint
-rows are retained separately and are not read or written by the game service.
-Cloud Database, Cloud Files and player Save Backups are unaffected.
+snapshots and built-in Sessions checkpoints have been removed. Cloud Database,
+Cloud Files and player Save Backups are unaffected.
 
 ## Universal sessions, game storage and Cloud
 
@@ -95,11 +94,8 @@ The signed catalog sets sessions per game and release. A game can allow
 relay, WASM or both. player_create=false restricts creation to the project
 owner. The retired lobby actions are not an alternate admission path. Live rooms reserve 1–32
 seats. Reconnect within 30 seconds after the 15 second inactivity timeout.
-Explicit leave releases the seat immediately. A game that used a named
-`saveKey` now gets HTTP 410 instead of opening a room with an empty state.
-Rebuild the game to use Cloud Database for durable state and send an empty
-`saveKey`. Existing signed builds can still open ordinary rooms, run RPC and
-use compatible Matchmaking and Runtime APIs.
+Explicit leave releases the seat immediately. Sessions have no built-in
+persistence. Store durable game state in Cloud Database.
 
 The OS sends authenticated device requests to POST /api/v1/id/lobby.
 Session actions are sessionCreate, sessionFind, sessionStart, sessionJoin,

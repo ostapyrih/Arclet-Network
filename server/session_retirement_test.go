@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"context"
 	"crypto/sha512"
 	"database/sql"
 	"encoding/hex"
@@ -67,8 +66,6 @@ func verifySessionOnlyMatchmaking(t *testing.T, db *sql.DB) {
 			switch {
 			case retiredWorldAction(action):
 				reason = "Arclet Worlds retired"
-			case action == "sessionCreate":
-				reason = errSessionCheckpointRetired.Error()
 			}
 			if !strings.Contains(w.Body.String(), reason) {
 				t.Fatal(w.Body.String())
@@ -109,7 +106,7 @@ func verifySessionOnlyMatchmaking(t *testing.T, db *sql.DB) {
 	wide.Limit, wide.Operation = 8, "wasm"
 	call(wide, "sessionCreate", 409)
 	wide.Operation, wide.Detail = "relay", "saved"
-	call(wide, "sessionCreate", http.StatusGone)
+	call(wide, "sessionCreate", http.StatusConflict)
 	ownerOnly := b
 	ownerVersion := 257
 	ownerOnly.Version, ownerOnly.Limit, ownerOnly.Operation = &ownerVersion, 8, "relay"
@@ -168,65 +165,5 @@ func verifySessionOnlyMatchmaking(t *testing.T, db *sql.DB) {
 	if err = db.QueryRow("SELECT count(*) FROM lobbies").Scan(&old); err != nil || old != 0 {
 		t.Fatal("legacy lobby path wrote a row", old, err)
 	}
-
-	t.Run("checkpoint-retired", func(t *testing.T) {
-		t.Setenv("ARCLET_ENV", "development")
-		const game = "test-game"
-		wasm := serviceWASMFixture(false, true)
-		// Its old checkpoint export traps if called, proving neither normal
-		// activation nor creation invokes the retired API.
-		wasm[len(wasm)-3], wasm[len(wasm)-2] = 0x00, 0x01
-		blob := inspectedPackageFixture(0, wasm, packageFeatureMatch|packageFeatureServer|packageFeatureSessions, 0x5301020d, nil)
-		pkg, err := inspectNewBuildUpload(game, blob)
-		if err != nil || pkg.inspection.Sessions == nil || !pkg.inspection.Sessions.Persist {
-			t.Fatalf("legacy signed package should still be inspectable: %v", err)
-		}
-		sum := sha512.Sum512(blob)
-		hash := hex.EncodeToString(sum[:])
-		if _, err := db.Exec("INSERT INTO developer_projects(game,owner_id,title) VALUES($1,1,'Checkpoint demo')", game); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := db.Exec(`INSERT INTO developer_builds(project,version,bytes,architectures,sha512,policy)
-    VALUES($1,$2,$3,$4,$5,$6)`, game, pkg.version, len(blob), pkg.arches, hash, pkg.policy); err != nil {
-			t.Fatal(err)
-		}
-		activate := func() error {
-			tx, err := db.Begin()
-			if err != nil {
-				return err
-			}
-			defer tx.Rollback()
-			in := request{Game: game, Code: hash}
-			if err := activateTest(t.Context(), tx, 1, in, func(context.Context, string, string) ([]byte, error) { return blob, nil }); err != nil {
-				return err
-			}
-			return tx.Commit()
-		}
-		if err := activate(); err != nil {
-			t.Fatalf("legacy signed package no longer registers: %v", err)
-		}
-		state := bytes.Repeat([]byte{0x73}, 16384)
-		if _, err := db.Exec(`INSERT INTO session_saves(game,owner_id,name,state) VALUES($1,1,'counter',$2)`, game, state); err != nil {
-			t.Fatal(err)
-		}
-		old := a
-		old.Game, old.Version, old.Detail, old.Operation, old.Limit, old.Code = game, &pkg.version, "counter", "wasm", 8, ""
-		call(old, "sessionCreate", http.StatusGone)
-		old.Detail = ""
-		fresh := call(old, "sessionCreate", http.StatusOK)
-		if fresh.Lobby == nil || fresh.Capacity != 8 {
-			t.Fatalf("ordinary WASM room failed on a legacy package: %+v", fresh)
-		}
-		old.Code = fresh.Lobby.Code
-		call(old, "sessionLeave", http.StatusOK)
-		var count int
-		var stored []byte
-		if err := db.QueryRow(`SELECT count(*) FROM session_saves WHERE game=$1`, game).Scan(&count); err != nil || count != 1 {
-			t.Fatalf("checkpoint count changed: %d / %v", count, err)
-		}
-		if err := db.QueryRow(`SELECT state FROM session_saves WHERE game=$1 AND owner_id=1 AND name='counter'`, game).Scan(&stored); err != nil || !bytes.Equal(stored, state) {
-			t.Fatalf("checkpoint bytes changed: %v", err)
-		}
-	})
 
 }

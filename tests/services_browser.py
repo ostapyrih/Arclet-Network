@@ -11,7 +11,7 @@ web = Path(__file__).resolve().parents[1] / 'web'
 project = dict(game=game, title='Orbital Garden', owned=True)
 config = dict(revision=3, services=dict(matches=False, storage=True),
               manifest=dict(version='1.0.1', server='server/demo.cpp',
-                            sessions=dict(max_players=4, relay=True, wasm=True, player_create=True, save=False)),
+                            sessions=dict(max_players=4, relay=True, wasm=True, player_create=True)),
               listing=dict(name={}, description={}, assets={}))
 # Separate expected build and runtime registration. No assumptions about the RPC body.
 samples = [
@@ -129,30 +129,19 @@ with sync_playwright() as pw:
     p.on('pageerror', lambda e: errors.append(str(e)))
     p.goto(url)
     svc = p.locator('.services')
-    settings = svc.locator('.match-options')
-    switch = settings.get_by_role('switch')
-    submit = settings.locator('button[type=submit]')
     refresh = svc.get_by_role('button',name='Refresh',exact=True)
     def tab(key):
         link=svc.locator(f'a[href="#{key}"]')
         link.click()
         expect(link).to_have_attribute("aria-current","page")
-    def sdk():
-        toggle=svc.locator('.svc-sdk-toggle')
-        if toggle.get_attribute('aria-expanded')!='true':
-            toggle.click()
     def section(name):
         svc.locator('.svc-runtime-tabs').get_by_role('button',name=name,exact=True).click()
     expect(svc.get_by_role('alert')).to_contain_text('Could not update live data')
     expect(svc.locator('.svc-sdk-toggle, [name=max_players]')).to_have_count(0)
     tab('runtime')
-    sdk()
-    switch.click()
-    assert not writes
-    expect(submit).to_be_enabled()
-    submit.click()
-    expect(settings.get_by_role('status')).to_contain_text('Saved')
-    assert writes==[dict(revision=3,services=dict(runtime=True))]
+    expect(svc.get_by_role('link',name='Docs',exact=True)).to_have_attribute('href',
+        'https://ostapyrih.github.io/Arclet-Docs/matchmaking/#runtime-instances')
+    expect(svc.locator('.svc-sdk-toggle, .svc-draft, #service-sdk-settings')).to_have_count(0)
     tab('matches')
 
     mode['usage']='hold'
@@ -179,7 +168,7 @@ with sync_playwright() as pw:
     expect(auto).to_contain_text('5 rosters assembled')
     expect(auto).to_contain_text('2 waiting')
     assert queue_writes==[dict(version=0x10001,enabled=True)]
-    assert writes==[dict(revision=3,services=dict(runtime=True))]
+    assert not writes
     mode['queue_write']=503
     queue.uncheck()
     expect(auto.get_by_role('alert')).to_contain_text('Could not update the queue')
@@ -243,45 +232,6 @@ with sync_playwright() as pw:
 
     svc.locator('input[type=month]').fill('2023-02')
     expect(svc.get_by_text('Player minutes',exact=True).locator('..').locator('dd')).to_have_text('23')
-    # Runtime retains an independent draft; Matchmaking has no SDK editor.
-    sdk()
-    expect(switch).to_be_checked()
-    switch.click()
-    tab('matches')
-    expect(svc.locator('.svc-sdk-toggle, .svc-draft')).to_have_count(0)
-    tab('runtime')
-    expect(switch).not_to_be_checked()
-    settings.get_by_role('button',name='Cancel').click()
-    expect(switch).to_be_checked()
-
-    switch.click()
-    mode['write']=503
-    submit.click()
-    expect(settings.get_by_role('alert')).to_contain_text('Change not saved')
-    before=mode['reads']
-    p.wait_for_timeout(4300)
-    assert mode['reads']>before
-    expect(settings.get_by_role('alert')).to_contain_text('Change not saved')
-    mode['write']=409
-    submit.click()
-    config['revision']+=1
-    expect(settings.get_by_role('alert')).to_contain_text('Settings changed elsewhere')
-    expect(switch).not_to_be_checked()
-    expect(submit).to_be_disabled()
-    settings.get_by_role('button',name='Discard and reload').click()
-    expect(switch).to_be_checked()
-    mode['write']=200
-
-    switch.click()
-    mode['nick']='AnotherOwner'
-    p.reload()
-    sdk()
-    expect(switch).to_be_checked()
-    mode['nick']='Sample'
-    p.reload()
-    sdk()
-    expect(switch).not_to_be_checked()
-    settings.get_by_role('button',name='Cancel').click()
     section('Diagnostics')
     expect(svc.locator('.svc-version').first).to_contain_text('RPC unknown')
     expect(svc.locator('.svc-version').nth(1)).to_contain_text('RPC requires a Sessions policy')
@@ -294,16 +244,12 @@ with sync_playwright() as pw:
     expect(svc.get_by_text('25 B',exact=True)).to_be_visible()
     assert svc.get_by_text('96 B',exact=True).count()==0
 
-    # An obsolete stored toggle cannot bleed into separate SDK drafts.
-    old=config['revision']
-    p.evaluate("([key,rev])=>sessionStorage.setItem(key,JSON.stringify({revision:rev,flags:{storage:false,matches:true,runtime:false},policy:{sessions:{max_players:19}}}))",
-               ['arclet:services:v1:Sample:'+game,old])
+    # Obsolete drafts aren't displayed or applied on Runtime.
+    p.evaluate("([key,rev])=>sessionStorage.setItem(key,JSON.stringify({revision:rev,flags:{runtime:true}}))",
+               ['arclet:services:v1:Sample:'+game,config['revision']])
     p.reload()
-    sdk()
-    expect(settings.locator('.svc-dirty')).to_have_text('Unsaved: Runtime')
-    submit.click()
-    expect(settings.get_by_role('status')).to_contain_text('Saved')
-    assert writes[-1]['services']==dict(runtime=False)
+    expect(svc.locator('.svc-sdk-toggle, .svc-draft, #service-sdk-settings')).to_have_count(0)
+    assert not writes
 
     samples[0].update(rpc=True,development_build_sha512='a'*128)
     p.reload()
@@ -339,6 +285,10 @@ with sync_playwright() as pw:
                 tab(key)
                 assert p.evaluate("document.documentElement.scrollWidth <= innerWidth"), (locale,width,key)
                 if key=='runtime':
+                    link=svc.get_by_role('link',name='Docs' if locale=='en' else 'Документація',exact=True)
+                    expect(link).to_have_attribute('href', 'https://ostapyrih.github.io/Arclet-Docs/'+
+                        ('matchmaking/#runtime-instances' if locale=='en' else 'uk/matchmaking/#runtime-інстанси'))
+                    expect(svc.locator('.svc-sdk-toggle, .svc-draft, #service-sdk-settings')).to_have_count(0)
                     for panel in (('Servers','Templates','Diagnostics') if locale=='en' else ('Сервери','Шаблони','Діагностика')):
                         section(panel)
                         assert p.evaluate("document.documentElement.scrollWidth <= innerWidth"),(locale,width,panel)
@@ -347,17 +297,9 @@ with sync_playwright() as pw:
                 if width in (390,1280) and os.getenv('ARCLET_SCREENSHOTS'):
                     svc.screenshot(path=f'/tmp/services-next-{key}-{locale}-{width}.png')
 
-    config.update(revision=30,services={},manifest={})
     p.evaluate("localStorage.setItem('arclet-language','en')")
     p.reload()
     tab('runtime')
-    sdk()
-    switch.click()
-    submit.click()
-    expect(settings.get_by_role('status')).to_contain_text('Saved')
-    assert writes[-1]==dict(revision=30,services=dict(runtime=True))
-    # Guard the full-width rows and the exact positions of their header columns.
-    svc.locator('.svc-sdk-toggle').click()
     section('Servers')
     for width in (320,390,1280):
         p.set_viewport_size(dict(width=width,height=920))
@@ -389,4 +331,4 @@ with sync_playwright() as pw:
     expect(svc.locator('input[type=month]')).to_be_visible()
     assert not errors,errors
     browser.close()
-    print('ok  Runtime and Matchmaking: independent drafts, live sessions, scoped usage, readiness and EN/UK mobile/desktop')
+    print('ok  Runtime and Matchmaking: localized docs link and no editor, live sessions, scoped usage, readiness and EN/UK mobile/desktop')

@@ -149,7 +149,6 @@ const serviceReleasesSQL = `WITH registered AS (
  SELECT coalesce(s.version,m.version) AS version, coalesce(s.wasm,m.wasm IS NOT NULL) AS wasm,
   coalesce(s.relay,false) AS relay, coalesce(s.capacity,0) AS capacity,
   coalesce(s.player_create,false) AS player_create,
-  coalesce(s.can_save,false) AS can_save,
   m.rpc,m.version IS NOT NULL AS wasm_registered,s.version IS NOT NULL AS has_policy,
   (` + signedQueueTransportSQL + `) IS NOT NULL AS queue_eligible,
   CASE WHEN s.version IS NOT NULL THEN 'sessions' ELSE 'unconfigured' END AS kind
@@ -168,7 +167,6 @@ const serviceReleasesSQL = `WITH registered AS (
   coalesce(r.relay,(b.policy&2)<>0,false) AS relay,
   coalesce(r.capacity,(b.policy>>8)&255,0) AS capacity,
   coalesce(r.player_create,(b.policy&1)<>0,false) AS player_create,
-  coalesce(r.can_save,(b.policy&8)<>0,false) AS can_save,
   CASE WHEN b.policy<>0 OR r.has_policy THEN 'sessions' ELSE coalesce(r.kind,'unconfigured') END AS kind,
   CASE WHEN b.policy<>0 OR r.has_policy
     THEN coalesce(r.has_policy AND (NOT r.wasm OR r.wasm_registered),false)
@@ -200,8 +198,8 @@ func services(ctx context.Context, tx *sql.Tx, g *gameUsage, month string, uid i
 	var b []byte
 	err := tx.QueryRowContext(ctx, `SELECT json_build_object(
  'versions',(SELECT json_agg(v ORDER BY v.version DESC) FROM (
- SELECT version,wasm,relay,capacity,player_create,can_save FROM session_policy WHERE game=$1
- UNION ALL SELECT version,true,false,0,false,false FROM match_modules m WHERE game=$1 AND NOT EXISTS(SELECT FROM session_policy s WHERE s.game=m.game AND s.version=m.version)) v),
+ SELECT version,wasm,relay,capacity,player_create FROM session_policy WHERE game=$1
+ UNION ALL SELECT version,true,false,0,false FROM match_modules m WHERE game=$1 AND NOT EXISTS(SELECT FROM session_policy s WHERE s.game=m.game AND s.version=m.version)) v),
  'collections',(SELECT json_agg(c ORDER BY c.bytes DESC) FROM (
  SELECT 'shared' AS kind,'' AS collection,count(*) AS records,sum(octet_length(value)) AS bytes FROM shared_rpc WHERE game=$1 HAVING count(*)>0
  UNION ALL SELECT 'cloud','',count(*),sum(size_bytes) FROM cloud_saves WHERE game=$1 HAVING count(*)>0

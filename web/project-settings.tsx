@@ -1,7 +1,7 @@
 import {t} from './language'
 
 type Caps={features?:string[];buttons?:string[];axes?:number}
-type Sessions={max_players:number;player_create:boolean;relay:boolean;wasm:boolean;save:boolean}
+type Sessions={max_players:number;player_create:boolean;relay:boolean;wasm:boolean}
 export type Manifest={
   author?:string;license?:string;type?:string;genre?:string;version?:string;min_system?:string;source_url?:string;per_arch_download?:boolean
   server?:string;sessions?:Sessions

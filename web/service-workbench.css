@@ -17,9 +17,8 @@ main:has(.services.svc-workbench) {width:min(1180px,100%)}
   & .dev-heading {padding:15px 19px; margin:0; border-bottom:1px solid var(--wb-line); justify-content:flex-start; gap:10px}
   & .dev-heading h2 {margin:0; font:720 17px/1.48 system-ui; letter-spacing:0}
   & .dev-heading .env {display:inline-flex; align-items:center; background:#203248; color:#b8d7f4; border:1px solid #354d69; border-radius:20px; padding:2px 8px; font-size:11px; font-weight:650}
-  & button.svc-sdk-toggle {margin:0 0 0 auto; padding:2px 7px; background:transparent; color:var(--wb-mute); border:1px solid var(--wb-line); border-radius:6px; font:650 11px/1.48 system-ui}
-  & button.svc-sdk-toggle[aria-expanded=true] {color:var(--wb-green); background:var(--wb-active)}
-  & .svc-sdk:not([hidden]) {margin-bottom:12px}
+  & .svc-runtime-docs {margin:0 0 0 auto; padding:2px 7px; color:var(--wb-mute); font:650 12px/1.48 system-ui; text-underline-offset:2px}
+  & .svc-runtime-docs:hover,& .svc-runtime-docs:focus-visible {color:var(--wb-green)}
   & .svc-layout {display:grid; grid-template-columns:176px minmax(0,1fr); gap:14px; padding:14px; border:0}
   & .svc-layout>nav {display:flex; align-self:stretch; align-items:stretch; flex-flow:column nowrap; justify-content:flex-start; gap:4px; padding:0 10px 0 0; margin:0; border-right:1px solid var(--wb-line)}
   & .svc-layout>nav a {min-height:0; display:block; padding:6px 10px; white-space:nowrap; text-align:start; font-size:14px; font-weight:650; color:var(--wb-mute); background:none; border-radius:7px; text-decoration:none}
@@ -30,10 +29,10 @@ main:has(.services.svc-workbench) {width:min(1180px,100%)}
   & .svc-live-header>div,.svc-rpc-heading {display:flex; flex-wrap:wrap; align-items:center; gap:5px 9px}
   & .svc-live-header h3 {margin:0; color:var(--wb-ink); font:700 20px/1.48 system-ui; letter-spacing:-.3px}
   & .svc-live-header>div>span,& .svc-rpc-heading>span {font-size:13px; color:var(--wb-mute)}
-  & .svc-data :where(button,select,input):where(:not(.svc-sdk *)) {width:auto; min-width:0; min-height:0; max-width:100%; margin:0; padding:6px 10px; border:1px solid var(--wb-line); border-radius:7px; color:var(--wb-ink); background:var(--wb-control); font:400 14px/1.48 system-ui}
-  & .svc-data label:where(:not(.svc-sdk *)) {min-width:0; margin:0; font-weight:400; font-size:14px; display:inline-flex; align-items:center; gap:8px; color:var(--wb-mute)}
-  & .svc-data button:where(:not(.svc-sdk *)):disabled {opacity:.55; cursor:default}
-  & .svc-data button:where(:not(.svc-sdk *)):hover:not(:disabled) {filter:brightness(1.13)}
+  & .svc-data :where(button,select,input) {width:auto; min-width:0; min-height:0; max-width:100%; margin:0; padding:6px 10px; border:1px solid var(--wb-line); border-radius:7px; color:var(--wb-ink); background:var(--wb-control); font:400 14px/1.48 system-ui}
+  & .svc-data label {min-width:0; margin:0; font-weight:400; font-size:14px; display:inline-flex; align-items:center; gap:8px; color:var(--wb-mute)}
+  & .svc-data button:disabled {opacity:.55; cursor:default}
+  & .svc-data button:hover:not(:disabled) {filter:brightness(1.13)}
   & .svc-data :focus-visible {outline:2px solid var(--wb-green); outline-offset:3px}
   & .svc-data button.svc-live-refresh {display:inline-flex; align-items:center; gap:6px; min-height:34px}
   & .svc-live-refresh>span {margin:0; font:18px/1 system-ui}

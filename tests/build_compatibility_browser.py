@@ -15,8 +15,8 @@ inspection = dict(
     schema=1, format='ACL0', format_version=0, native_abi='0.1', package_api_mode='native',
     targets=[dict(architecture='esp32', layout='ram', code_bytes=1000, data_bytes=200, bss_bytes=4, resource_bytes=0),
              dict(architecture='esp32s3', layout='streamed_resources', code_bytes=1100, data_bytes=300, bss_bytes=4, resource_bytes=172)],
-    wasm=dict(version=1, bytes=900, rpc_export=True, world_export=True),
-    sessions_policy=dict(max_players=8, player_create=True, relay=True, wasm=True, save=True),
+    wasm=dict(version=1, bytes=900, rpc_export=True),
+    sessions_policy=dict(max_players=8, player_create=True, relay=True, wasm=True),
     declared_network_hosts=['assets.example.test'],
 )
 build = dict(sha512=sha, version=256, architectures='ESP32, ESP32-S3', bytes=5444, published=False,
@@ -96,7 +96,7 @@ with sync_playwright() as pw:
     expect(verified).to_contain_text('Streamed resources')
     expect(verified).to_contain_text('172 B of resources')
     expect(verified).to_contain_text('RPC export')
-    expect(verified).to_contain_text('Legacy checkpoint export (inactive)')
+    expect(verified).not_to_contain_text('Legacy checkpoint')
     expect(verified).to_contain_text('Max players: 8')
     expect(verified).to_contain_text('without running the game')
     expect(verified).not_to_contain_text('assets.example.test')

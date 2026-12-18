@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"regexp"
 	"sort"
 	"strings"
@@ -14,7 +13,6 @@ type sessionPolicy struct {
 	Create bool `json:"player_create"`
 	Relay  bool
 	WASM   bool
-	Save   bool
 }
 type sessionConfig struct {
 	owner     int64
@@ -27,12 +25,10 @@ func (r *match) joinable(used int) bool {
 	return r.config != nil && used > 0 && (!r.sealed || r.config.late) && used < r.config.capacity
 }
 
-var errSessionCheckpointRetired = errors.New("Session checkpoints retired; use Cloud Database")
-
 var sessionName = regexp.MustCompile("^[A-Za-z0-9_-]{0,24}$")
 
 func (p sessionPolicy) valid(g catalogGame) bool {
-	return p.Max >= 1 && p.Max <= 32 && (p.Relay || p.WASM) && p.WASM == (g.Server == 1) && (!p.Save || p.WASM)
+	return p.Max >= 1 && p.Max <= 32 && (p.Relay || p.WASM) && p.WASM == (g.Server == 1)
 }
 
 type policyWriter interface {
@@ -41,7 +37,7 @@ type policyWriter interface {
 
 func installPolicy(db policyWriter, g catalogGame, v int) error {
 	p := g.Sessions
-	_, err := db.Exec(`INSERT INTO session_policy VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT DO NOTHING`, g.ID, v, p.Max, p.Create, p.Relay, p.WASM, p.Save)
+	_, err := db.Exec(`INSERT INTO session_policy VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT DO NOTHING`, g.ID, v, p.Max, p.Create, p.Relay, p.WASM, false)
 	return err
 }
 
@@ -56,16 +52,9 @@ func authorizeSession(ctx context.Context, tx *sql.Tx, uid int64, in request, ou
 	if err != nil {
 		return errConflict
 	}
-	if in.Action == "sessionCreate" {
-		if !p.Create || in.Limit < 1 || in.Limit > maxPlayers ||
-			!(in.Operation == "relay" && p.Relay || in.Operation == "wasm" && p.WASM) {
-			return errConflict
-		}
-		if in.Detail != "" {
-			// A game expecting to restore state must not receive a fresh room
-			// without notice. Older builds can still create an unnamed room.
-			return errSessionCheckpointRetired
-		}
+	if in.Action == "sessionCreate" && (!p.Create || in.Limit < 1 || in.Limit > maxPlayers || in.Detail != "" ||
+		!(in.Operation == "relay" && p.Relay || in.Operation == "wasm" && p.WASM)) {
+		return errConflict
 	}
 	out.player = uid
 	out.session = digest(in.Token)

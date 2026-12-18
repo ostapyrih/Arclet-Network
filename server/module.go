@@ -162,8 +162,6 @@ func syncModules(ctx context.Context, db *sql.DB, root ed25519.PublicKey, get fe
 			log.Print(e)
 			continue
 		}
-		// Old signed packages may still export a checkpoint function. It
-		// is not called, and does not prevent normal Sessions or RPC use.
 		hasRPC := vm.hasRPC()
 		vm.close()
 		if err := registerStoreSessionModule(db, g, v, wasm, hasRPC); err != nil {

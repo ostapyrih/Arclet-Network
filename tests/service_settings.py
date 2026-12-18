@@ -76,8 +76,9 @@ def exercise(directory):
             page.locator(f'a[href="#{tab}"]').click()
             expect(page.locator(f'a[href="#{tab}"]')).to_have_attribute('aria-current','page')
             if tab=='runtime':
-                page.locator('.svc-sdk-toggle').click()
-                expect(page.locator('.svc-draft').get_by_role('switch')).to_be_enabled()
+                expect(page.locator('.svc-runtime-docs')).to_have_attribute('href',
+                    'https://ostapyrih.github.io/Arclet-Docs/uk/matchmaking/#runtime-інстанси')
+                expect(page.locator('.svc-draft, .svc-sdk-toggle')).to_have_count(0)
             if tab=='matches':
                 expect(page.locator('.svc-sdk-toggle, [name=max_players]')).to_have_count(0)
             for width in [360,1280]:
@@ -118,17 +119,17 @@ def exercise(directory):
         data=json.loads(meta.read_text())
         data.update(display=['mono','color'],requires=dict(buttons=['dpad','a'],axes=2),
                     uses=dict(features=['audio']),description=dict(en='A garden in space.'),
-                    sessions=dict(max_players=8,player_create=True,relay=True,wasm=True,save=False))
+                    sessions=dict(max_players=8,player_create=True,relay=True,wasm=True))
         meta.write_text(json.dumps(data))
         project.sync()
         page.goto(base+'/developer/games/'+game+'/?view=services#matches')
         page.reload()
         expect(page.locator('.svc-sdk-toggle, [name=max_players], [name=relay]')).to_have_count(0)
-        data['sessions'].update(max_players=12,player_create=False,save=True)
+        data['sessions'].update(max_players=12,player_create=False)
         meta.write_text(json.dumps(data))
         project.sync()
         data=json.loads(meta.read_text())
-        assert data['sessions']==dict(max_players=12,player_create=False,relay=True,wasm=True,save=True)
+        assert data['sessions']==dict(max_players=12,player_create=False,relay=True,wasm=True)
         page.goto(base+'/developer/games/'+game+'/?view=builds')
         page.locator('.release-help summary').click()
         expect(page.locator('.sdk-summary')).to_contain_text('DPAD')

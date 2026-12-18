@@ -528,7 +528,7 @@ func inspectDeveloperPackage(game string, blob []byte) (developerPackage, error)
 	sessions := le.Uint32(meta[24:])&256 != 0
 	if flags != 0 || sessions {
 		capacity := byte(flags >> 8)
-		if !sessions || flags&0xffff00f0 != 0x53010000 || capacity < 1 || capacity > 32 || flags&6 == 0 || (flags&4 != 0) != seen[128] || flags&8 != 0 && !seen[128] {
+		if !sessions || flags&0xffff00f8 != 0x53010000 || capacity < 1 || capacity > 32 || flags&6 == 0 || (flags&4 != 0) != seen[128] {
 			return p, errConflict
 		}
 		p.policy = flags

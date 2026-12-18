@@ -30,10 +30,9 @@ type inspectedTarget struct {
 }
 
 type inspectedWASM struct {
-	Version     uint8  `json:"version"`
-	Bytes       uint32 `json:"bytes"`
-	RPCExport   bool   `json:"rpc_export"`
-	WorldExport bool   `json:"world_export"`
+	Version   uint8  `json:"version"`
+	Bytes     uint32 `json:"bytes"`
+	RPCExport bool   `json:"rpc_export"`
 }
 
 type inspectedSessions struct {
@@ -41,7 +40,6 @@ type inspectedSessions struct {
 	PlayerCreate bool  `json:"player_create"`
 	Relay        bool  `json:"relay"`
 	WASM         bool  `json:"wasm"`
-	Persist      bool  `json:"save"`
 }
 
 type packageInspection struct {
@@ -84,13 +82,10 @@ func inspectUploadedWASM(parent context.Context, code []byte) (*inspectedWASM, e
 		!wasmExportShape(exports["arc_event"], api.ValueTypeI32, api.ValueTypeI32, api.ValueTypeI32) {
 		return nil, buildCompatibilityError("WASM server module is missing the required memory, arc_buffer or arc_event interface.")
 	}
-	for _, name := range []string{"arc_rpc", "arc_world"} {
-		if f := exports[name]; f != nil && !wasmExportShape(f) {
-			return nil, buildCompatibilityError("Invalid WASM export signature for " + name + ".")
-		}
+	if f := exports["arc_rpc"]; f != nil && !wasmExportShape(f) {
+		return nil, buildCompatibilityError("Invalid WASM export signature for arc_rpc.")
 	}
-	return &inspectedWASM{Version: 1, Bytes: uint32(len(code)), RPCExport: exports["arc_rpc"] != nil,
-		WorldExport: exports["arc_world"] != nil}, nil
+	return &inspectedWASM{Version: 1, Bytes: uint32(len(code)), RPCExport: exports["arc_rpc"] != nil}, nil
 }
 
 // Domain tokens can be read from the signed header, but machine-code
@@ -198,13 +193,8 @@ func inspectUploadedPackage(ctx context.Context, blob []byte, p developerPackage
 		return nil, buildCompatibilityError("Package Sessions capabilities do not match its server policy.")
 	}
 	if p.policy != 0 {
-		persist := p.policy&8 != 0
 		report.Sessions = &inspectedSessions{Capacity: uint8(p.policy >> 8), PlayerCreate: p.policy&1 != 0,
-			Relay: p.policy&2 != 0, WASM: p.policy&4 != 0, Persist: persist}
-	}
-	wantsCheckpoint := report.Sessions != nil && report.Sessions.Persist
-	if wantsCheckpoint != (report.WASM != nil && report.WASM.WorldExport) {
-		return nil, buildCompatibilityError("Package persistence policy does not match the WASM arc_world export.")
+			Relay: p.policy&2 != 0, WASM: p.policy&4 != 0}
 	}
 	var err error
 	report.DeclaredHosts, err = inspectDeclaredHosts(blob[manifest+188:manifest+252], uses)
