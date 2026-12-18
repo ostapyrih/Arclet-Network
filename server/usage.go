@@ -138,6 +138,11 @@ func (h *hub) collect() {
 			if err := h.usage.flush(h.db); err != nil {
 				log.Print("usage checkpoint failed")
 			}
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			if err := maintainMatchmaking(ctx, h.db); err != nil {
+				log.Print("matchmaking maintenance failed")
+			}
+			cancel()
 		case <-h.stop:
 			return
 		}

@@ -221,7 +221,7 @@ export function Services({nick,game,owner}:{nick:string;game:string;owner:boolea
       {failed&&<p role="alert">{t('Could not update live data. Try Refresh.','Не вдалося оновити дані. Спробуйте «Оновити».')}</p>}
       {loading&&!last&&<p className="svc-muted" role="status">{t('Updating service data…','Оновлюємо дані сервісу…')}</p>}
       {active==='awards'&&<ServiceHeader game={game} owner={owner} id="awards" state={settings}/>}
-      {s&&active==='matches'&&(owner?<MatchQueue owner={owner} key={game} game={game} versions={s.releases||[]} queues={s.queues||[]} refresh={retry}/>:<p className="svc-muted">{t('Only the project owner can manage queues.','Керувати чергою може лише власник проєкту.')}</p>)}
+      {s&&active==='matches'&&(owner?<MatchQueue owner={owner} key={game} game={game} versions={s.releases||[]} queues={s.queues||[]} refresh={retry} analyticsRevision={revision}/>:<p className="svc-muted">{t('Only the project owner can manage queues.','Керувати чергою може лише власник проєкту.')}</p>)}
       {active==='runtime'&&<>
         {owner&&<nav className="svc-runtime-tabs" aria-label={t('Runtime views','Розділи Runtime')}>
           {([['servers',t('Servers','Сервери')],['templates',t('Templates','Шаблони')],['diagnostics',t('Diagnostics','Діагностика')]] as const).map(([id,title])=>

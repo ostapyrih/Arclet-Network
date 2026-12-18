@@ -180,8 +180,32 @@ after 45 seconds; a single search has a ten-minute maximum.
   server/module and write results idempotently by match ID. Relay is not a
   trusted source for rewards or ranking.
 
-The queue metrics count live waiting tickets, rosters assigned and average
+Live queue statistics count current waiting, rosters assigned, and average
 wait to assignment. A roster assignment does not assert a completed game.
+
+Project owners can read the deployment's per-version analytics at
+`GET /api/v1/developer/matchmaking/{game}/analytics?version=<packed-int>&window=24h|7d`.
+The historical counts are **searches**, not rosters: `matched` means an
+assignment was committed, `cancelled` is an explicit cancellation of a waiting
+ticket, and `expired` is the ticket's normal deadline (even if cleanup ran
+later). Polls and repeated replies are not observations. Disconnects or loss of
+authentication only count if the ticket reaches that deadline; a new session
+that replaces the old ticket first does not count the old one. Turning off a
+queue excludes in-flight searches that hadn't already timed out, without
+cancelling assigned matches.
+
+`buckets` starts with the oldest UTC hour or day and includes the current
+partial hour or day. A 24-hour view has 23 completed UTC hours plus this hour;
+a 7-day view has six completed dates plus today. `coverage_start` is when this
+queue began recording (`null` if it hasn't); ignore zero buckets before that
+timestamp, and treat its first bucket as partial. No historical outcomes or
+pre-existing tickets are backfilled. Compute the match rate as matched divided
+by all terminal searches, or leave it unavailable when there are none.
+`p90_wait_ms` is the exact discrete 90th percentile among matched searches,
+or `null` if none matched. Only anonymous hourly histograms are retained for
+eight days plus the current partial hour; no player, session, ticket, or room
+identifiers are stored in analytics.
+
 Games use `arc::Matchmaking` from `<arclet/matchmaking.h>` (SDK 0.1.8,
 Arclet OS 0.1.50 or newer) with `join`, `refresh` and `cancel`.
 

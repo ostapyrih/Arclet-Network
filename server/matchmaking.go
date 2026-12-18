@@ -76,11 +76,13 @@ func (h *hub) queueRequest(ctx context.Context, in request, out *result) error {
 	if out.privateMatch && transport != "wasm" {
 		return errQueueUnavailable
 	}
-	// Discard abandoned searches. Keep assigned rows long enough to support
-	// active matches; regular Sessions resume also works without a queue ticket.
-	if _, e = tx.ExecContext(ctx, `DELETE FROM matchmaking_tickets WHERE game=$1 AND version=$2 AND
-  ((room IS NULL AND (seen_at<now()-interval '45 seconds' OR entered_at<now()-interval '10 minutes'))
-   OR (room IS NOT NULL AND seen_at<now()-interval '24 hours'))`, in.Game, v); e != nil {
+	// The first new request starts observational coverage for an old queue
+	// even before the idle worker ticks; old ticket rows stay untracked.
+	if _, e = tx.ExecContext(ctx, `UPDATE matchmaking_queues SET analytics_since=statement_timestamp()
+ WHERE game=$1 AND version=$2 AND analytics_since IS NULL`, in.Game, v); e != nil {
+		return e
+	}
+	if e = expireQueueTickets(ctx, tx, in.Game, v); e != nil {
 		return e
 	}
 	var ticket string
@@ -138,7 +140,12 @@ func (h *hub) queueRequest(ctx context.Context, in request, out *result) error {
 	}
 	if in.Action == "queueCancel" || !enabled {
 		if ticket != "" {
-			if _, e = tx.ExecContext(ctx, `DELETE FROM matchmaking_tickets WHERE ticket=$1`, ticket); e != nil {
+			if in.Action == "queueCancel" && enabled {
+				e = cancelQueueTicket(ctx, tx, ticket)
+			} else {
+				_, e = tx.ExecContext(ctx, `DELETE FROM matchmaking_tickets WHERE ticket=$1`, ticket)
+			}
+			if e != nil {
 				return e
 			}
 		}
@@ -169,8 +176,8 @@ func (h *hub) queueRequest(ctx context.Context, in request, out *result) error {
 	}
 	if ticket == "" {
 		ticket = secret(32)
-		if _, e = tx.ExecContext(ctx, `INSERT INTO matchmaking_tickets(game,version,player,ticket,session_hash)
-    VALUES($1,$2,$3,$4,$5)`, in.Game, v, out.player, ticket, out.session); e != nil {
+		if _, e = tx.ExecContext(ctx, `INSERT INTO matchmaking_tickets(game,version,player,ticket,session_hash,analytics_tracked)
+    VALUES($1,$2,$3,$4,$5,true)`, in.Game, v, out.player, ticket, out.session); e != nil {
 			return e
 		}
 	} else if _, e = tx.ExecContext(ctx, `UPDATE matchmaking_tickets SET seen_at=now() WHERE ticket=$1`, ticket); e != nil {
@@ -201,10 +208,22 @@ func (h *hub) queueRequest(ctx context.Context, in request, out *result) error {
 	for _, p := range roster {
 		ids = append(ids, p.id)
 	}
-	if res, e := tx.ExecContext(ctx, `UPDATE matchmaking_tickets SET room=$4,seen_at=now()
-  WHERE game=$1 AND version=$2 AND player=ANY($3) AND room IS NULL`, in.Game, v, pq.Array(ids), r.room.Code); e != nil {
+	// Commit assignment and one histogram observation per tracked ticket
+	// together, before delivering any admission reply. Retries reuse it.
+	var assigned int
+	if e := tx.QueryRowContext(ctx, `WITH assigned AS (
+ UPDATE matchmaking_tickets SET room=$4,seen_at=now()
+ WHERE game=$1 AND version=$2 AND player=ANY($3) AND room IS NULL
+ RETURNING game,version,analytics_tracked,
+  least(600000,greatest(0,extract(epoch from statement_timestamp()-entered_at)*1000)::integer) AS wait_ms
+ ), record AS (
+ INSERT INTO matchmaking_outcomes(game,version,bucket,outcome,wait_ms,searches)
+ SELECT game,version,date_trunc('hour',statement_timestamp(),'UTC'),'matched',wait_ms,count(*)
+ FROM assigned WHERE analytics_tracked GROUP BY game,version,wait_ms`+queueOutcomeConflictSQL+`
+ )
+ SELECT count(*) FROM assigned`, in.Game, v, pq.Array(ids), r.room.Code).Scan(&assigned); e != nil {
 		return e
-	} else if n, _ := res.RowsAffected(); n != int64(seats) {
+	} else if assigned != seats {
 		return errConflict
 	}
 	if _, e = tx.ExecContext(ctx, `UPDATE matchmaking_queues SET matched_count=matched_count+1,matched_players=matched_players+$4,
@@ -430,14 +449,22 @@ func queueSettings(db *sql.DB) http.HandlerFunc {
 		}
 		// Old queues might have chosen fewer players or a different transport.
 		// Do not reconfigure them, their counters or their tickets on a toggle.
-		res, e := db.ExecContext(r.Context(), `INSERT INTO matchmaking_queues(game,version,transport,seats,enabled)
-   SELECT s.game,s.version,coalesce(q.transport,policy.transport),coalesce(q.seats,s.capacity),$4::boolean
+		ctx := r.Context()
+		tx, e := db.BeginTx(ctx, nil)
+		if e != nil {
+			http.Error(w, "queue unavailable", 503)
+			return
+		}
+		defer tx.Rollback()
+		res, e := tx.ExecContext(ctx, `INSERT INTO matchmaking_queues(game,version,transport,seats,enabled,analytics_since)
+   SELECT s.game,s.version,coalesce(q.transport,policy.transport),coalesce(q.seats,s.capacity),$4::boolean,statement_timestamp()
    FROM session_policy s JOIN developer_projects p ON p.game=s.game
    LEFT JOIN matchmaking_queues q ON q.game=s.game AND q.version=s.version
    LEFT JOIN match_modules m ON m.game=s.game AND m.version=s.version
    CROSS JOIN LATERAL (SELECT `+signedQueueTransportSQL+` AS transport) policy
    WHERE s.game=$1 AND s.version=$2 AND p.owner_id=$3 AND (q.version IS NOT NULL OR policy.transport IS NOT NULL)
-   ON CONFLICT(game,version) DO UPDATE SET enabled=excluded.enabled`,
+   ON CONFLICT(game,version) DO UPDATE SET enabled=excluded.enabled,
+   analytics_since=coalesce(matchmaking_queues.analytics_since,excluded.analytics_since)`,
 			game, *in.Version, uid, *in.Enabled)
 		if e != nil {
 			http.Error(w, "queue unavailable", 503)
@@ -445,6 +472,21 @@ func queueSettings(db *sql.DB) http.HandlerFunc {
 		}
 		if n, _ := res.RowsAffected(); n != 1 {
 			http.Error(w, "no compatible policy for this project and version", 409)
+			return
+		}
+		if !*in.Enabled {
+			// A developer toggle is not a player outcome. Keep old tickets and
+			// assignments intact, but exclude the interrupted searches.
+			if _, e = tx.ExecContext(ctx, `UPDATE matchmaking_tickets SET analytics_tracked=false
+ WHERE game=$1 AND version=$2 AND room IS NULL AND analytics_tracked
+  AND seen_at>=statement_timestamp()-`+queueWaitIdleSQL+`
+  AND entered_at>=statement_timestamp()-`+queueWaitTotalSQL, game, *in.Version); e != nil {
+				http.Error(w, "queue unavailable", 503)
+				return
+			}
+		}
+		if e = tx.Commit(); e != nil {
+			http.Error(w, "queue unavailable", 503)
 			return
 		}
 		w.WriteHeader(http.StatusNoContent)

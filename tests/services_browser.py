@@ -1,9 +1,11 @@
 """Run after (cd web && npm run build); intercept every request, including catalog."""
 import os
 import re
+from datetime import datetime, timedelta, timezone
+from urllib.parse import parse_qs, urlparse
 from pathlib import Path
 from catalog_browser_fixture import use_v1_catalog
-from playwright.sync_api import expect, sync_playwright
+from playwright.sync_api import Error as BrowserError, expect, sync_playwright
 
 base = 'http://127.0.0.1:8787'
 game = 'orbital-garden'
@@ -27,6 +29,29 @@ mode = dict(usage='fail', queue_write=204, write=200, reads=0, nick='Sample', en
 held, writes, errors, probes, queue_writes = [], [], [], [], []
 queues, cloud_calls = [], []
 runtime_templates, runtime_servers, runtime_calls = [], [], []
+
+analytics_status = dict(mode='ok', hold=None)
+analytics_calls, analytics_requests = [], []
+
+def analytics_fixture(version,window):
+    now=datetime.now(timezone.utc)
+    start=now.replace(minute=0,second=0,microsecond=0) if window=='24h' else now.replace(hour=0,minute=0,second=0,microsecond=0)
+    step=timedelta(hours=1) if window=='24h' else timedelta(days=1)
+    stamp=lambda at: at.isoformat().replace('+00:00','Z')
+    if version==0x10002:
+        if analytics_status['mode']=='zero_matches':
+            return dict(window=window,coverage_start=stamp(start-step),matched=0,cancelled=5,expired=0,p90_wait_ms=None,
+                        buckets=[dict(start=stamp(start),matched=0,cancelled=5,expired=0)])
+        return dict(window=window,coverage_start=None,matched=0,cancelled=0,expired=0,p90_wait_ms=None,buckets=[])
+    if window=='24h':
+        return dict(window=window,coverage_start=stamp(start-7*step+timedelta(minutes=30)),
+                    matched=18,cancelled=1,expired=2,p90_wait_ms=9600,
+                    buckets=[dict(start=stamp(start-7*step),matched=3,cancelled=1,expired=0),
+                             dict(start=stamp(start-step),matched=11,cancelled=0,expired=1),
+                             dict(start=stamp(start),matched=4,cancelled=0,expired=1)])
+    return dict(window=window,coverage_start=stamp(start-10*step),matched=34,cancelled=3,expired=3,p90_wait_ms=11500,
+                buckets=[dict(start=stamp(start-5*step),matched=20,cancelled=0,expired=0),
+                         dict(start=stamp(start-step),matched=14,cancelled=3,expired=3)])
 
 
 
@@ -90,6 +115,18 @@ def route(r):
         if action=='stop':
             runtime_servers[0].update(state='stopped',desired='stopped')
         return r.fulfill(json=dict(ok=True))
+    if urlparse(u).path.endswith('/developer/matchmaking/'+game+'/analytics'):
+        assert r.request.method=='GET'
+        args=parse_qs(urlparse(u).query)
+        window=args['window'][0]
+        version=int(args['version'][0])
+        assert window in ('24h','7d') and version in (0x10001,0x10002)
+        analytics_calls.append((version,window))
+        fixture=analytics_fixture(version,window)
+        if analytics_status['hold']==(version,window):
+            analytics_requests.append((r,fixture))
+            return
+        return r.fulfill(json=fixture) if analytics_status['mode']!='error' else r.fulfill(status=503,body='')
     if u.endswith('/developer/matchmaking/'+game):
         body=r.request.post_data_json
         queue_writes.append(body)
@@ -179,17 +216,17 @@ with sync_playwright() as pw:
     expect(svc.locator('.svc-live-sessions')).to_have_count(0)
     expect(svc.locator('input[type=month]')).to_have_count(0)
     mode['usage']='ok'
-    auto=svc.locator('section').filter(has=p.get_by_role('heading',name='Automatic matchmaking',exact=True))
+    auto=svc.locator('.svc-queue-card')
     queue=auto.get_by_role('switch',name='Accept new searches')
     expect(queue).not_to_be_checked()
     expect(svc.locator('.svc-sdk-toggle, [name=max_players], .svc-queue-more')).to_have_count(0)
     expect(auto.get_by_role('button')).to_have_count(0)
     expect(auto.get_by_role('spinbutton')).to_have_count(0)
-    expect(svc.locator('.svc-queue-build select')).to_have_count(0)  # Only one eligible build.
+    expect(svc.locator('.svc-queue-build .arc-dropdown')).to_have_count(0)  # Only one eligible build.
     expect(svc.locator('.svc-build-pill')).to_have_text('1.0.1 · Development')
     queue.check()
-    expect(auto).to_contain_text('5 rosters assembled')
-    expect(auto).to_contain_text('2 waiting')
+    expect(auto.locator('dl > div').nth(1).locator('dd')).to_contain_text('5')
+    expect(auto.locator('dl > div').first.locator('dd')).to_contain_text('2')
     assert queue_writes==[dict(version=0x10001,enabled=True)]
     assert not writes
     mode['queue_write']=503
@@ -200,7 +237,7 @@ with sync_playwright() as pw:
     queue.uncheck()
     expect(auto.get_by_role('alert')).to_have_count(0)
     expect(queue).not_to_be_checked()
-    expect(auto).to_contain_text('5 rosters assembled')
+    expect(auto.locator('dl > div').nth(1).locator('dd')).to_contain_text('5')
     assert queue_writes[-2:]==[dict(version=0x10001,enabled=False)]*2
     p.reload()
     expect(queue).not_to_be_checked()
@@ -231,6 +268,60 @@ with sync_playwright() as pw:
     picker.click()
     p.get_by_role('listbox',name='Build').get_by_role('option',name='1.0.1',exact=False).click()
     expect(queue).not_to_be_checked()
+    quality=svc.get_by_role('region',name='Matchmaking quality')
+    expect(quality.get_by_text('86%',exact=False)).to_be_visible()
+    expect(quality.get_by_text('18 of 21 completed searches')).to_be_visible()
+    expect(quality.get_by_text('9.6 s',exact=False)).to_be_visible()
+    expect(quality.get_by_text('Tracking from',exact=False)).to_be_visible()
+    # Sparse actual buckets + a bounded region indicating missing tracking.
+    expect(quality.locator('svg > rect')).to_have_count(7)
+    assert 60 < float(quality.locator('svg > rect').first.get_attribute('width')) < 80
+    quality.get_by_text('View data',exact=True).click()
+    expect(quality.locator('tbody tr')).to_have_count(3)
+
+    # Failure while refreshing the same build and range retains its last chart.
+    analytics_status['mode']='error'
+    refresh.click()
+    expect(quality.get_by_role('alert')).to_contain_text('Showing the last loaded results')
+    expect(quality.get_by_text('86%',exact=False)).to_be_visible()
+    assert analytics_calls[-1]==(0x10001,'24h')
+    # A range that has never been loaded must not show the old results.
+    quality.get_by_role('button',name='7 days').click()
+    expect(quality.get_by_role('alert')).to_contain_text('Could not load')
+    expect(quality.get_by_text('86%',exact=False)).to_have_count(0)
+    analytics_status['mode']='ok'
+    refresh.click()
+    expect(quality.get_by_text('85%',exact=False)).to_be_visible()
+    expect(quality.get_by_text('11.5 s',exact=False)).to_be_visible()
+    expect(quality.get_by_text('Tracking from',exact=False)).to_have_count(0)
+    expect(auto.locator('dl > div').first.locator('dd')).to_contain_text('2')
+    expect(auto.locator('dl > div').nth(1).locator('dd')).to_contain_text('5')
+
+    # Changing build aborts a pending refresh; its older response must not
+    # appear after a newer build's result, even if the server responds last.
+    analytics_status['hold']=(0x10001,'7d')
+    refresh.click()
+    expect(quality.get_by_role('status')).to_contain_text('Loading analytics')
+    assert analytics_requests
+    old,late=analytics_requests.pop()
+    picker.click()
+    p.get_by_role('listbox',name='Build').get_by_role('option',name='1.0.2',exact=False).click()
+    expect(quality.get_by_text('Search analytics have not started for this build.')).to_be_visible()
+    expect(quality.locator('svg')).to_have_count(0)
+    expect(quality.get_by_text('85%',exact=False)).to_have_count(0)
+    try: old.fulfill(json=late)
+    except BrowserError: pass  # The request was aborted.
+    expect(quality.get_by_text('Search analytics have not started for this build.')).to_be_visible()
+    analytics_status.update(mode='zero_matches',hold=None)
+    refresh.click()
+    expect(quality.get_by_text('0%',exact=False)).to_be_visible()
+    expect(quality.get_by_text('0 of 5 completed searches')).to_be_visible()
+    expect(quality.get_by_text('No matched wait times in this period')).to_be_visible()
+    expect(quality.get_by_text('Search analytics have not started for this build.')).to_have_count(0)
+    picker.click()
+    p.get_by_role('listbox',name='Build').get_by_role('option',name='1.0.1',exact=False).click()
+    expect(quality.get_by_text('85%',exact=False)).to_be_visible()
+    analytics_status['mode']='ok'
     tab('runtime')
     servers=svc.get_by_role('region',name='Servers')
     expect(servers.get_by_role('textbox',name='Instance key')).to_have_count(0)
@@ -307,6 +398,7 @@ with sync_playwright() as pw:
     expect(svc.get_by_role('heading',name='No eligible builds')).to_be_visible()
     expect(svc.get_by_role('link',name='Open builds')).to_have_attribute('href','?view=builds#service-test-builds')
     samples[:]=saved_samples
+    queues[0].update(enabled=True,waiting=2,matched_count=42,average_wait_ms=4200)
     docs={
         'matches':('matchmaking/#automatic-matchmaking','uk/matchmaking/#автоматичний-підбір'),
         'runtime':('matchmaking/#runtime-instances','uk/matchmaking/#runtime-інстанси'),
@@ -353,6 +445,14 @@ with sync_playwright() as pw:
                 assert p.evaluate("document.documentElement.scrollWidth <= innerWidth"),(locale,width,key)
                 if width in (390,1280) and os.getenv('ARCLET_SCREENSHOTS'):
                     svc.screenshot(path=Path(os.environ['ARCLET_SCREENSHOTS'])/f'{key}-{locale}-{width}.png')
+                    if key=='matches':
+                        range_label='Analytics period' if locale=='en' else 'Період аналітики'
+                        buttons=svc.get_by_role('group',name=range_label)
+                        buttons.get_by_role('button',name='7 days' if locale=='en' else '7 днів').click()
+                        expect(svc.locator('.svc-match-chart h4')).to_contain_text('7')
+                        svc.screenshot(path=Path(os.environ['ARCLET_SCREENSHOTS'])/f'matches-7d-{locale}-{width}.png')
+                        buttons.get_by_role('button',name='24 h' if locale=='en' else '24 год').click()
+                        expect(svc.locator('.svc-match-chart h4')).to_contain_text('24')
 
     # A realm switch must reach the backend unchanged and restore focus to the
     # replacement control after the collection editor for the old realm unmounts.
