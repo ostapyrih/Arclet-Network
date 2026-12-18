@@ -3,7 +3,7 @@ import {useEffect,useState} from 'react'
 import {t} from './language'
 
 export const guides={
-  matches:[t('Matchmaking','Матчі'),t('Create and discover multiplayer sessions. Configure sessions in game.json as in sdk/examples/session-lab. Poll the request each frame.','Створюйте й шукайте сесії. Заповніть sessions у game.json за прикладом sdk/examples/session-lab. Викликайте poll() кожен кадр.'),
+  matches:['Matchmaking',t('Create and discover multiplayer sessions. Configure sessions in game.json as in sdk/examples/session-lab. Poll the request each frame.','Створюйте й шукайте сесії. Заповніть sessions у game.json за прикладом sdk/examples/session-lab. Викликайте poll() кожен кадр.'),
     '#include <arclet/services.h>\narc::Services client;\nclient.find();'],
   runtime:['Runtime',t('Set server in game.json to your server/*.cpp module. Implement ARC_RPC, then publish or register the version in Development. Use a fresh nonce for a new operation and reuse it when retrying that same operation.','Укажіть модуль server/*.cpp у полі server в game.json. Реалізуйте ARC_RPC та опублікуйте версію або зареєструйте її в Development. Для нової операції створюйте новий nonce, а при повторі тієї самої використовуйте попередній.'),
     '#include <arclet/services.h>\narc::Services client;\nclient.rpc("add", nonce, &delta, sizeof delta);'],

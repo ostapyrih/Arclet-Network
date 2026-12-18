@@ -7,6 +7,7 @@ import {guides,useServiceDraft,ServiceHeader,type Key} from './service-settings'
 import {useEffect,useState} from 'react'
 import {t,language} from './language'
 import './live-services.css'
+import './service-workbench.css'
 
 type Room={Mode:string;Kind?:'session';Tag?:string;Public?:boolean;Joinable?:boolean;Reserved?:number;Version:number;Started:boolean;Players:number;Capacity:number}
 type Policy={version:number;wasm:boolean;relay:boolean;capacity:number;player_create:boolean;can_save:boolean}
@@ -66,53 +67,26 @@ function RuntimeProbe({game,build}:{game:string;build:Release}){
     {message&&<p role="status">{message}</p>}
   </div>
 }
-function Registration({service,services:s,probeGame}:{service:Key;services:Usage['Services'];probeGame?:string}){
-  if(service==='awards')return null
+function Registration({services:s,probeGame}:{services:Usage['Services'];probeGame?:string}){
   return <>
-    <h3>RPC · {t('Build readiness','Готовність збірок')}</h3>
+    <div className="svc-rpc-heading"><h3>RPC</h3><span>{t('- Build readiness and call checks.','- Готовність збірок і перевірка виклику.')}</span></div>
     {s.releases===undefined?<p>{t('Registration details unavailable.','Немає даних про реєстрацію.')}</p>:
-      !s.releases?.length?<p>{t('No service versions found. Upload a build with a policy or register a module in Development.','Версій із сервісами немає. Завантажте збірку з політикою або зареєструйте модуль у Development.')}</p>:
+      !s.releases?.length?<p>{t('No service builds yet. Upload a signed build or register a Development module.',
+        'Ще немає збірок із сервісами. Завантаж підписану збірку або зареєструй модуль у Development.')}</p>:
       s.releases.map(v=>{
-        const stage=v.stage==='development'?'Development':v.stage==='production'?'Production':t('Unregistered','Не зареєстровано')
-        const status=v.registered?t('Registered','Зареєстровано'):t('Not registered','Не зареєстровано')
-        const details:string[]=[]
-        if(!v.registered){
-          if(v.wasm&&!v.wasm_registered)details.push(t('WASM module missing.','Немає модуля WASM.'))
-          details.push(v.published?t('Check the signed build policy and Store sync.','Перевірте політику підписаної збірки та синхронізацію Store.'):
-            t('Check registration in Development before publishing.','Перевірте реєстрацію в Development перед публікацією.'))
-        }else if(service==='runtime'){
-          details.push(v.wasm_registered?t('WASM registered','WASM зареєстровано'):
-            v.wasm?t('WASM missing. Check module registration.','WASM відсутній. Перевірте реєстрацію модуля.'):
-            t('No WASM requested. Set server in game.json.','WASM не передбачено. Вкажіть server у game.json.'))
-          if(v.wasm_registered){
-            details.push(v.rpc==null?t('RPC unknown','RPC не перевірено'):
-              v.rpc?t('arc_rpc exported','arc_rpc експортовано'):t('Add the arc_rpc export.','Додайте експорт arc_rpc.'))
-            if(v.kind!=='sessions')details.push(t('RPC requires a Sessions policy.','Для RPC потрібна політика сесій.'))
-          }
-        }else{
-          details.push(v.kind==='sessions'?t('Sessions','Сесії'):t('No Sessions policy','Немає політики сесій'))
-          if(v.relay)details.push('Relay')
-          if(v.wasm)details.push(v.wasm_registered?'WASM':t('Check WASM registration','Перевірте реєстрацію WASM'))
-          if(v.capacity)details.push(t('Seats','Місць')+': '+v.capacity)
-          if(v.kind!=='unconfigured')details.push(v.player_create?t('Player hosting','Створюють гравці'):t('Owner hosting','Створює власник'))
-        }
-        const rpcReady=v.kind==='sessions'&&v.wasm_registered&&v.registered&&v.rpc===true
-        const matchReady=service==='matches'&&v.registered
-        const label=stage+(v.stage==='unregistered'?'':v.published?'':' · '+status)
-        return <div key={v.version} className="svc-line svc-version svc-build-row">
-          <div className="svc-build-name"><strong>v{version(v.version)}{v.published?' · Store':''}</strong>
-            <span>{label}</span></div>
-          {service==='runtime'&&<div className="svc-build-badges">
-            <span data-ready={v.wasm_registered||undefined}>{v.wasm_registered?t('WASM registered','WASM зареєстровано'):
-              v.wasm?t('WASM missing','WASM відсутній'):t('No WASM','Без WASM')}</span>
-            <span data-ready={rpcReady||undefined}>{rpcReady?t('RPC export verified','Експорт RPC перевірено'):
-              v.wasm_registered&&v.kind==='sessions'&&v.rpc==null?t('RPC unknown','RPC не перевірено'):
-              t('RPC not ready','RPC не готовий')}</span>
-          </div>}
-          {service==='matches'&&<span className="svc-build-state" data-ready={matchReady||undefined}>{status}</span>}
-          {!!details.length&&<small>{details.join(' · ')}</small>}
-          {probeGame&&v.stage==='development'&&rpcReady&&v.development_build_sha512&&
-            <RuntimeProbe key={v.development_build_sha512} game={probeGame} build={v}/>}
+        const ready=v.registered&&v.kind==='sessions'&&v.wasm_registered&&v.rpc===true
+        const canProbe=v.stage==='development'&&ready&&v.development_build_sha512
+        const state=ready?t('arc_rpc verified','arc_rpc перевірено'):
+          !v.registered?t('Not registered','Не зареєстровано'):v.wasm_registered&&v.rpc==null?t('RPC unknown','RPC не перевірено'):t('RPC not ready','RPC не готовий')
+        const note=!v.registered?(v.wasm&&!v.wasm_registered?t('WASM module missing.','Немає модуля WASM.'):t('Check build registration.','Перевір реєстрацію збірки.')):
+          !v.wasm?t('No WASM requested in game.json.','У game.json не вказано WASM.') :
+          !v.wasm_registered?t('WASM module missing.','Немає модуля WASM.'):
+          v.kind!=='sessions'?t('RPC requires a Sessions policy.','Для RPC потрібна політика сесій.'):
+          v.rpc===false?t('Add the arc_rpc export.','Додай експорт arc_rpc.'):t('WASM module registered','Модуль WASM зареєстровано')
+        return <div key={v.version} className="svc-rpc-row svc-version">
+          <div><strong>v{version(v.version)}{v.published?' · Store':v.stage==='development'?' · Development':v.stage==='production'?' · Production':''}</strong><small>{note}</small></div>
+          <span className="svc-state" data-state={ready?'ready':undefined}>{state}</span>
+          {probeGame&&canProbe&&<RuntimeProbe key={v.development_build_sha512} game={probeGame} build={v}/>}
         </div>
       })}
     {s.releases===undefined&&s.versions?.map(v=><div key={v.version} className="svc-line"><strong>v{version(v.version)}</strong>
@@ -196,19 +170,17 @@ function runtimeReason(code:string){
   return details[code]??details.execution
 }
 function RuntimeErrors({errors}:{errors:Usage['Errors']}){
-  return <section className="svc-section">
-
-    <small className="svc-muted">{t('Since the server last restarted.','Від останнього перезапуску сервера.')}</small>
+  return <div className="svc-errors">
     {errors?.length?<ul className="svc-session-list">{errors.map((e,i)=><li className="svc-incident" key={i}>
-      <strong>{runtimeReason(e.Reason??'execution')}</strong>
-      <small>v{version(e.Version)} · {e.Kind==='rpc'?'RPC':t('Session WASM','WASM сесії')}</small>
-      <When at={e.At}/>
-    </li>)}</ul>:<p className="svc-muted">{t('No errors recorded.','Помилок не зафіксовано.')}</p>}
-  </section>
+      <span><span className="svc-state">{e.Kind==='rpc'?'RPC':t('Session WASM','WASM сесії')}</span> <span>{runtimeReason(e.Reason??'execution')}</span></span>
+      <small>v{version(e.Version)} · <time dateTime={e.At} title={e.At}>{e.At.slice(11,16)} UTC</time></small>
+    </li>)}</ul>:<p className="svc-muted">{t('No errors since the server restarted.','Від перезапуску сервера помилок не зафіксовано.')}</p>}
+  </div>
 }
 
 export function Services({nick,game,owner}:{nick:string;game:string;owner:boolean}){
   const [period,selectMonth]=useState(month)
+  const [sdkPage,showSdk]=useState('')
   const [runtimeTab,setRuntimeTab]=useState<'servers'|'templates'|'diagnostics'>('servers')
   const [revision,reflectRefresh]=useState(0)
   const [page,select]=useState(location.hash.slice(1))
@@ -223,6 +195,8 @@ export function Services({nick,game,owner}:{nick:string;game:string;owner:boolea
   const active=tabs.find(id=>id===page)||'matches'
   // Runtime state only: never mix Cloud Data, platform backups or game records.
   const shared=collections.filter(c=>['shared','session'].includes(c.kind))
+  const emptyDiagnostics=!!u&&!!s&&s.releases!==undefined&&!s.releases?.length&&!s.versions?.length&&!shared.length&&
+    !rooms.length&&!u.Errors?.length&&[u.Calls,u.ComputeSeconds,u.Minutes,u.AvgCCU,u.Peak,u.Ingress,u.Egress].every(n=>n===0)
   const collectionLabel=(kind:string)=>kind==='shared'?t('Shared RPC','Спільні дані RPC'):
     t('Session state','Стан сесії')
   useEffect(()=>{
@@ -230,9 +204,12 @@ export function Services({nick,game,owner}:{nick:string;game:string;owner:boolea
     window.addEventListener('hashchange',change)
     return ()=>window.removeEventListener('hashchange',change)
   },[])
-  return <div className="dev-panel services">
+  const live=!cloud&&(active==='matches'||active==='runtime')
+  return <div className={'dev-panel services'+(live?' svc-workbench':'')}>
     <header className="dev-heading"><h2>{t('Services','Сервіси')}</h2>
       {u&&<small className="env">{u.Environment}</small>}
+      {live&&<button type="button" className="svc-sdk-toggle" aria-controls="service-sdk-settings" aria-expanded={sdkPage===active}
+        onClick={()=>showSdk(sdkPage===active?'':active)} title={t('SDK settings and integration','Налаштування SDK та інтеграція')}>SDK</button>}
     </header>
     <div className="svc-layout">
       <nav aria-label={t('Game services','Сервіси гри')}>{tabs.map(id=>
@@ -243,14 +220,17 @@ export function Services({nick,game,owner}:{nick:string;game:string;owner:boolea
       {cloud?<CloudData key={game+':'+page} storage={storage} game={game} environment={u?.Environment} failed={failed} retry={retry}/>:active==='awards'&&owner?<DeveloperAchievements key={game} game={game} settings={settings} unlocks={s?.achievements} refreshUsage={retry}/>:<div className="svc-data">
       <header className="svc-live-header">
         <div><h3>{guides[active][0]}</h3>
-        <span>{' - '}{active==='matches'?t('Group players into matches.','Збирай гравців у матчі.'):
-          t('Manage your game servers.','Керуй серверами гри.')}</span></div>
+        <span>{' - '}{active==='matches'?t('Group players into a match.','Збирає гравців у матч.'):
+          active==='runtime'?t('Run your game servers.','Запускає ігрові сервери.'):t('Manage player achievements.','Керуй досягненнями гравців.')}</span></div>
         <button className="dev-secondary svc-live-refresh" type="button" disabled={loading} onClick={refresh}
-          aria-label={t('Refresh','Оновити')}><span aria-hidden="true" data-spin={loading||undefined}>⟳</span> {t('Refresh','Оновити')}</button>
+          title={last?t('Last updated','Оновлено')+' · '+last.at:undefined} aria-busy={loading} aria-label={t('Refresh','Оновити')}><span aria-hidden="true" data-spin={loading||undefined}>↻</span> {t('Refresh','Оновити')}</button>
       </header>
-      {last&&<small className="svc-time svc-muted">{t('Last updated','Оновлено')} · <When at={last.at}/></small>}
+      {last&&<small className="svc-time svc-muted" hidden={live}>{t('Last updated','Оновлено')} · <When at={last.at}/></small>}
       {failed&&<p role="alert">{t('Could not update live data. Try Refresh.','Не вдалося оновити дані. Спробуйте «Оновити».')}</p>}
-      {loading&&<p className="svc-muted" role="status">{t('Updating service data…','Оновлюємо дані сервісу…')}</p>}
+      {loading&&!last&&<p className="svc-muted" role="status">{t('Updating service data…','Оновлюємо дані сервісу…')}</p>}
+      {live?<div id="service-sdk-settings" className="svc-sdk" hidden={sdkPage!==active}>
+        {sdkPage===active&&<ServiceHeader game={game} owner={owner} id={active} state={settings}/>}
+      </div>:<ServiceHeader game={game} owner={owner} id={active} state={settings}/>}
       {s&&active==='matches'&&(owner?<MatchQueue owner={owner} key={game} game={game} versions={(s.releases||[]).filter(v=>v.registered&&v.kind==='sessions')} queues={s.queues||[]} refresh={retry}/>:<p className="svc-muted">{t('Only the project owner can manage queues.','Керувати чергою може лише власник проєкту.')}</p>)}
       {active==='runtime'&&<>
         {owner&&<nav className="svc-runtime-tabs" aria-label={t('Runtime views','Розділи Runtime')}>
@@ -259,37 +239,34 @@ export function Services({nick,game,owner}:{nick:string;game:string;owner:boolea
         </nav>}
         {owner&&s&&runtimeView!=='diagnostics'&&<RuntimeInstances key={game} game={game} releases={s.releases||[]} view={runtimeView} selectView={setRuntimeTab} revision={revision}/>}
         {runtimeView==='diagnostics'&&s&&u&&<>
-          <section className="svc-section svc-usage">
-            <div className="svc-toolbar"><h3>{t('WASM execution','Виконання WASM')}</h3>
+          <div className="svc-toolbar svc-period"><strong>{t('Diagnostics','Діагностика')}</strong>
               <label className="svc-month">{t('Usage month (UTC)','Місяць обліку (UTC)')} <input type="month" min="2000-01" max={month()} value={period}
                 onChange={e=>{if(e.target.value&&e.target.validity.valid)selectMonth(e.target.value)}}/></label></div>
-            {!s.releases?.length&&!u.Calls&&!rooms.length&&<p className="svc-muted">{t('Usage appears after a registered build runs a session or calls RPC.','Дані з’являться, коли зареєстрована збірка запустить сесію або викличе RPC.')}</p>}
-            {last?.period===period&&<Stats rows={[[t('WASM calls','Виклики WASM'),u.Calls],[t('CPU seconds','Секунди CPU'),u.ComputeSeconds]]}/>}
-            <small className="svc-muted">{t('Session callbacks and RPC combined for the selected month.','Виклики сесій і RPC разом за вибраний місяць.')}</small>
+          {emptyDiagnostics?<div className="svc-section svc-empty"><h3>{t('No data yet','Поки немає даних')}</h3>
+            <p>{t('Metrics appear when a build runs a session or calls RPC.','Метрики з’являться після запуску сесії або першого виклику RPC.')}</p>
+          </div>:<><section className="svc-section svc-usage"><h3>{t('WASM execution','Виконання WASM')}</h3>
+            {last?.period===period&&<Stats rows={[[t('WASM calls','Виклики WASM'),u.Calls],[t('CPU time','Час CPU'),num(u.ComputeSeconds)+' '+t('s','с')]]}/>}
+            <small className="svc-muted">{t('Monthly total of WASM session callbacks and RPC calls. It does not measure the queue.','Загалом за місяць: виклики WASM-сесій та RPC разом. Це не метрики черги.')}</small>
           </section>
           <section className="svc-section svc-readiness">
-            <Registration service={active} services={s} probeGame={owner&&u.Environment==='Development'?game:undefined}/>
+            <Registration services={s} probeGame={owner&&u.Environment==='Development'?game:undefined}/>
             <small className="svc-muted">{u.Environment==='Production'?t('Production is read-only here. Run RPC probes in Development.','У Production тут лише перегляд. Пробний виклик RPC доступний у Development.'):t('Probe a registered Development build with a verified RPC export.','Пробний виклик доступний для зареєстрованої Development-збірки з перевіреним експортом.')}</small>
-            {owner&&<div className="svc-test"><a href="?view=builds#service-test-builds">{t('Open builds','Відкрити збірки')}</a></div>}
+            {owner&&!s.releases?.length&&<div className="svc-test"><a href="?view=builds#service-test-builds">{t('Open builds','Відкрити збірки')}</a></div>}
           </section>
-          <details className="dev-help"><summary>{t('Recent errors','Останні помилки')}{u.Errors?.length?' · '+u.Errors.length:''}</summary><RuntimeErrors errors={u.Errors}/></details>
-          <details className="dev-help"><summary>{t('Server state','Стан сервера')}</summary>
-            {!shared.length&&<p className="svc-muted">{t('No runtime state recorded.','Немає записів стану Runtime.')}</p>}
-            {shared.map(c=><div className="svc-line" key={c.kind+':'+c.collection}><strong>{collectionLabel(c.kind)}</strong>
-              <span>{t('Records','Записів')} {num(c.records)}</span><b>{size(c.bytes)}</b></div>)}
-          </details>
-          <details className="dev-help"><summary>{t('Active sessions and network traffic','Активні сесії та мережевий трафік')}</summary>
+          <details className="dev-help svc-disclosure" key={game+period} open={!!u.Errors?.length}><summary>{t('Recent errors','Останні помилки виконання')}</summary><RuntimeErrors errors={u.Errors}/></details>
+          <details className="dev-help svc-disclosure"><summary>{t('Active sessions and network traffic','Сесії та мережа')}</summary>
             <MatchSessions rows={rooms}/>
             <h4>{t('Network usage','Мережеве споживання')} · {period} UTC</h4>
             {last?.period===period&&<Stats rows={[[t('Player minutes','Гравець-хвилини'),u.Minutes],[t('Average CCU','Середній CCU'),u.AvgCCU],
               [t('Peak CCU','Піковий CCU'),u.Peak],[t('Inbound','Вхідний'),size(u.Ingress)],[t('Outbound','Вихідний'),size(u.Egress)]]}/>}
           </details>
+          <details className="dev-help svc-disclosure"><summary>{t('Server state','Стан сервера')}</summary>
+            {!shared.length&&<p className="svc-muted">{t('No runtime state recorded.','Немає записів стану Runtime.')}</p>}
+            {shared.map(c=><div className="svc-line" key={c.kind+':'+c.collection}><strong>{collectionLabel(c.kind)}</strong>
+              <span>{t('Records','Записів')} {num(c.records)}</span><b>{size(c.bytes)}</b></div>)}
+          </details></>}
         </>}
       </>}
-      {active==='awards'?<ServiceHeader game={game} owner={owner} id={active} state={settings}/>:
-        <details key={active} className="dev-help svc-sdk"><summary>{t('SDK settings and integration','Налаштування SDK та інтеграція')}</summary>
-          <ServiceHeader game={game} owner={owner} id={active} state={settings}/>
-        </details>}
       {active==='awards'&&s&&<Stats rows={[[t('Unlocks · all time','Відкриті досягнення · за весь час'),s.achievements]]}/>}
 
       </div>}

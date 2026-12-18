@@ -103,6 +103,9 @@ def route(r):
                         dict(Kind='session',Mode='relay',Version=0x10001,Started=False,Players=1,Reserved=1,Capacity=2,Public=False,Joinable=False),
                         dict(Kind='world',Mode='wasm',Version=0x10000,Started=True,Players=3,Capacity=0)],
                     Errors=[dict(Kind='rpc',Reason='timeout',Version=0x10001,At='2026-12-16T18:10:00Z')],Services=services)
+        if mode['usage']=='empty':
+            data.update(Minutes=0,AvgCCU=0,Peak=0,Ingress=0,Egress=0,Calls=0,ComputeSeconds=0,Rooms=[],Errors=[])
+            services.update(releases=[],versions=[],collections=[],queues=[])
         if mode['usage']=='hold':
             held.append((r, data))
             return
@@ -130,10 +133,9 @@ with sync_playwright() as pw:
         expect(link).to_have_attribute("aria-current","page")
         sdk()
     def sdk():
-        details=svc.locator('.svc-sdk')
-        details.wait_for(state='attached')
-        if not details.evaluate('(d)=>d.open'):
-            details.locator(':scope > summary').click()
+        toggle=svc.locator('.svc-sdk-toggle')
+        if toggle.get_attribute('aria-expanded')!='true':
+            toggle.click()
     def section(name):
         svc.locator('.svc-runtime-tabs').get_by_role('button',name=name,exact=True).click()
     sdk()
@@ -190,11 +192,12 @@ with sync_playwright() as pw:
     servers.get_by_role('button',name='Start server').click()
     servers.get_by_role('textbox',name='Instance key').fill('β/zone-2')
     servers.get_by_role('button',name='Start server').click()
-    expect(servers.get_by_text('β/zone-2',exact=True)).to_be_visible()
-    expect(servers.get_by_role('button',name='Stop',exact=True)).to_have_count(0)
-    servers.get_by_role('button',name='β/zone-2',exact=False).click()
+    row=servers.locator('.svc-instance-row').filter(has_text='β/zone-2')
+    expect(row).to_have_attribute('aria-pressed','true')
     expect(servers.get_by_role('region',name='Selected server')).to_contain_text('2 ms CPU')
-    expect(servers.get_by_text('Started ·',exact=False)).to_be_visible()
+    expect(servers.locator('.svc-server-events')).to_have_count(0)
+    servers.get_by_role('button',name='Events',exact=True).click()
+    expect(servers.locator('.svc-server-events')).to_contain_text('Started')
     servers.get_by_role('button',name='Stop',exact=True).click()
     expect(servers).to_contain_text('Stopped')
     assert [a['action'] for a in runtime_calls]==['configure','start','events','stop','events']
@@ -270,7 +273,7 @@ with sync_playwright() as pw:
     expect(svc.locator('.svc-version').first).to_contain_text('RPC unknown')
     expect(svc.locator('.svc-version').nth(1)).to_contain_text('RPC requires a Sessions policy')
     expect(svc.locator('.svc-version').last).to_contain_text('WASM module missing')
-    svc.locator('details > summary').filter(has_text='Recent errors').click()
+    expect(svc.get_by_text('Recent errors',exact=True).locator('..')).to_have_attribute('open','')
     expect(svc.get_by_text('Execution timed out',exact=True)).to_be_visible()
     expect(svc.locator('.svc-usage')).to_contain_text('WASM calls')
     expect(svc.locator('.svc-usage')).not_to_contain_text('Inbound')
@@ -344,6 +347,40 @@ with sync_playwright() as pw:
     submit.click()
     expect(settings.get_by_role('status')).to_contain_text('Saved')
     assert writes[-1]==dict(revision=31,services=dict(matches=True))
+    # Real wire-up is not a visual test: guard the layout that used to pass these
+    # interactions even though the row buttons only filled one third of the table.
+    sdk_button=svc.locator('.svc-sdk-toggle')
+    if sdk_button.get_attribute('aria-expanded')=='true':
+        sdk_button.click()
+    svc.locator('a[href="#runtime"]').click()
+    section('Servers')
+    for width in (320,390,1280):
+        p.set_viewport_size(dict(width=width,height=920))
+        header_box=svc.locator('.svc-cols').bounding_box()
+        row_box=svc.locator('.svc-instance-row').first.bounding_box()
+        assert header_box and row_box and abs(header_box['width']-row_box['width'])<2,(width,header_box,row_box)
+        headings=svc.locator('.svc-cols > span')
+        cells=svc.locator('.svc-instance-row').first.locator(':scope > *')
+        for col in range(4):
+            assert abs(headings.nth(col).bounding_box()['x']-cells.nth(col).bounding_box()['x'])<2,(width,col)
+        assert svc.locator('.svc-live-refresh').bounding_box()['height']<=38
+        assert p.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    # A fresh project offers a real build/template path, never simulated metrics.
+    mode['usage']='empty'
+    runtime_templates.clear()
+    runtime_servers.clear()
+    p.goto(url+'#matches')
+    refresh.click()
+    expect(svc.get_by_role('heading',name='No eligible builds')).to_be_visible()
+    svc.locator('a[href="#runtime"]').click()
+    section('Servers')
+    expect(svc.get_by_role('heading',name='No servers')).to_be_visible()
+    svc.get_by_role('button',name='Open templates').click()
+    expect(svc.get_by_role('heading',name='No eligible WASM builds')).to_be_visible()
+    section('Diagnostics')
+    expect(svc.get_by_role('heading',name='No data yet')).to_be_visible()
+    expect(svc.locator('.svc-stats')).to_have_count(0)
+    expect(svc.locator('input[type=month]')).to_be_visible()
     assert not errors,errors
     browser.close()
     print('ok  Runtime and Matchmaking: independent drafts, live sessions, scoped usage, readiness and EN/UK mobile/desktop')

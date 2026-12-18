@@ -14,7 +14,7 @@ export function MatchQueue({game,versions,queues,refresh,owner}:{owner:boolean;g
       <p>{t('Register a signed Sessions build with at least two seats and Relay or a registered WASM module.','Зареєструй підписану збірку Sessions принаймні на двох гравців із Relay або зареєстрованим WASM-модулем.')}</p>
       {owner&&<a href="?view=builds#service-test-builds">{t('Open builds','Відкрити збірки')}</a>}</section>:<>
       <label className="svc-queue-build">{t('Build','Збірка')} <select value={v.version} onChange={e=>pick(Number(e.currentTarget.value))}>
-        {eligible.map(v=><option key={v.version} value={v.version}>v{formatGameVersion(v.version)}{v.published?' · Store':v.stage==='development'?' · Development':''}</option>)}
+        {eligible.map(v=><option key={v.version} value={v.version}>{formatGameVersion(v.version)}{v.published?' · Store':v.stage==='development'?' · Development':''}</option>)}
       </select></label>
       <QueueForm key={v.version} game={game} v={v} q={q} refresh={refresh} owner={owner}/>
     </>}
@@ -44,19 +44,19 @@ function QueueForm({game,v,q,refresh,owner}:{owner:boolean;game:string;v:Version
       done(true);refresh()
     }catch{warn(true)}finally{saving(false)}
   }}>
-    <div className="svc-toolbar"><h3>{t('Automatic matchmaking','Автоматичний підбір')}</h3>
-      {owner?<label className="svc-accept">{t('Accept new searches','Приймати нові запити на підбір')} <input role="switch" type="checkbox" checked={enabled} disabled={busy} onChange={e=>{setEdits({...edits,enabled:e.currentTarget.checked});done(false)}}/></label>:
+    <div className="svc-toolbar"><h3>{t('Automatic matchmaking','Автоматична черга')}</h3>
+      {owner?<label className="svc-accept">{t('Accept new searches','Приймати гравців')} <input role="switch" type="checkbox" checked={enabled} disabled={busy} onChange={e=>{setEdits({...edits,enabled:e.currentTarget.checked});done(false)}}/></label>:
         <span>{enabled?t('Accepting searches','Пошук увімкнено'):t('Queue disabled','Чергу вимкнено')}</span>}
     </div>
     {q?<div className="svc-inline-summary svc-queue-stats">
-      <span><b>{q.waiting}</b> {t('waiting','чекають')}</span>
+      <span><b>{q.waiting}</b> {t('waiting','у черзі')}</span>
       <span><b>{q.matched_count}</b> {t('rosters assembled','складів зібрано')}</span>
-      <span><b>{q.average_wait_ms==null?'—':(q.average_wait_ms/1000).toLocaleString(language,{maximumFractionDigits:1})+' '+t('s','с')}</b> {t('average wait to assignment','середнє очікування до призначення')}</span>
+      <span><b>{q.average_wait_ms==null?'—':(q.average_wait_ms/1000).toLocaleString(language,{maximumFractionDigits:1})+' '+t('s','с')}</b> {t('average wait to assignment','середнє очікування')}</span>
     </div>:<p className="svc-muted">{t('No queue configured for this build yet.','Для цієї збірки чергу ще не налаштовано.')}</p>}
     {owner&&<fieldset disabled={busy}>
       <label>{t('Players per match','Гравців у матчі')} <input type="number" min="2" max={v.capacity} required value={seats||''} onChange={e=>{setEdits({...edits,seats:Number(e.currentTarget.value)});done(false)}}/></label>
-      <button type="submit" className="svc-queue-save" data-saved={saved||undefined} disabled={saved||!dirty||(!q&&!enabled)}>{saved?t('Saved','Збережено'):t('Save queue','Зберегти чергу')}</button>
-      <details className="svc-queue-more"><summary>{t('More','Додатково')}</summary><label>{t('Transport','Транспорт')} <select value={transport} onChange={e=>{setEdits({...edits,transport:e.currentTarget.value as QueueView['transport']});done(false)}}>
+      <button type="submit" className="svc-queue-save" data-saved={saved||undefined} disabled={saved||!dirty||(!q&&!enabled)}>{saved?t('Saved','Збережено'):t('Save queue','Зберегти')}</button>
+      <details className="svc-queue-more"><summary>{t('More','Додатково')}</summary><label>{t('Transport','Режим сесії')} <select value={transport} onChange={e=>{setEdits({...edits,transport:e.currentTarget.value as QueueView['transport']});done(false)}}>
         {v.wasm&&v.wasm_registered&&<option value="wasm">WASM</option>}
         {v.relay&&<option value="relay">UDP Relay</option>}
       </select></label></details>

@@ -1,5 +1,5 @@
 import {useEffect,useState} from 'react'
-import {t} from './language'
+import {t,language} from './language'
 import {formatGameVersion} from './game-version'
 
 type Spec={template:string;version:number;seats:number;limit:number;allowPlayers:boolean;autostart:boolean;alwaysOn:boolean;idleSeconds:number}
@@ -24,6 +24,7 @@ export function RuntimeInstances({game,releases,view,selectView,revision}:{game:
   const [target,pick]=useState('')
   const [key,name]=useState('')
   const [opened,open]=useState<number>()
+  const [eventId,showEvents]=useState<number>()
   const [events,setEvents]=useState<LifecycleEvent[]>()
   const [eventFailed,failEvents]=useState(false)
   const [starting,showStart]=useState(false)
@@ -52,15 +53,18 @@ export function RuntimeInstances({game,releases,view,selectView,revision}:{game:
     const timer=setInterval(()=>{if(!document.hidden)void read()},5000)
     return()=>{abort.abort();clearInterval(timer)}
   },[endpoint,refresh,revision])
+  const rows=data?.instances.filter(i=>!filter||i.template===filter)??[]
+  const selected=rows.find(i=>i.id===opened)||rows[0]
+  const visibleEvents=selected&&selected.id===eventId&&view==='servers'?eventId:undefined
   useEffect(()=>{
-    if(opened===undefined||view!=='servers')return
+    if(visibleEvents===undefined)return
     const abort=new AbortController()
     setEvents(undefined);failEvents(false)
-    send({action:'events',id:opened},abort.signal).then(result=>{
+    send({action:'events',id:visibleEvents},abort.signal).then(result=>{
       if(!abort.signal.aborted)setEvents(result.events)
     }).catch(()=>{if(!abort.signal.aborted)failEvents(true)})
     return()=>abort.abort()
-  },[endpoint,opened,refresh,revision,view])
+  },[endpoint,visibleEvents,refresh,revision])
   async function change(input:object){
     lock(true);warn('')
     try{await send(input);tick(i=>i+1);return true}
@@ -68,27 +72,31 @@ export function RuntimeInstances({game,releases,view,selectView,revision}:{game:
     finally{lock(false)}
   }
   const selectedTemplate=data?.templates.find(spec=>spec.template===target)||data?.templates[0]
-  const selected=data?.instances.find(i=>i.id===opened)
-  const rows=data?.instances.filter(i=>!filter||i.template===filter)??[]
   const title=view==='templates'?t('Templates','Шаблони'):t('Servers','Сервери')
-  return <section className="svc-section svc-runtime-servers" aria-label={title}>
-    <div className="svc-toolbar"><h3>{title}{data?' · '+(view==='templates'?data.templates.length:data.instances.length):''}</h3>
-      {view==='templates'&&data&&available.length>0&&<button type="button" className="dev-secondary" disabled={busy} onClick={()=>{
+  const count=data?.instances.length??0
+  const unit=new Intl.PluralRules(language).select(count)
+  const serverCount=count+' '+t(unit==='one'?'server':'servers',unit==='one'?'сервер':unit==='few'?'сервери':'серверів')
+  return <section className="svc-runtime-servers" aria-label={title}>
+    <div className="svc-toolbar svc-server-tools">{view==='servers'?<small>{data?serverCount:title}</small>:<h3>{t('Launch templates','Шаблони запуску')}</h3>}
+      {view==='templates'&&data&&available.length>0&&<button type="button" className="svc-primary" disabled={busy} onClick={()=>{
         showCreate(true);edit({template:'',version:available[0].version,seats:available[0].capacity,limit:2,allowPlayers:false,autostart:false,alwaysOn:false,idleSeconds:120})
       }}>{t('New template','Новий шаблон')}</button>}
-      {view==='servers'&&data&&selectedTemplate&&!starting&&<button type="button" disabled={busy||!data.workerReady} onClick={()=>showStart(true)}>{t('Start server','Запустити сервер')}</button>}
+      {view==='servers'&&data&&selectedTemplate&&!starting&&<button type="button" className="svc-primary" disabled={busy||!data.workerReady} onClick={()=>showStart(true)}>{t('Start server','Запустити сервер')}</button>}
     </div>
     {!data&&!readError&&<p role="status">{t('Loading servers…','Завантажуємо сервери…')}</p>}
     {readError&&<p role="alert">{t('Could not refresh servers.','Не вдалося оновити сервери.')}</p>}
     {error&&<p role="alert">{error}</p>}
     {data&&!data.workerReady&&<p role="status">{t('Runtime worker unavailable. Settings are saved; servers cannot start yet.','Вузол Runtime недоступний. Налаштування збережені, але сервери поки не запустяться.')}</p>}
-    {view==='templates'&&data&&!available.length&&<p className="svc-muted">{t('Register a WASM Sessions build to create a template.','Зареєструй збірку WASM із Sessions, щоб створити шаблон.')} <a href="?view=builds#service-test-builds">{t('Open builds','Відкрити збірки')}</a></p>}
+    {view==='templates'&&data&&!available.length&&<div className="svc-section svc-empty">
+      <h3>{t('No eligible WASM builds','Немає WASM-збірок')}</h3>
+      <p>{t('Register a WASM Sessions build to create a template.','Зареєструй збірку WASM із Sessions, щоб створити шаблон.')}</p>
+      <a href="?view=builds#service-test-builds">{t('Open builds','Відкрити збірки')}</a></div>}
     {view==='templates'&&data&&available.length>0&&!data.templates.length&&!editing&&<p className="svc-muted">{t('Create a template to choose a build, capacity and startup policy.','Створи шаблон і задай збірку, місткість та умови запуску.')}</p>}
-    {view==='templates'&&data&&data.templates.length>0&&<div className="svc-inline-summary">
-      {data.templates.map(spec=><button type="button" className="dev-secondary" key={spec.template} disabled={busy} onClick={()=>{showCreate(false);edit(spec)}}>
-        <strong>{spec.template}</strong> · v{formatGameVersion(spec.version)} · {spec.seats} {t('seats','місць')} · {t('limit','ліміт')} {spec.limit}
-      </button>)}
-    </div>}
+    {view==='templates'&&data&&data.templates.map(spec=><div key={spec.template} className="svc-template-card">
+      <div className="svc-toolbar"><strong>{spec.template}</strong><button type="button" disabled={busy} onClick={()=>{showCreate(false);edit(spec)}}>
+        {t('Settings','Налаштування')}</button></div>
+      <small>WASM · v{formatGameVersion(spec.version)} · {t('Seats','Місць')}: {spec.seats} · {t('Instance limit','Ліміт інстансів')}: {spec.limit}</small>
+    </div>)}
     {view==='templates'&&editing&&<form className="svc-policy" onSubmit={async e=>{e.preventDefault();if(await change({action:'configure',spec:editing}))edit(null)}}>
       <fieldset disabled={busy}>
         <label>{t('Template','Шаблон')} <input value={editing.template} maxLength={24} pattern="[A-Za-z0-9_\-]+" required readOnly={!create}
@@ -123,28 +131,38 @@ export function RuntimeInstances({game,releases,view,selectView,revision}:{game:
       </fieldset>
     </form>}
     {view==='servers'&&data&&<>
-      {data.templates.length>1&&<label>{t('Filter by template','Фільтр за шаблоном')} <select value={filter} onChange={e=>{filterBy(e.currentTarget.value);open(undefined)}}>
+      {data.templates.length>1&&<label>{t('Filter by template','Фільтр за шаблоном')} <select value={filter} onChange={e=>{filterBy(e.currentTarget.value);open(undefined);showEvents(undefined)}}>
         <option value="">{t('All templates','Усі шаблони')}</option>{data.templates.map(s=><option key={s.template}>{s.template}</option>)}</select></label>}
-      {!data.templates.length?<p className="svc-muted">{t('A server needs a template.','Для сервера потрібен шаблон.')} <button type="button" className="dev-secondary" onClick={()=>selectView('templates')}>{t('Open templates','Відкрити шаблони')}</button></p>:
-        !rows.length&&<p className="svc-muted">{t('No instances yet. Start one here or let the game request it.','Інстансів ще немає. Запусти тут або з гри.')}</p>}
-      {!!rows.length&&<div><div className="svc-cols" aria-hidden="true"><span>{t('Key','Ключ')}</span><span>{t('Template','Шаблон')}</span><span>{t('State','Стан')}</span><span>{t('Players','Гравці')}</span></div><ul className="svc-instance-list">{rows.map(i=><li key={i.id}>
-        <button className="svc-instance-row" type="button" aria-expanded={opened===i.id} onClick={()=>open(opened===i.id?undefined:i.id)}>
-          <strong>{i.key}</strong><span>{i.template}</span><span>{label(i.state)}</span><span>{i.players}/{i.seats} {t('players','гравців')}</span>
-        </button>
-      </li>)}</ul></div>}
-      {selected&&<section aria-label={t('Selected server','Вибраний сервер')} className="svc-instance-detail">
-        <h4>{selected.key}</h4>
-        <p>{selected.template} · v{formatGameVersion(selected.version)} · #{selected.id}
-          {selected.state==='ready'&&' · '+selected.cpuMillis+' '+t('ms CPU','мс CPU')}</p>
-        <div className="svc-inline-summary">
-          {selected.desired!=='stopped'&&<button type="button" className="dev-secondary" disabled={busy} onClick={()=>void change({action:'stop',id:selected.id})}>{t('Stop','Зупинити')}</button>}
-          <button type="button" className="dev-secondary" disabled={busy||!data.workerReady} onClick={()=>void change({action:'restart',id:selected.id})}>
-            {selected.desired==='stopped'?t('Start','Запустити'):t('Restart','Перезапустити')}</button>
-        </div><h4>{t('Events','Події')}</h4>
-        {eventFailed?<p role="alert">{t('Could not load events. Try Refresh.','Не вдалося завантажити події. Натисни «Оновити».')}</p>:
-          events?.length?<ul>{events.map((event,j)=><li key={j}>{label(event.event)} · <time dateTime={event.at}>{event.at.slice(0,19).replace('T',' ')} UTC</time></li>)}</ul>:
-          <p>{events?t('No events recorded.','Подій немає.'):t('Loading events…','Завантажуємо події…')}</p>}
-      </section>}
+      {!rows.length&&<div className="svc-section svc-empty"><h3>{t('No servers','Немає серверів')}</h3>
+        {!data.templates.length?<><p>{t('Create a template from a registered WASM build first.','Спочатку створи шаблон із зареєстрованою WASM-збіркою.')}</p>
+          <button type="button" onClick={()=>selectView('templates')}>{t('Open templates','До шаблонів')}</button></>:
+          <p>{filter?t('No servers for this template.','Для цього шаблону немає серверів.'):t('Start a server here or let the game request it.','Запусти сервер тут або з гри.')}</p>}
+      </div>}
+      {!!rows.length&&<div className="svc-server-list">
+        <div className="svc-cols" aria-hidden="true"><span>{t('Key','Ключ')}</span><span>{t('Template','Шаблон')}</span><span>{t('State','Стан')}</span><span>{t('Players','Гравці')}</span><span/></div>
+        <ul className="svc-instance-list">{rows.map(i=><li key={i.id}>
+          <button className="svc-instance-row" type="button" aria-pressed={selected?.id===i.id} onClick={()=>{open(i.id);if(eventId!==i.id)showEvents(undefined)}}>
+            <strong>{i.key}</strong><span>{i.template}</span><span><span className="svc-state" data-state={i.state}>{label(i.state)}</span></span>
+            <span aria-label={t('Players','Гравці')+': '+i.players+'/'+i.seats}>{i.players}/{i.seats}</span><span aria-hidden="true">›</span>
+          </button>
+        </li>)}</ul>
+        {selected&&<section aria-label={t('Selected server','Вибраний сервер')} className="svc-instance-detail">
+          <div className="svc-detail-bar"><div className="svc-server-meta"><strong>{selected.key}</strong>
+            <small>ID #{selected.id} · v{formatGameVersion(selected.version)}{selected.state==='ready'&&' · '+selected.cpuMillis+' '+t('ms CPU','мс CPU')}</small></div>
+          <div className="svc-server-actions">
+            {selected.desired!=='stopped'&&<button type="button" disabled={busy} onClick={()=>void change({action:'stop',id:selected.id})}>{t('Stop','Зупинити')}</button>}
+            <button type="button" disabled={busy||!data.workerReady} onClick={()=>void change({action:'restart',id:selected.id})}>
+              {selected.desired==='stopped'?t('Start','Запустити'):t('Restart','Перезапустити')}</button>
+            <button type="button" aria-expanded={visibleEvents!==undefined} onClick={()=>showEvents(visibleEvents===undefined?selected.id:undefined)}>{t('Events','Події')}</button>
+          </div></div>
+          {visibleEvents!==undefined&&<div className="svc-server-events">
+            {eventFailed?<p role="alert">{t('Could not load events. Try Refresh.','Не вдалося завантажити події. Натисни «Оновити».')}</p>:
+            events?.length?<ul>{events.map((event,j)=><li key={j}><time dateTime={event.at}>{event.at.slice(0,19).replace('T',' ')} UTC</time> · {label(event.event)}</li>)}</ul>:
+              <p>{events?t('No events recorded.','Подій немає.'):t('Loading events…','Завантажуємо події…')}</p>}
+          </div>}
+        </section>}
+      </div>}
+      {!!rows.length&&<p className="svc-note">{t('The game chooses the key. World state is stored separately in Cloud Database.','Ключ задає гра. Стан світу зберігається окремо, у Cloud Database.')}</p>}
     </>}
   </section>
 }
