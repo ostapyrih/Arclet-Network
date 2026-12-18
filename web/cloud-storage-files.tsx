@@ -3,10 +3,9 @@ import {ModalFrame} from './modal-frame'
 import {t} from './language'
 
 type FileInfo={key:string;size:number;type:string;schema:number;revision:string}
-type FileCmd={action:'list';key?:string}|{action:'download';key:string}|{action:'upload';key:string;revision:string;schema:number;bytes?:string;document?:string}|{action:'delete';key:string;revision:string;schema:number}
+type FileCmd={action:'list'}|{action:'download';key:string}|{action:'upload';key:string;revision:string;schema:number;bytes:string}|{action:'delete';key:string;revision:string;schema:number}
 const mib=1<<20
 const limit=8*mib
-const maxDocument=64<<10
 const keyShape=/^[A-Za-z0-9_-]{1,48}$/
 const size=(n:number)=>n<1024?n+' B':n<mib?(n/1024).toFixed(1)+' KiB':(n/mib).toFixed(1)+' MiB'
 const failure=(code:string)=>({
@@ -29,7 +28,7 @@ async function toBase64(file:Blob){
 }
 const fromBase64=(raw:string)=>Uint8Array.from(atob(raw),c=>c.charCodeAt(0))
 type Mode={kind:'upload'}|{kind:'edit'|'delete';item:FileInfo}
-export function FileObjects({game,realm,collection,schema,refresh,documents=false}:{game:string;realm:string;collection:string;schema:number;refresh:()=>void;documents?:boolean}){
+export function FileObjects({game,realm,collection,schema,refresh}:{game:string;realm:string;collection:string;schema:number;refresh:()=>void}){
  const [files,setFiles]=useState<FileInfo[]>([])
  const [mode,setMode]=useState<Mode|null>(null)
  const [key,setKey]=useState('')
@@ -38,30 +37,27 @@ export function FileObjects({game,realm,collection,schema,refresh,documents=fals
  const [body,setBody]=useState('')
  const [busy,setBusy]=useState(false)
  const [loading,setLoading]=useState(true)
- const [more,setMore]=useState(false)
  const [error,setError]=useState('')
  const [modalError,setModalError]=useState('')
  const [notice,setNotice]=useState('')
  const abort=useRef(new AbortController())
  const locked=useRef(false)
  async function api(cmd:FileCmd,signal=abort.current.signal){
-  const {document,...fields}=cmd.action==='upload'?cmd:{...cmd,document:undefined}
-  const payload=JSON.stringify({environment:realm,collection,...fields})
   const res=await fetch('/api/v1/developer/cloud-data/'+encodeURIComponent(game),{
    method:'POST',credentials:'same-origin',redirect:'error',signal,
-   headers:{'Content-Type':'application/json',[documents?'Arclet-Console-Documents':'Arclet-Console-Files']:'1'},
-   body:document===undefined?payload:payload.slice(0,-1)+',"document":'+document+'}'
+   headers:{'Content-Type':'application/json','Arclet-Console-Files':'1'},
+   body:JSON.stringify({environment:realm,collection,...cmd})
   })
   const data=await res.json().catch(()=>({}))
   if(!res.ok)throw new Error(failure(data.error))
   return data
  }
- async function list(signal=abort.current.signal,after?:string) {
+ async function list(signal=abort.current.signal) {
   setLoading(true);setError('')
   try{
-   const {files:rows}=await api(after?{action:'list',key:after}:{action:'list'},signal)
+   const {files:rows}=await api({action:'list'},signal)
    if(!Array.isArray(rows)||!rows.every(f=>keyShape.test(f.key)&&typeof f.type==='string'&&Number.isInteger(f.size)&&f.size>0&&f.size<=limit&&f.schema===1&&/^\d+$/.test(f.revision))) throw new Error(failure(''))
-   if(!signal.aborted){setFiles(prev=>after?[...prev,...rows]:rows);setMore(documents&&rows.length===16)}
+   if(!signal.aborted)setFiles(rows)
   }catch(e){if(!signal.aborted)setError(e instanceof Error?e.message:failure(''))}
   finally{if(!signal.aborted)setLoading(false)}
  }
@@ -80,13 +76,13 @@ export function FileObjects({game,realm,collection,schema,refresh,documents=fals
   }finally{locked.current=false;if(!signal.aborted)setBusy(false)}
  }
  function open(m:Mode){
-  setKey('');setReplacement(null);setOriginal(null);setBody(documents&&m.kind==='upload'?'{}':'');setModalError('');setMode(m)
-  if(m.kind!=='edit'||(!documents&&!textType(m.item.type)))return
+  setKey('');setReplacement(null);setOriginal(null);setBody('');setModalError('');setMode(m)
+  if(m.kind!=='edit'||!textType(m.item.type))return
   const item=m.item
   void perform(async()=>{
    const r=await api({action:'download',key:item.key})
    if(r.revision!==item.revision)throw new Error(failure('conflict'))
-   try{const b=documents?r.documentText:new TextDecoder('utf-8',{fatal:true}).decode(fromBase64(r.bytes));if(typeof b!=='string')throw Error();setBody(b);setOriginal(b)}
+   try{const b=new TextDecoder('utf-8',{fatal:true}).decode(fromBase64(r.bytes));setBody(b);setOriginal(b)}
    catch{setOriginal(null)}
   },true)
  }
@@ -94,8 +90,8 @@ export function FileObjects({game,realm,collection,schema,refresh,documents=fals
   await perform(async()=>{
    const r=await api({action:'download',key:item.key})
    if(r.revision!==item.revision)throw new Error(failure('conflict'))
-   const url=URL.createObjectURL(new Blob([documents?r.documentText:fromBase64(r.bytes)],{type:'application/octet-stream'}))
-   const a=document.createElement('a');a.href=url;a.download=item.key+(documents?'.json':suffix(item.type));a.click()
+   const url=URL.createObjectURL(new Blob([fromBase64(r.bytes)],{type:'application/octet-stream'}))
+   const a=document.createElement('a');a.href=url;a.download=item.key+suffix(item.type);a.click()
    setTimeout(()=>URL.revokeObjectURL(url),1000)
   })
  }
@@ -107,15 +103,7 @@ export function FileObjects({game,realm,collection,schema,refresh,documents=fals
   if(!mode)return
   void perform(async()=>{
    if(mode.kind==='delete')await api({action:'delete',key:mode.item.key,schema:mode.item.schema,revision:mode.item.revision})
-   else if(documents){
-    const name=mode.kind==='upload'?key:mode.item.key
-    const raw=body.trim()
-    let parsed:unknown
-    try{parsed=JSON.parse(raw)}catch{throw new Error(t('Enter a JSON object.','Введіть JSON-об’єкт.'))}
-    if(!parsed||typeof parsed!=='object'||Array.isArray(parsed)||new TextEncoder().encode(raw).length>maxDocument||!keyShape.test(name))throw new Error(failure('invalid'))
-    await api({action:'upload',key:name,schema:mode.kind==='upload'?schema:mode.item.schema,
-     revision:mode.kind==='upload'?'0':mode.item.revision,document:raw})
-   }else {
+   else {
     const blob=replacement??(mode.kind==='edit'&&original!==null&&original!==body?new Blob([body]):null)
     const name=mode.kind==='upload'?key:mode.item.key
     if(!blob||blob.size<1||blob.size>limit||!keyShape.test(name))throw new Error(failure('invalid'))
@@ -123,37 +111,36 @@ export function FileObjects({game,realm,collection,schema,refresh,documents=fals
      revision:mode.kind==='upload'?'0':mode.item.revision,bytes:await toBase64(blob)})
    }
    setMode(null)
-   setNotice(documents?(mode.kind==='delete'?t('Document deleted.','Документ видалено.'):t('Document saved.','Документ збережено.')):(mode.kind==='delete'?t('File deleted.','Файл видалено.'):t('File saved.','Файл збережено.')))
+   setNotice(mode.kind==='delete'?t('File deleted.','Файл видалено.'):t('File saved.','Файл збережено.'))
    await list();refresh()
   },true)
  }
  return <div className="cd-fileobjects">
-  <div className="cd-row cd-file-list-title"><small>{documents?t('Documents','Документи'):(loading?t('Files','Файли'):fileCount(files.length))}</small>
-   <button type="button" className="cd-primary" onClick={()=>open({kind:'upload'})} disabled={busy||loading}>{documents?t('New document','Новий документ'):t('Upload','Завантажити')}</button></div>
-  {loading&&<p role="status">{documents?t('Loading documents…','Завантажуємо документи…'):t('Loading files…','Завантажуємо файли…')}</p>}
+  <div className="cd-row cd-file-list-title"><small>{loading?t('Files','Файли'):fileCount(files.length)}</small>
+   <button type="button" className="cd-primary" onClick={()=>open({kind:'upload'})} disabled={busy||loading}>{t('Upload','Завантажити')}</button></div>
+  {loading&&<p role="status">{t('Loading files…','Завантажуємо файли…')}</p>}
   {error&&<div role="alert">{error} <button type="button" className="dev-secondary" disabled={busy||loading} onClick={()=>void list()}>{t('Refresh','Оновити')}</button></div>}
   {notice&&<p role="status">{notice}</p>}
-  {!error&&!loading&&!files.length&&<p>{documents?t('No documents yet. Create the first one.','Документів ще немає. Створіть перший.'):t('No files yet. Upload one to get started.','Файлів ще немає. Завантажте перший.')}</p>}
+  {!error&&!loading&&!files.length&&<p>{t('No files yet. Upload one to get started.','Файлів ще немає. Завантажте перший.')}</p>}
   {files.map(item=><div className="cd-file-entry" key={item.key}><div><strong>{item.key}</strong><small>{size(item.size)} · {item.type} · rev {item.revision}</small></div>
    <div className="cd-file-actions">
     <button type="button" className="dev-secondary" disabled={busy||loading} onClick={()=>void download(item)}>{t('Download','Скачати')}</button>
     <button type="button" className="dev-secondary" disabled={busy||loading} onClick={()=>open({kind:'edit',item})}>{t('Edit','Редагувати')}</button>
     <button type="button" className="dev-secondary cd-danger" disabled={busy||loading} onClick={()=>open({kind:'delete',item})}>{t('Delete','Видалити')}</button>
    </div></div>)}
-  {more&&<button type="button" className="dev-secondary" disabled={busy||loading} onClick={()=>void list(abort.current.signal,files.at(-1)?.key)}>{t('Load more','Показати ще')}</button>}
-  <ModalFrame open={mode!==null} className="cd-filemodal" label={documents?t('Manage document','Керування документом'):t('Manage file','Керування файлом')} blockDismiss={busy} onDismiss={()=>setMode(null)}>
+  <ModalFrame open={mode!==null} className="cd-filemodal" label={t('Manage file','Керування файлом')} blockDismiss={busy} onDismiss={()=>setMode(null)}>
    {close=><>
-    <h3>{documents?(mode?.kind==='delete'?t('Delete document?','Видалити документ?'):mode?.kind==='edit'?t('Edit document','Редагувати документ'):t('New document','Новий документ')):(mode?.kind==='delete'?t('Delete file?','Видалити файл?'):mode?.kind==='edit'?t('Edit file','Редагувати файл'):t('Upload file','Завантажити файл'))}</h3>
+    <h3>{mode?.kind==='delete'?t('Delete file?','Видалити файл?'):mode?.kind==='edit'?t('Edit file','Редагувати файл'):t('Upload file','Завантажити файл')}</h3>
     <p>{realm} / {collection}{mode&&mode.kind!=='upload'?' / '+mode.item.key:''}</p>
     {mode?.kind==='delete'?<p>{t('This permanently deletes this revision.','Цю ревізію буде остаточно видалено.')}</p>:<>
-     {mode?.kind==='upload'&&<label>{documents?t('Document key','Ключ документа'):t('File key','Ключ файлу')} <input maxLength={48} autoComplete="off" disabled={busy} value={key} onChange={e=>setKey(e.target.value)}/><small>{t('Letters, digits, _ or -. The key is how the game finds the file.','Літери, цифри, _ або -. За цим ключем гра знаходить файл.')}</small></label>}
-     {(documents&&mode?.kind==='upload'||mode?.kind==='edit'&&original!==null)&&<label>{documents?t('JSON document','JSON-документ'):t('Text contents','Вміст файлу')}<textarea rows={9} disabled={busy||!!replacement} value={body} onChange={e=>setBody(e.target.value)}/></label>}
-     {!documents&&<label>{mode?.kind==='edit'?t('Replace with a file','Замінити файлом'):t('Choose a file','Вибрати файл')}<input type="file" disabled={busy} onChange={e=>selectFile(e.target.files?.[0]??null)}/></label>}
+     {mode?.kind==='upload'&&<label>{t('File key','Ключ файлу')} <input maxLength={48} autoComplete="off" disabled={busy} value={key} onChange={e=>setKey(e.target.value)}/><small>{t('Letters, digits, _ or -. The key is how the game finds the file.','Літери, цифри, _ або -. За цим ключем гра знаходить файл.')}</small></label>}
+     {mode?.kind==='edit'&&original!==null&&<label>{t('Text contents','Вміст файлу')}<textarea rows={9} disabled={busy||!!replacement} value={body} onChange={e=>setBody(e.target.value)}/></label>}
+     <label>{mode?.kind==='edit'?t('Replace with a file','Замінити файлом'):t('Choose a file','Вибрати файл')}<input type="file" disabled={busy} onChange={e=>selectFile(e.target.files?.[0]??null)}/></label>
     </>}
     {modalError&&<p role="alert">{modalError}</p>}
     <div className="cd-file-actions">
      <button type="button" data-dialog-focus disabled={busy} className="dev-secondary" onClick={close}>{t('Cancel','Скасувати')}</button>
-     <button type="button" className={mode?.kind==='delete'?'cd-delete':'cd-primary'} disabled={busy||(!mode||mode.kind==='upload'&&((!documents&&!replacement)||!keyShape.test(key))||mode.kind==='edit'&&!replacement&&(original===null||original===body))} onClick={submit}>{mode?.kind==='delete'?(documents?t('Delete document','Видалити документ'):t('Delete file','Видалити файл')):t('Save','Зберегти')}</button>
+     <button type="button" className={mode?.kind==='delete'?'cd-delete':'cd-primary'} disabled={busy||(!mode||mode.kind==='upload'&&(!replacement||!keyShape.test(key))||mode.kind==='edit'&&!replacement&&(original===null||original===body))} onClick={submit}>{mode?.kind==='delete'?t('Delete file','Видалити файл'):t('Save','Зберегти')}</button>
     </div>
    </>}
   </ModalFrame>

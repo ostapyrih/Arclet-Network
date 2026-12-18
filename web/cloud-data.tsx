@@ -2,6 +2,7 @@ import {useEffect,useRef,useState} from 'react'
 import {formatGameVersion} from './game-version'
 import {t} from './language'
 import {FileObjects} from './cloud-storage-files'
+import {DatabaseDocuments} from './cloud-database-documents'
 import './cloud-data.css'
 
 type Build={version:number;sha512:string;enabled:boolean}
@@ -173,7 +174,7 @@ function PrimaryRealm({game,realm,kind,selectRealm}:{game:string;realm:Realm;kin
                 <button type="button" className="dev-secondary" aria-pressed={pane==='files'} onClick={()=>showPane('files')}>{kind==='files'?t('Files','Файли'):t('Documents','Документи')}</button>
                 <button type="button" className="dev-secondary" aria-pressed={pane==='rules'} onClick={()=>showPane('rules')}>{t('Rules','Правила')}</button>
               </div>
-              {pane==='files'?<FileObjects key={game+':'+realm+':'+selected.name} game={game} realm={realm} collection={selected.name} schema={selected.schema} documents={kind==='database'} refresh={()=>void send('status')}/>:
+              {pane==='files'?(kind==='files'?<FileObjects key={selected.name} game={game} realm={realm} collection={selected.name} schema={selected.schema} refresh={()=>void send('status')}/>:<DatabaseDocuments key={selected.name} game={game} realm={realm} collection={selected.name} refresh={()=>void send('status')}/>):
                 <RuleEditor expanded key={selected.name+':'+(selected.rulesRevision??0)} name={selected.name} collection={selected} realm={realm} kind={kind} busy={busy} feedback={ruleFeedback?.name===selected.name&&ruleFeedback.revision===(selected.rulesRevision??0)?ruleFeedback.action:undefined} clearFeedback={()=>setRuleFeedback(undefined)} submit={(action,input)=>void send(action,input)}/>}
             </>:<p>{kind==='files'?t('Create a collection to manage files.','Створіть колекцію, щоб керувати файлами.'):t('Create a collection to manage documents.','Створіть колекцію, щоб керувати документами.')}</p>}
         </div>

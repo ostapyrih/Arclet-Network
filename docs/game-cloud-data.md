@@ -206,8 +206,9 @@ Release in coordination:
 ## Database document manager
 
 In **Developer Console → Services → Cloud Database**, select an environment
-and a collection. **Documents** provides JSON creation, editing, download and
-deletion. **Rules** is separate; its buttons indicate successful validation or
+and a collection. **Documents** opens individual documents as typed key/value
+fields, including nested objects and arrays. **Rules** is separate; its buttons
+indicate successful validation or
 application in place. The project owner can manage shared documents and their
 own private documents; another player's private documents are not exposed.
 Project-owner administration still obeys document validation and revision checks;
