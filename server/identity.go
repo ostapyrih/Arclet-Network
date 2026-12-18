@@ -70,7 +70,8 @@ type request struct {
 	javaIcons           bool
 }
 type result struct {
-	ServiceBuild   string `json:"buildSHA512,omitempty"`
+	Queue          *queueReply `json:"queue,omitempty"`
+	ServiceBuild   string      `json:"buildSHA512,omitempty"`
 	private        bool
 	Environment    string `json:"environment,omitempty"`
 	Value          string `json:"value,omitempty"`
@@ -325,6 +326,9 @@ func action(ctx context.Context, tx *sql.Tx, op string, in request, out *result)
 				}
 				if strings.HasPrefix(in.Action, "data") {
 					return errDenied
+				}
+				if queueAction(in.Action) {
+					return authorizeQueue(in, uid, out)
 				}
 				if strings.HasPrefix(in.Action, "session") {
 					return authorizeSession(ctx, tx, uid, in, out)
@@ -614,6 +618,21 @@ func identity(db *sql.DB, matches *hub, cloudRPC ...func(context.Context, reques
 				return
 			}
 			out.Developer = nil
+		}
+		if op == "lobby" && queueAction(in.Action) {
+			if err := matches.queueRequest(ctx, in, &out); err != nil {
+				if errors.Is(err, errQueueUnavailable) {
+					fail(409, "matchmaking unavailable")
+				} else if errors.Is(err, errConflict) {
+					fail(409, "queue conflict")
+				} else {
+					fail(503, "queue unavailable")
+				}
+				return
+			}
+			if out.Ticket != "" {
+				out.MatchHost = matchHost
+			}
 		}
 		if op == "lobby" && strings.HasPrefix(in.Action, "session") {
 			if err := matches.sessionRequest(ctx, in, &out); err != nil {

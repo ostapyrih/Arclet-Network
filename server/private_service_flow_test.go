@@ -89,6 +89,16 @@ func TestPrivateServiceFlow(t *testing.T) {
 		sqlRun(db, "INSERT INTO developer_projects(game,owner_id,title) VALUES('garden',1,'Garden')")
 		return db
 	}
+	t.Run("automatic-queue", func(t *testing.T) {
+		db := fresh("arclet_automatic_queue")
+		defer db.Close()
+		verifyAutoMatchmaking(t, db, "relay")
+	})
+	t.Run("automatic-queue-wasm", func(t *testing.T) {
+		db := fresh("arclet_queue_wasm")
+		defer db.Close()
+		verifyAutoMatchmaking(t, db, "wasm")
+	})
 	t.Run("sessions-only-matchmaking", func(t *testing.T) {
 		db := fresh("arclet_sessions_only")
 		defer db.Close()

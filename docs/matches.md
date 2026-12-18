@@ -147,3 +147,35 @@ and SDK manager in the Python test environment with Playwright. In a sibling
 Arclet OS checkout (or set `ARCLET_OS` to it), run `./arclet bootstrap-toolchain`
 to install the pinned SDK service-header generator. The test uses CLI's actual
 merge and sync implementation, not a second copy in the firmware repository.
+
+## Automatic matchmaking
+
+Enable the queue for a registered Sessions version in Developer Console.
+The configured transport and roster size must fit the signed policy.
+Each deployment runs one hub in its home region; Production and Development
+queues do not share data. No ping-based selection, parties, ranked scoring,
+or dedicated game servers are provided by this endpoint.
+
+The existing authenticated device path, POST /api/v1/id/lobby, accepts
+`queueJoin`, `queuePoll` and `queueCancel` with game and packed version.
+After `queueJoin`, save `queue.ticket`; send it in `code` when polling or
+cancelling. Poll every two seconds while searching. Abandoned searches expire
+after 45 seconds; a single search has a ten-minute maximum.
+
+- `waiting`: no room. A temporary allocation failure leaves the ticket queued.
+- `assigned`: the same reply also contains the ordinary Sessions admission
+  `ticket`, `matchHost` and `lobby.code`. Do not send the queue ticket over UDP.
+  There is no manual host start or invite. The server seals the room once the
+  full roster connects; if it does not fill within 25 seconds, the attempt ends.
+- `cancelled`, `disabled`, `expired`, `ended`: stop polling. A player may
+  request a new search. Cancelling an already assigned ticket does not cancel
+  the match; use ordinary session leave.
+- Use `sessionResume` after losing UDP, with the assigned room code.
+  Do not ask the client to report authoritative results: use a trusted game
+  server/module and write results idempotently by match ID. Relay is not a
+  trusted source for rewards or ranking.
+
+The queue metrics count live waiting tickets, rosters assigned and average
+wait to assignment. A roster assignment does not assert a completed game.
+This version documents the wire API; released SDK clients do not expose these
+new queue calls until updated.

@@ -23,7 +23,8 @@ samples = [
          wasm=True, wasm_registered=False, rpc=None, capacity=4, player_create=False, relay=True, can_save=False),
 ]
 mode = dict(usage='fail', write=200, reads=0, nick='Sample', environment='Production')
-held, writes, errors, probes = [], [], [], []
+held, writes, errors, probes, queue_writes = [], [], [], [], []
+queues = []
 
 
 def route(r):
@@ -48,6 +49,11 @@ def route(r):
         assert body['action'] in ('list', 'get'), body
         data = [project] if body['action']=='list' else dict(project, assets={}, builds=[], submissions=[], testers=[])
         return r.fulfill(json=dict(developer=data))
+    if u.endswith('/developer/matchmaking/'+game):
+        body=r.request.post_data_json
+        queue_writes.append(body)
+        queues[:] = [dict(body, waiting=2, matched_count=5, average_wait_ms=1800)]
+        return r.fulfill(status=204,body='')
     if u.endswith('/developer/services/'+game):
         body = r.request.post_data_json
         if not body:
@@ -71,7 +77,7 @@ def route(r):
                             dict(kind='record', collection='inventory', records=1, bytes=48),
                             dict(kind='shared', collection='', records=1, bytes=25)],
                         joinablePublicSessionCount=1, achievements=10,
-                        maxRecords=5, usageMonth=period, snapshotAt='2026-12-16T19:11:10Z', releases=samples)
+                        maxRecords=5, usageMonth=period, snapshotAt='2026-12-16T19:11:10Z', releases=samples, queues=queues)
         data = dict(Game=game, Environment=mode['environment'], Minutes=23 if period=='2023-02' else 12, AvgCCU=1,
                     Peak=3, Ingress=12000, Egress=21000, Calls=12, ComputeSeconds=0.1,
                     Stored=169, Reads=8, Writes=17, StorageBudget=500, Rooms=[
@@ -136,6 +142,15 @@ with sync_playwright() as pw:
     expect(live).not_to_contain_text('older API')
 
     mode['usage']='ok'
+    auto=svc.locator('section').filter(has=p.get_by_role('heading',name='Automatic matchmaking',exact=True))
+    expect(auto.get_by_role('button',name='Save queue')).to_be_disabled()
+    auto.get_by_role('checkbox',name='Accept new searches').check()
+    auto.get_by_role('spinbutton').fill('3')
+    auto.get_by_role('button',name='Save queue').click()
+    expect(auto).to_contain_text('5 rosters assembled')
+    expect(auto).to_contain_text('2 waiting')
+    assert queue_writes==[dict(version=0x10001,seats=3,transport='wasm',enabled=True)]
+    assert writes==[dict(revision=3,services=dict(runtime=True))]
     svc.get_by_text('Multiplayer traffic and activity',exact=True).click()
     expect(svc.locator('.svc-usage')).to_contain_text('Not matchmaking searches')
     svc.locator('input[type=month]').fill('2023-02')

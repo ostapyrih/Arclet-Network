@@ -1,0 +1,422 @@
+package main
+
+import (
+	"context"
+	"crypto/sha512"
+	"database/sql"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io"
+	"log"
+	"net/http"
+	"time"
+
+	"github.com/lib/pq"
+)
+
+var errQueueUnavailable = errors.New("automatic matchmaking is unavailable for this version")
+
+type queueReply struct {
+	State  string `json:"state"`
+	Ticket string `json:"ticket,omitempty"`
+}
+
+type queuePlayer struct {
+	id   int64
+	hash []byte
+}
+
+func queueAction(s string) bool {
+	switch s {
+	case "queueJoin", "queuePoll", "queueCancel":
+		return true
+	}
+	return false
+}
+
+func authorizeQueue(in request, uid int64, out *result) error {
+	if in.Device == "" || in.Version == nil || *in.Version < 0 || *in.Version > 0xffffff || !gameID.MatchString(in.Game) ||
+		(in.Action != "queueJoin" && !keyRE.MatchString(in.Code)) {
+		return errConflict
+	}
+	out.player = uid
+	out.session = digest(in.Token)
+	return nil
+}
+
+// A single hub serves this deployment. A queue operation and ordinary Sessions
+// admissions share the creation lock. SQL commits the whole roster together;
+// a room only becomes reachable after that commit, never during allocation.
+func (h *hub) queueRequest(ctx context.Context, in request, out *result) error {
+	h.creation.Lock()
+	defer h.creation.Unlock()
+	select {
+	case <-h.stop:
+		return errQueueUnavailable
+	default:
+	}
+	tx, e := h.db.BeginTx(ctx, nil)
+	if e != nil {
+		return e
+	}
+	defer tx.Rollback()
+	v := *in.Version
+	var transport string
+	var seats int
+	var enabled bool
+	e = tx.QueryRowContext(ctx, `SELECT transport,seats,enabled
+  FROM matchmaking_queues WHERE game=$1 AND version=$2 FOR UPDATE`, in.Game, v).Scan(&transport, &seats, &enabled)
+	if e == sql.ErrNoRows {
+		return errQueueUnavailable
+	}
+	if e != nil {
+		return e
+	}
+	// Discard abandoned searches. Keep assigned rows long enough to support
+	// active matches; regular Sessions resume also works without a queue ticket.
+	if _, e = tx.ExecContext(ctx, `DELETE FROM matchmaking_tickets WHERE game=$1 AND version=$2 AND
+  ((room IS NULL AND (seen_at<now()-interval '45 seconds' OR entered_at<now()-interval '10 minutes'))
+   OR (room IS NOT NULL AND seen_at<now()-interval '24 hours'))`, in.Game, v); e != nil {
+		return e
+	}
+	var ticket string
+	var room sql.NullString
+	var hash []byte
+	e = tx.QueryRowContext(ctx, `SELECT ticket,room,session_hash FROM matchmaking_tickets
+  WHERE game=$1 AND version=$2 AND player=$3`, in.Game, v, out.player).Scan(&ticket, &room, &hash)
+	if e != nil && e != sql.ErrNoRows {
+		return e
+	}
+	if in.Action != "queueJoin" && (ticket == "" || ticket != in.Code || !equal(hash, out.session)) {
+		out.Queue = &queueReply{State: "expired"}
+		return tx.Commit()
+	}
+	if room.Valid {
+		h.mu.RLock()
+		r := h.rooms[room.String]
+		h.mu.RUnlock()
+		if r != nil && in.Action == "queueCancel" {
+			r.mu.Lock()
+			closed := r.closed
+			room := r.room
+			room.Started = r.sealed
+			r.mu.Unlock()
+			if !closed {
+				out.Queue = &queueReply{State: "assigned", Ticket: ticket}
+				out.Lobby = &room
+				return tx.Commit()
+			}
+		}
+		if r != nil {
+			if in.Action != "queueCancel" && h.queuedAdmission(r, out, ticket) {
+				if _, e = tx.ExecContext(ctx, `UPDATE matchmaking_tickets SET seen_at=now() WHERE ticket=$1`, ticket); e != nil {
+					return e
+				}
+				return tx.Commit()
+			}
+			r.mu.Lock()
+			for _, seat := range r.players {
+				if !r.closed && seat != nil && seat.player == out.player {
+					r.mu.Unlock()
+					return errConflict // Resume the same match; never enqueue a second device.
+				}
+			}
+			r.mu.Unlock()
+		}
+		if _, e = tx.ExecContext(ctx, `DELETE FROM matchmaking_tickets WHERE ticket=$1`, ticket); e != nil {
+			return e
+		}
+		if in.Action != "queueJoin" {
+			out.Queue = &queueReply{State: "ended"}
+			return tx.Commit()
+		}
+		ticket = ""
+	}
+	if in.Action == "queueCancel" || !enabled {
+		if ticket != "" {
+			if _, e = tx.ExecContext(ctx, `DELETE FROM matchmaking_tickets WHERE ticket=$1`, ticket); e != nil {
+				return e
+			}
+		}
+		state := "cancelled"
+		if !enabled && in.Action != "queueCancel" {
+			state = "disabled"
+		}
+		out.Queue = &queueReply{State: state}
+		return tx.Commit()
+	}
+	if ticket != "" && !equal(hash, out.session) {
+		// A second device can't displace a ticket while the first device session
+		// is valid. An expired session must not block a fresh sign-in.
+		var alive bool
+		if e = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM sessions WHERE digest=$1 AND account_id=$2 AND expires>now())`, hash, out.player).Scan(&alive); e != nil {
+			return e
+		}
+		if alive {
+			return errConflict
+		}
+		if _, e = tx.ExecContext(ctx, `DELETE FROM matchmaking_tickets WHERE ticket=$1`, ticket); e != nil {
+			return e
+		}
+		ticket = ""
+	}
+	if ticket == "" {
+		ticket = secret(32)
+		if _, e = tx.ExecContext(ctx, `INSERT INTO matchmaking_tickets(game,version,player,ticket,session_hash)
+    VALUES($1,$2,$3,$4,$5)`, in.Game, v, out.player, ticket, out.session); e != nil {
+			return e
+		}
+	} else if _, e = tx.ExecContext(ctx, `UPDATE matchmaking_tickets SET seen_at=now() WHERE ticket=$1`, ticket); e != nil {
+		return e
+	}
+	out.Queue = &queueReply{State: "waiting", Ticket: ticket}
+	roster, e := waitingRoster(ctx, tx, in, seats)
+	if e != nil {
+		return e
+	}
+	if len(roster) != seats {
+		return tx.Commit()
+	}
+	r, e := h.makeQueuedRoom(ctx, tx, in, roster, transport)
+	if e != nil {
+		// No room, no consumed tickets. A later client poll can retry. If the
+		// context/transaction failed, rollback instead of claiming placement.
+		log.Printf("matchmaking room allocation unavailable (%s)", in.Game)
+		return tx.Commit()
+	}
+	keep := false
+	defer func() {
+		if !keep && r.machine != nil {
+			r.machine.close()
+		}
+	}()
+	ids := make([]int64, 0, seats)
+	for _, p := range roster {
+		ids = append(ids, p.id)
+	}
+	if res, e := tx.ExecContext(ctx, `UPDATE matchmaking_tickets SET room=$4,seen_at=now()
+  WHERE game=$1 AND version=$2 AND player=ANY($3) AND room IS NULL`, in.Game, v, pq.Array(ids), r.room.Code); e != nil {
+		return e
+	} else if n, _ := res.RowsAffected(); n != int64(seats) {
+		return errConflict
+	}
+	if _, e = tx.ExecContext(ctx, `UPDATE matchmaking_queues SET matched_count=matched_count+1,matched_players=matched_players+$4,
+  total_wait_ms=total_wait_ms+(SELECT sum(greatest(0,extract(epoch from now()-entered_at)*1000)::bigint)
+      FROM matchmaking_tickets WHERE game=$1 AND version=$2 AND room=$3)
+  WHERE game=$1 AND version=$2`, in.Game, v, r.room.Code, seats); e != nil {
+		return e
+	}
+	if e = tx.Commit(); e != nil {
+		return e
+	}
+	h.mu.Lock()
+	h.rooms[r.room.Code] = r
+	h.mu.Unlock()
+	keep = true
+	h.active.Add(1)
+	go h.run(r)
+	_ = h.queuedAdmission(r, out, ticket) // Caller needn't be part of the oldest compatible roster.
+	return nil
+}
+
+func waitingRoster(ctx context.Context, tx *sql.Tx, in request, seats int) ([]queuePlayer, error) {
+	// Lock-free candidates under this queue's config-row lock. A valid,
+	// current Arclet ID session must still exist at allocation time.
+	rows, e := tx.QueryContext(ctx, `SELECT t.player,t.session_hash FROM matchmaking_tickets t JOIN sessions s
+   ON s.digest=t.session_hash AND s.account_id=t.player AND s.expires>now()
+   WHERE t.game=$1 AND t.version=$2 AND t.room IS NULL
+   ORDER BY t.entered_at,t.player LIMIT 96`, in.Game, *in.Version)
+	if e != nil {
+		return nil, e
+	}
+	var candidates []queuePlayer
+	for rows.Next() {
+		var p queuePlayer
+		if e = rows.Scan(&p.id, &p.hash); e != nil {
+			rows.Close()
+			return nil, e
+		}
+		candidates = append(candidates, p)
+	}
+	if e = rows.Err(); e != nil {
+		rows.Close()
+		return nil, e
+	}
+	rows.Close()
+	if len(candidates) < seats {
+		return nil, nil
+	}
+	ids := make([]int64, 0, len(candidates))
+	for _, c := range candidates {
+		ids = append(ids, c.id)
+	}
+	rows, e = tx.QueryContext(ctx, `SELECT actor,target FROM blocks WHERE actor=ANY($1) AND target=ANY($1)`, pq.Array(ids))
+	if e != nil {
+		return nil, e
+	}
+	defer rows.Close()
+	blocks := map[[2]int64]bool{}
+	for rows.Next() {
+		var a, b int64
+		if e = rows.Scan(&a, &b); e != nil {
+			return nil, e
+		}
+		blocks[[2]int64{a, b}] = true
+		blocks[[2]int64{b, a}] = true
+	}
+	if e = rows.Err(); e != nil {
+		return nil, e
+	}
+	eligible := candidates[:0]
+	for _, c := range candidates {
+		if e := checkDevelopment(ctx, tx, c.id, in); e == nil {
+			eligible = append(eligible, c)
+		} else if !errors.Is(e, errDenied) {
+			return nil, e
+		}
+	}
+	return compatibleRoster(eligible, blocks, seats), nil
+}
+
+func compatibleRoster(eligible []queuePlayer, blocks map[[2]int64]bool, seats int) []queuePlayer {
+	// Try the oldest candidate first; a block between players must not
+	// permanently stall everyone behind a head-of-queue ticket.
+	for i := 0; i+seats <= len(eligible); i++ {
+		roster := make([]queuePlayer, 0, seats)
+		for _, c := range eligible[i:] {
+			compatible := true
+			for _, p := range roster {
+				if blocks[[2]int64{c.id, p.id}] {
+					compatible = false
+					break
+				}
+			}
+			if compatible {
+				roster = append(roster, c)
+				if len(roster) == seats {
+					return roster
+				}
+			}
+		}
+	}
+	return nil
+}
+
+func (h *hub) makeQueuedRoom(ctx context.Context, tx *sql.Tx, in request, roster []queuePlayer, transport string) (*match, error) {
+	h.mu.RLock()
+	full := len(h.rooms) >= maxRooms
+	h.mu.RUnlock()
+	if full {
+		return nil, errQueueUnavailable
+	}
+	// Scope is a fixed game, exact version, default mode and home region.
+	cfg := &sessionConfig{tag: "auto", mode: transport, capacity: len(roster)}
+	r := &match{config: cfg, queued: true, room: lobbyView{Code: secret(6), Game: in.Game, Version: *in.Version}, queue: make(chan packet, 96)}
+	r.readyBy = time.Now().Add(25 * time.Second)
+	if transport == "wasm" {
+		var code []byte
+		if e := tx.QueryRowContext(ctx, `SELECT wasm FROM match_modules WHERE game=$1 AND version=$2`, in.Game, *in.Version).Scan(&code); e != nil {
+			return nil, e
+		}
+		vm, e := newVM(code)
+		if e != nil {
+			return nil, e
+		}
+		r.machine = vm
+		vm.persistent = true
+		vm.measure = func(cost time.Duration) { h.usage.record(r.room.Game, 0, consumption{calls: 1, cpu: int64(cost)}) }
+		if e = vm.hook("arc_init", uint64(len(roster))); e != nil {
+			vm.close()
+			return nil, e
+		}
+		for i, p := range roster {
+			if e = h.loadAdmission(r, p.id); e == nil {
+				e = vm.hook("arc_accept", uint64(p.id), uint64(i))
+			}
+			if e != nil {
+				vm.close()
+				return nil, e
+			}
+		}
+	}
+	for i, p := range roster {
+		r.players[i] = &seat{hash: p.hash, player: p.id, last: time.Now()}
+	}
+	return r, nil
+}
+
+// Repeated poll returns the same still-valid admission, not a second seat.
+func (h *hub) queuedAdmission(r *match, out *result, ticket string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.closed || !r.queued {
+		return false
+	}
+	for i, s := range r.players {
+		if s == nil || s.player != out.player || !equal(s.hash, out.session) {
+			continue
+		}
+		if len(s.key) == 0 {
+			key, _ := hex.DecodeString(secret(32))
+			id := sha512.Sum512(key)
+			r.players[i] = &seat{key: key, hash: s.hash, id: le.Uint64(id[:8]), last: time.Now(), player: s.player}
+			s = r.players[i]
+			h.mu.Lock()
+			h.routes[s.id] = r
+			h.mu.Unlock()
+		}
+		room := r.room
+		room.Started = r.sealed
+		out.Queue = &queueReply{State: "assigned", Ticket: ticket}
+		out.Ticket = hex.EncodeToString(s.key)
+		out.Lobby = &room
+		out.Capacity = r.config.capacity
+		return true
+	}
+	return false
+}
+
+func queueSettings(db *sql.DB) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		uid, ok := sdkAccount(w, r, db)
+		if !ok {
+			return
+		}
+		game := r.PathValue("game")
+		if !projectID.MatchString(game) || r.Header.Get("Sec-Fetch-Site") == "cross-site" || r.Header.Get("Content-Type") != "application/json" {
+			http.Error(w, "invalid request", 400)
+			return
+		}
+		var in struct {
+			Version   *int   `json:"version"`
+			Seats     int    `json:"seats"`
+			Transport string `json:"transport"`
+			Enabled   bool   `json:"enabled"`
+		}
+		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024))
+		dec.DisallowUnknownFields()
+		if dec.Decode(&in) != nil || dec.Decode(new(any)) != io.EOF || in.Version == nil || *in.Version < 0 || *in.Version > 0xffffff ||
+			in.Seats < 2 || in.Seats > 32 || in.Transport != "relay" && in.Transport != "wasm" {
+			http.Error(w, "invalid queue settings", 400)
+			return
+		}
+		res, e := db.ExecContext(r.Context(), `INSERT INTO matchmaking_queues(game,version,transport,seats,enabled)
+   SELECT s.game,s.version,$4,$5,$6 FROM session_policy s JOIN developer_projects p ON p.game=s.game
+   WHERE s.game=$1 AND s.version=$2 AND p.owner_id=$3 AND s.capacity>=$5
+    AND (($4='relay' AND s.relay) OR ($4='wasm' AND s.wasm AND EXISTS(
+          SELECT FROM match_modules m WHERE m.game=s.game AND m.version=s.version)))
+   ON CONFLICT(game,version) DO UPDATE SET transport=excluded.transport,seats=excluded.seats,enabled=excluded.enabled`,
+			game, *in.Version, uid, in.Transport, in.Seats, in.Enabled)
+		if e != nil {
+			http.Error(w, "queue unavailable", 503)
+			return
+		}
+		if n, _ := res.RowsAffected(); n != 1 {
+			http.Error(w, "no compatible policy for this project and version", 409)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}
+}

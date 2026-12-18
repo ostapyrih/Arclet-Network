@@ -1,3 +1,4 @@
+import {MatchQueue,type QueueView} from './match-queue'
 import {CloudData} from './cloud-data'
 import {DeveloperAchievements} from './developer-achievements'
 import {formatGameVersion as version} from './game-version'
@@ -19,7 +20,7 @@ type Usage={
   Rooms:Room[]|null;Errors:{At:string;Version:number;Kind:string;Reason?:string}[]|null
   Services:{
     snapshotAt?:string;usageMonth?:string;joinablePublicSessionCount?:number
-    releases?:Release[]|null;versions:Policy[]|null;collections:Collection[]|null;achievements:number}
+    queues?:QueueView[];releases?:Release[]|null;versions:Policy[]|null;collections:Collection[]|null;achievements:number}
 }
 const num=(n:number)=>n>0&&n<0.001?'<0.001':n.toLocaleString(language,{maximumFractionDigits:3})
 const size=(n:number)=>n<1024?num(n)+' B':n<1048576?num(n/1024)+' KiB':num(n/1048576)+' MiB'
@@ -236,7 +237,7 @@ export function Services({nick,game,owner}:{nick:string;game:string;owner:boolea
       {cloud?<CloudData key={game+':'+page} storage={storage} game={game} environment={u?.Environment} failed={failed} retry={retry}/>:active==='awards'&&owner?<DeveloperAchievements key={game} game={game} settings={settings} unlocks={s?.achievements} refreshUsage={retry}/>:<div className="svc-data">
       <header className="svc-live-header">
         <div><h3>{guides[active][0]}</h3>
-        <span>{active==='matches'?t('Find and monitor multiplayer sessions.','Шукайте й відстежуйте ігрові сесії.'):
+        <span>{active==='matches'?t('Configure matchmaking and monitor multiplayer sessions.','Налаштовуй підбір і відстежуй ігрові сесії.'):
           t('Check server modules and diagnose WASM or RPC.','Перевіряйте серверні модулі, WASM і RPC.')}</span></div>
         <button className="dev-secondary svc-live-refresh" type="button" disabled={loading} onClick={retry}
           aria-label={t('Refresh','Оновити')}><span aria-hidden="true" data-spin={loading||undefined}>⟳</span> {t('Refresh','Оновити')}</button>
@@ -244,7 +245,10 @@ export function Services({nick,game,owner}:{nick:string;game:string;owner:boolea
       {last&&<small className="svc-time svc-muted">{t('Last updated','Оновлено')} · <When at={last.at}/></small>}
       {failed&&<p role="alert">{t('Could not update live data. Try Refresh.','Не вдалося оновити дані. Спробуйте «Оновити».')}</p>}
       {loading&&<p className="svc-muted" role="status">{t('Updating service data…','Оновлюємо дані сервісу…')}</p>}
-      {s&&active==='matches'&&<MatchSessions rows={rooms}/>}
+      {s&&active==='matches'&&<>
+        {owner&&<MatchQueue key={game} game={game} versions={(s.releases||[]).filter(v=>v.registered&&v.kind==='sessions')} queues={s.queues||[]} refresh={retry}/>}
+        <MatchSessions rows={rooms}/>
+      </>}
       {s&&active==='runtime'&&<>
         <section className="svc-section svc-readiness">
           <Registration service={active} services={s} probeGame={owner&&u?.Environment==='Development'?game:undefined}/>

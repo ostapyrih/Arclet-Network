@@ -150,6 +150,7 @@ func main() {
 	builds := developerBuilds(db, make(chan struct{}, 1))
 	assets := developerAssets(db, make(chan struct{}, 6))
 	handler.Handle("POST /api/v1/developer/services/{game}", serviceSettings(db))
+	handler.Handle("POST /api/v1/developer/matchmaking/{game}", queueSettings(db))
 	achievementEditor := achievementDrafts(db)
 	handler.HandleFunc("GET /api/v1/developer/achievement-drafts/{game}", achievementEditor)
 	handler.HandleFunc("POST /api/v1/developer/achievement-drafts/{game}", achievementEditor)

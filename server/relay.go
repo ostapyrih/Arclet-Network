@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"log"
+	"math/bits"
 	"net"
 	"sync"
 	"time"
@@ -34,6 +35,8 @@ type seat struct {
 	received int
 }
 type match struct {
+	queued  bool
+	readyBy time.Time
 	config  *sessionConfig
 	sealed  bool
 	saved   []byte
@@ -320,6 +323,13 @@ func (h *hub) tick(r *match, now time.Time) error {
 			if err := h.drop(r, i); err != nil {
 				return err
 			}
+		}
+	}
+	if r.queued && !r.sealed {
+		if bits.OnesCount32(r.mask()) == r.config.capacity {
+			r.sealed = true
+		} else if now.After(r.readyBy) {
+			return asleep
 		}
 	}
 	if r.players == [maxPlayers]*seat{} {

@@ -135,6 +135,7 @@ func (h *hub) liveServices(g *gameUsage) {
 }
 
 type gameServices struct {
+	Queues                     json.RawMessage `json:"queues,omitempty"`
 	Versions                   json.RawMessage `json:"versions"`
 	Collections                json.RawMessage `json:"collections"`
 	JoinablePublicSessionCount int             `json:"joinablePublicSessionCount"`
@@ -214,6 +215,16 @@ func services(ctx context.Context, tx *sql.Tx, g *gameUsage, month string, uid i
 	}
 	s.UsageMonth = month
 	if err := tx.QueryRowContext(ctx, serviceReleasesSQL, g.Game, dev, uid).Scan(&s.Releases); err != nil {
+		return err
+	}
+	if err := tx.QueryRowContext(ctx, `SELECT coalesce(json_agg(q ORDER BY q.version DESC),'[]'::json) FROM (
+   SELECT m.version,m.transport,m.seats,m.enabled,m.matched_count,
+    CASE WHEN m.matched_players=0 THEN NULL ELSE m.total_wait_ms/m.matched_players END AS average_wait_ms,
+    (SELECT count(*) FROM matchmaking_tickets t JOIN sessions s ON s.digest=t.session_hash AND s.expires>now()
+       WHERE t.game=m.game AND t.version=m.version AND t.room IS NULL AND t.seen_at>now()-interval '45 seconds'
+       AND t.entered_at>now()-interval '10 minutes') AS waiting
+   FROM matchmaking_queues m JOIN developer_projects p ON p.game=m.game
+   WHERE m.game=$1 AND p.owner_id=$2) q`, g.Game, uid).Scan(&s.Queues); err != nil {
 		return err
 	}
 	g.Services = &s
