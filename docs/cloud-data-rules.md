@@ -41,8 +41,8 @@ not turn on Cloud Files access.
 
 ## Manage rules and review changes
 
-Under Services → Cloud Data, choose an environment, open Access Rules on the
-collection, select the scope, edit the JSON, then validate/apply. The revision
+Under Services → Cloud Database (or Cloud Storage for files), choose an
+environment, open **Rules** on the collection, select the scope, edit the JSON, then validate/apply. The revision
 check prevents updates from overturning later changes saved in the web editor
 or CLI. For a version-controlled rules file use:
 
@@ -54,7 +54,7 @@ arclet rules apply --project my-game --env testers --collection scores --scope s
 Use the revision printed by preview; `0` means the collection is new or has no
 explicit rules. CLI commands use the existing developer login and can only
 manage a project the signed-in account owns. Apply does not enable Database by
-itself.
+itself; use `arclet cloud-data ... enable` or the Console switch for that.
 
 ## Authoritative game module
 

@@ -274,11 +274,15 @@ automatic floor and SDK payload version). Required and optional features,
 buttons and axes come from the module rather than the editable listing.
 An empty optional set is valid. Invalid builds are rejected before private
 storage, with a reason and instructions to rebuild. Builds already in the
-catalog are not rebuilt or changed retroactively. Previously queued older\npackages must be rebuilt before approval as a new build release.
+catalog are not rebuilt or changed retroactively. Previously queued older
+packages must be rebuilt before approval as a new build release.
 
-This staged release accepts only game SDK 0.1.6 for new uploads, review\nsubmissions and build publishing. ABI remains 0.1. The ordinary floor is 0.1.36;\nDatabase is verified separately at OS 0.1.43 or newer. Do not treat old\npackage inspection or unchanged listing-only updates as upload support.\nRelease order: publish the immutable SDK and matching CLI/Studio build path,\nupdate the independently validated Store publisher, then roll out strict\nNetwork uploads. Do not deploy the strict uploader before developers can build a
-compatible .arc. Afterward, older CLI/SDK uploads must be rebuilt with the
-supported pin; existing builds and listing-only reviews remain usable.
+New uploads, review submissions and build publishing accept game SDK 0.1.6,
+0.1.7 and 0.1.8. ABI remains 0.1. The ordinary OS floor is 0.1.36; Cloud
+Database needs 0.1.43, Cloud Files 0.1.48 (SDK 0.1.7 or newer), and
+matchmaking or Runtime instances 0.1.50 (SDK 0.1.8). Packages from older SDKs
+can still be inspected but must be rebuilt with a supported pin before upload;
+existing builds and listing-only reviews remain usable.
 
 The record digest links metadata to exact build bytes, not compiler identity.
 The existing account, reviewer and Store signing controls still govern releases.

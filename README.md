@@ -20,7 +20,8 @@ start in [web/](web/). To change how packages are published, use Arclet Store.
 | Queue installs, manage the game library or import Java ME games | [Store and Companion](docs/companion.md) |
 | Manage friendships, presence and private chat | [Social features](docs/social.md) |
 | Upload a build, review a listing without changing the binary or read analytics | [Developer Console](docs/developer.md) |
-| Connect players and run game logic | [HTTPS lobbies](docs/lobby.md), [UDP matches and isolated WebAssembly modules](docs/matches.md) |
+| Connect players and run game logic | [Sessions, automatic matchmaking and WebAssembly modules](docs/matches.md), [Runtime instances](docs/runtime-instances.md) |
+| Store game data in the cloud | [Cloud Database](docs/game-cloud-data.md), [Cloud Files](docs/cloud-files-preview.md), [access rules](docs/cloud-data-rules.md) |
 
 ## Run locally
 

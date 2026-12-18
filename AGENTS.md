@@ -12,7 +12,7 @@ matches. `CLAUDE.md` imports this file.
 | `web/` | React + TypeScript: Store, consoles, profile, social, Developer Console, homepage |
 | `migrations/` | numbered SQL migrations |
 | `runtime/wasm/` | isolated WebAssembly game modules |
-| `docs/` | identity, companion, social, developer, lobby, matches, Cloud Data rules |
+| `docs/` | identity, companion, social, developer, Sessions and matchmaking (`matches.md`), Runtime instances, Cloud Database, Cloud Files, Cloud Data rules |
 | `tests/` | API and browser tests against a disposable local Compose instance |
 
 ## Build and test

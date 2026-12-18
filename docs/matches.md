@@ -6,7 +6,7 @@ and provider firewall. If the HTTPS domain is proxied, set `MATCH_HOST` in
 `.env` to a DNS-only hostname or IPv4 address that reaches the UDP listener.
 The match ticket includes this host; clients fall back to the HTTPS hostname
 when it is omitted. An HTTP-only proxy cannot carry these packets.
-Keep HTTPS for login and lobby requests. Check the API logs for catalog
+Keep HTTPS for login and session requests. Check the API logs for catalog
 errors and test a match from a different network. API readiness alone
 does not check UDP. A restart ends active games.
 
@@ -177,7 +177,7 @@ after 45 seconds; a single search has a ten-minute maximum.
 
 The queue metrics count live waiting tickets, rosters assigned and average
 wait to assignment. A roster assignment does not assert a completed game.
-This version documents the wire API; released SDK clients do not expose these
-new queue calls until updated.
+Games use `arc::Matchmaking` from `<arclet/matchmaking.h>` (SDK 0.1.8,
+Arclet OS 0.1.50 or newer) with `join`, `refresh` and `cancel`.
 
 [Managed Runtime instances](runtime-instances.md) are separate from Sessions and automatic matchmaking.

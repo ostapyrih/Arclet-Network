@@ -1,17 +1,18 @@
-# Cloud Data Database: first-party game API candidate
+# Cloud Data Database
 
 Database is opt-in. The same Arclet Network API and PostgreSQL instance handle
 Testers and the Store. **Development**, **Testers** and **Production** are separate realms in
 `arclet_game_cloud`, not separate deployments and not client-supplied runtime
 modes. This does not read or modify Save Backups, private WASM/RPC state,
 legacy Game Records, the isolated Dev candidate, or the one-off canary.
-There is no File Storage route, object-store secret, unsigned fallback,
-public data endpoint or update to the Store catalog.
+There is no unsigned fallback, public data endpoint or update to the Store
+catalog. [Cloud Files](cloud-files-preview.md) is a separate namespace with
+its own route and rules.
 
 ## Development on the primary (new host + backend)
-The standard Arclet Network deployment applies migration 045 to the existing, explicitly provisioned game Database. Fresh opt-in installations use `schema/game_cloud_data.sql`. No additional database or server is needed. The separate development-server candidate is not used. Developer Console → Services → Cloud Data → **Development**: create the intended collection and enable access. The paired account on the console must own the project and the exact installed native package must already be uploaded to its Builds tab.
+The standard Arclet Network deployment applies migration 045 to the existing, explicitly provisioned game Database. Fresh opt-in installations use `schema/game_cloud_data.sql`. No additional database or server is needed. The separate development-server candidate is not used. Developer Console → Services → Cloud Database → **Development**: create the intended collection and enable access. The paired account on the console must own the project and the exact installed native package must already be uploaded to its Builds tab.
 
-The developer firmware alone classifies unsigned packages it accepts or a directly dev-signed package as Development after loader verification. The game makes the same SDK calls on all three channels. A verified Store package still selects Production on developer firmware; a signed Testers delivery always uses Testers. An SDK user's manifest cannot select a destination. The host simulator stays offline. A Development firmware build is required for local Developer Mode packages. Stock firmware keeps its existing Store and Testers behavior.
+Standard Arclet OS 0.1.46 or newer classifies a package launched in a one-boot USB development session (`--arclet-dev`) as Development after loader verification, when it is unsigned or dev-signed. The game makes the same SDK calls on all three channels. A verified Store package still selects Production on developer firmware; a signed Testers delivery always uses Testers. An SDK user's manifest cannot select a destination. The host simulator stays offline. No separate developer firmware is needed; installed packages keep their Store and Testers behavior.
 
 ## Launch: issued only to the OS
 
@@ -49,10 +50,9 @@ A modified host sharing its own credential is not proof of what code it runs;
 it still cannot override data owner, project or realm after launch. Do not
 store secrets that depend on the trustworthiness of a player host.
 
-Both paths require the game SDK 0.1.6 metadata (OS floor 0.1.43)
+Both paths require game SDK 0.1.6, 0.1.7 or 0.1.8 metadata (OS floor 0.1.43)
 and the Cloud Database capability (manifest bit 9), projected
 from the actual immutable uploaded package, and an active owner-enabled realm.
-This candidate enforces the future SDK 0.1.6 upload pin. Do not apply it to\nthe public service until the SDK/CLI/Studio and Store publisher cutover below.
 Success: 200 `{"credential":"cd1.<64 lowercase hex digits>","expiresIn":119}`.
 120 seconds is the maximum, shorter for any shorter identity/job/permit expiry.
 A new launch rotates the previous lease for that paired slot session. Cache it
@@ -95,7 +95,11 @@ data, never data in another environment.
 
 ## Developer Console · owner control plane
 
-Open the project → Services → Cloud Data. Pick **Development**, **Testers** or **Store**,\ncreate a private collection, and enable Database access for that realm. A new\nproject is not available until explicitly enrolled by the operator. You can\ninspect aggregate usage before enabling Store, without touching its data.
+Open the project → Services → Cloud Database. Pick **Development**, **Testers** or
+**Store**, create a collection, and enable Database access for that realm. Any
+project owner can do this; no operator enrollment is needed. You can inspect
+aggregate usage before enabling Store, without touching its data. The CLI
+equivalent is `arclet cloud-data --project ID --env ENV enable`.
 
 POST `/api/v1/developer/cloud-data/{game}` with the first-party HTTPS web
 Origin and the existing owner web session cookie. Body application/json:
@@ -110,10 +114,10 @@ Runtime/cloud policy is separate from signed builds and the old SDK draft.
 
 ## Operator gates and rollback
 
-1. Confirm the full integration candidate and test on ESP32 and ESP32-S3 with
-   a real signed opted-in game. This file is not a deployment approval.
-   No implicit migration, no table removal, no default listener or enabling
-   of this service. Keep the routes disabled while testing a private copy.
+1. Test on ESP32 and ESP32-S3 with a real signed opted-in game before changing
+   a deployment. No implicit migration, no table removal, no default listener
+   or enabling of this service. Keep the routes disabled while testing a
+   private copy.
 2. With the verified primary backup and schema review, apply only
    `schema/game_cloud_data.sql` as one transaction. This is additive in a
    fresh schema and intentionally guarded to database `arclet`; if the
@@ -134,7 +138,8 @@ Runtime/cloud policy is separate from signed builds and the old SDK draft.
    forwarding any of the four Cloud Data surfaces (launch, Database prefix,
    Files prefix, owner), or until a separately verified first-party TLS transport to the API
    is available. That production prerequisite has not yet been established
-   by the isolated fixture. An upstream TLS hop by itself is insufficient if
+   by the isolated fixture. The production Traefik route (`arclet-cloud-db-trial`)
+   carries all four paths. An upstream TLS hop by itself is insufficient if
    the edge also accepted public plaintext.
    With this prerequisite proven, scope the proxy middleware only to those
    four paths on the verified HTTPS ingress and exact public hostname. It
@@ -153,55 +158,6 @@ Runtime/cloud policy is separate from signed builds and the old SDK draft.
    expire without rollover. Leave tables, signed Store files, old data,
    Testers controls and backup endpoints untouched. Verify normal Store
    pages, downloads and Save Backups. No irreversible rollback command.
-
-## Files follow-up
-
-Files must be independent opt-in alongside Database, not a byte array stored
-as JSON. Start with quarantine and ephemeral verified uploads with exact
-size and digest, a reviewed malware/content inspection policy, private object
-storage and per-realm metadata quotas. Require promotion only after scanning
-and current grant/conditional revision checks; scope downloads to the verified
-player, and clean up abandoned uploads with bounded retention. Files and
-Save Backups must never share storage namespace or access grants. No Files
-route is registered by this candidate.
-
-## SDK release gate
-
-The native .arc used in this verification is from a **local** SDK 0.1.6
-build, signed with a disposable developer key. The isolated test mints its
-own AT28 permit for those exact bytes. It is not a public SDK release, a
-published Store artifact, or a permit usable by official Testers. The live
-first-party API does not expose these new routes by default. A future real
-project must go through the ordinary official SDK build, upload, sharing and
-paired console path after the operator and owner opt in.
-
-This staged candidate is matched to the local game SDK 0.1.6 ZIP SHA-256
-8c12d0d3e6f7f4555db8433bff4d1e799c58032edb7dc73d94dc6412eb72d4ad. The test
-database-demo.arc SHA-512 is
-808482b3e60be7bee2cb2aaa599c625da4991b624c50b83d9d8694d5d7bdddb63872705dc41313c21a4ad26260c0da576f2269349cc7db0c703bc820fd903970.
-Those are local QA receipts, not an assertion that any public tag, URL or
-official AT28 permit exists. The intermediate 0.1.4 fixture is not a fallback;
-the 0.1.5 SDK source checkpoint and all published archives remain untouched.
-
-Release in coordination:
-1. Verify native transport, the DB-specific OS floor and rollback on both
-   boards. Verify edge TLS-only behavior on the three named paths. Do not
-   publish a guessed fixture or claim an untested device meets the floor.
-2. Publish the exact reconciled immutable **0.1.6** game SDK and SDK manager
-   on their proper release channel and the compatible CLI/Studio defaults.
-   Verify the official asset, hash and signer; a changed SDK payload requires
-   a fresh QA receipt, not reuse/retagging of the local test archive.
-3. Switch the independently validated Store publisher to SDK 0.1.6 **only** for
-   new artifacts and require Database bit 9 to have a 0.1.43-or-newer floor.
-   Then deploy the matching strict Network gate. Retain 0.1.2/0.1.3 parsing
-   only for inspecting previously accepted artifacts. Test old upload,
-   submission and approval rejection. Do not rebuild existing signed games,
-   rotate signatures, alter catalog bytes or block listing-only updates.
-4. Via official Console Testers upload obtain a real AT28 permit for the
-   actual 0.1.6-native build, attach it to the authorized test group and an
-   explicitly opted-in project. For Store confirm the exact upload digest,
-   review and signed catalog variant. Verify paired console behavior before
-   enabling any realm. Testers and Store remain separately off by default.
 
 ## Database document manager
 

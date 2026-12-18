@@ -40,7 +40,7 @@ processes that are still desired running. This does not claim distributed HA.
 
 ## Game API
 
-Client candidates use `<arclet/runtime_instances.h>`. Call one operation at a
+Games use `<arclet/runtime_instances.h>` from SDK 0.1.8 (Arclet OS 0.1.50 or newer). Call one operation at a
 time and poll. The SDK keeps transport credentials out of the game:
 
 ```cpp
@@ -68,7 +68,7 @@ destination acknowledges the new admission over UDP. The game decides what
 transition means and when to write state; the service does not copy memory,
 store inventory, or automatically roll back gameplay mutations.
 
-Server candidates use `<arclet/runtime_server.h>`:
+WASM servers use `<arclet/runtime_server.h>`:
 - `ARC_INSTANCE_KEY(length)`: optional. Pass the opaque UTF-8 key through
   `packet` before `arc_init`; return 1 to accept. Do not treat it as a file path.
 - `ARC_INSTANCE_TRANSFER_ALLOWED(account,length)`: required for a transfer out
@@ -80,9 +80,9 @@ Server candidates use `<arclet/runtime_server.h>`:
   Use the existing Cloud Data rules and server RPC when the game needs storage;
   there is no implicit Cloud Database access from a tick callback.
 
-## Owner CLI candidates
+## Owner CLI
 
-Sign in against the exact target Network origin, then:
+With CLI 0.1.9 or newer, sign in against the exact target Network origin, then:
 
 ```sh
 arclet runtime --project my-game list
@@ -96,5 +96,5 @@ arclet runtime --project my-game restart 42
 The owner endpoint `POST /api/v1/developer/runtime/{game}` accepts the same
 operations and is scoped to the project's authenticated owner. Retiring a
 stopped or sleeping registration frees the key quota, not any game data.
-Client/CLI source candidates are separate from Network deployment. Use a
-compatible Studio or firmware build before using these SDK calls on a device.
+Devices need Arclet OS 0.1.51 or newer for instance routing; Studio Core 0.1.4
+runs the same calls without a console.

@@ -1,4 +1,4 @@
-# Cloud Files (unreleased integration)
+# Cloud Files
 
 Cloud Files is for game data such as shared maps or custom levels a game explicitly
 implements. It does not collect gameplay recordings and is not Save Backups.
@@ -7,8 +7,9 @@ An allowed operation in one does not authorize anything in the other.
 
 ## Rules and realms
 
-In Developer Console → Cloud Data → File Storage, choose Development, Testers
-or Store. Enable File Storage for that realm and add your collection with
+In Developer Console → Services → Cloud Storage, choose Development, Testers
+or Store. Enable game access for that realm (or run `arclet cloud-data
+--project ID --env ENV --kind files enable`) and add your collection with
 explicit rules. For example, a private text collection:
 
 ```json
@@ -52,7 +53,10 @@ including the private transport marker (see the [example Caddyfile](Caddyfile));
 without it every Files request answers 403. The API image needs a writable `/tmp`
 for staging file bytes.
 
-The first firmware profile remains capped at 4 KiB per object. For large asset distribution, use streaming clients and a dedicated asset delivery design rather than assuming this limit supports game-size packages.
+Games use `arc::Files` from `<arclet/files.h>` (SDK 0.1.7 or newer, Arclet OS
+0.1.48 or newer). The signed `files-demo` from the SDK passed create, revision
+update and byte-for-byte read-back on a Breadboard Mono with Arclet OS 0.1.48
+in Testers. The first firmware profile remains capped at 4 KiB per object. For large asset distribution, use streaming clients and a dedicated asset delivery design rather than assuming this limit supports game-size packages.
 
 ## Developer Console file manager
 

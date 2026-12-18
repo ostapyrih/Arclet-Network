@@ -33,7 +33,8 @@ built-in designs. The firmware maps the thumbnail to its display palette.
   the radio off. Playing expires on the next active home sync or after
   15 minutes. Other online presence expires after 90 seconds of inactivity.
 * send and invite take a friend's nick and text (message or game ID).
-  Include a [lobby code](lobby.md) to let the recipient join a room.
+  A room code is accepted only when Sessions issues the invite; the retired
+  [lobby codes](lobby.md) are rejected.
   Text and reasons allow up to 144 UTF-8 bytes. Sending messages, invitations,
   reports and requests shares a limit of 45 per account per minute.
 * history returns newest first. read marks incoming messages through the
