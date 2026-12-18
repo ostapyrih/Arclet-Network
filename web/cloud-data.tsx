@@ -23,12 +23,27 @@ function reason(code:string,action:PrimaryAction){
 
 export function CloudData({game,environment,failed,retry,storage=false}:{game:string;environment?:string;failed:boolean;retry:()=>void;storage?:boolean}){
   return <div className="svc-data cd-root">
-    <h3>{storage?'Cloud Storage':'Cloud Database'}</h3>
-    {storage&&<p>{t('Store and manage files your game creates.','Зберігайте та керуйте файлами, які створює гра.')}</p>}
+    {!storage?<h3>Cloud Database</h3>:(!environment||failed||environment==='Development')&&<StorageTitle/>}
     {failed?<div role="alert">{t('Could not verify the environment.','Не вдалося перевірити середовище.')} <button className="dev-secondary" onClick={retry}>{t('Retry','Повторити')}</button></div>:
       !environment?<p role="status">{t('Checking environment…','Перевіряємо середовище…')}</p>:
       environment==='Development'?(storage?<p>{t('Cloud Storage is unavailable on this deployment.','Cloud Storage недоступне на цьому сервері.')}</p>:<Database game={game}/>):<PrimaryDatabase game={game} kind={storage?'files':'database'}/>}
   </div>
+}
+
+function StorageTitle({enabled,busy=false,refresh,access,realm}:{enabled?:boolean;busy?:boolean;refresh?:()=>void;access?:()=>void;realm?:Realm}){
+  return <>
+    <div className="cd-storage-title">
+      <h3>Cloud Storage</h3>
+      {refresh&&<div className="cd-file-access">
+        {enabled!==undefined&&access&&<button type="button" className="cd-switch" role="switch" aria-checked={enabled}
+          aria-label={t('Game access for ','Доступ ігор для ')+(realm?realmLabel(realm):'')} onClick={access} disabled={busy}>
+          <span>{t('Game access','Доступ ігор')}</span><span className="cd-switch-track" aria-hidden="true"/>
+        </button>}
+        <button type="button" className="dev-secondary" disabled={busy} onClick={refresh}>{t('Refresh','Оновити')}</button>
+      </div>}
+    </div>
+    <p>{t('Store and manage files your game creates.','Зберігайте та керуйте файлами, які створює гра.')}</p>
+  </>
 }
 
 type Kind='database'|'files'
@@ -93,8 +108,8 @@ function PrimaryRealm({game,realm,kind,selectRealm}:{game:string;realm:Realm;kin
       if(action==='validate-rules')setMessage(t('Rules are valid. No changes were saved.','Правила коректні. Зміни не збережено.'))
       if(action==='apply-rules')setMessage(t('Rules applied.','Правила застосовано.'))
       if(action==='create'){setName('');setMessage(t('Collection created.','Колекцію створено.'))}
-      if(action==='disable')setMessage(t('Access disabled. Existing data was kept.','Доступ вимкнено. Наявні дані збережено.'))
-      if(action==='enable')setMessage(kind==='files'?t('File Storage access enabled.','Доступ до File Storage увімкнено.'):t('Database access enabled.','Доступ до Database увімкнено.'))
+      if(action==='disable'&&kind!=='files')setMessage(t('Access disabled. Existing data was kept.','Доступ вимкнено. Наявні дані збережено.'))
+      if(action==='enable'&&kind!=='files')setMessage(t('Database access enabled.','Доступ до Database увімкнено.'))
     }catch{if(!controller.signal.aborted)setError(t('Could not confirm the change. Refresh before retrying.','Не вдалося підтвердити стан. Оновіть дані перед повтором.'))}
     finally{if(active.current===controller){active.current=null;setBusy(false)}}
   }
@@ -107,9 +122,10 @@ function PrimaryRealm({game,realm,kind,selectRealm}:{game:string;realm:Realm;kin
   const [pane,showPane]=useState<'files'|'rules'>('files')
   const selected=data?.collections.find(c=>c.name===chosen)??data?.collections[0]
   return <>
+    {kind==='files'&&<StorageTitle enabled={data?.enabled} busy={busy} realm={realm} refresh={()=>void send('status')} access={()=>{if(data)void send(data.enabled?'disable':'enable')}}/>}
     {error&&<p role="alert">{error}</p>}
-    {message&&<p role="status">{message}</p>}
-    {busy&&<p role="status">{t('Updating…','Оновлюємо…')}</p>}
+    {kind!=='files'&&message&&<p role="status">{message}</p>}
+    {kind!=='files'&&busy&&<p role="status">{t('Updating…','Оновлюємо…')}</p>}
     {kind==='files'&&selectRealm?<div className="cd-file-toolbar">
       <label>{t('Environment','Середовище')}<select id="cd-files-environment" value={realm} onChange={e=>{
         const next=e.currentTarget.value
@@ -117,13 +133,6 @@ function PrimaryRealm({game,realm,kind,selectRealm}:{game:string;realm:Realm;kin
       }}>
         {(['development','testers','production'] as const).map(env=><option key={env} value={env}>{realmLabel(env)}</option>)}
       </select></label>
-      <div className="cd-file-access">
-        {data&&<button type="button" role="switch" aria-label={t('File Storage access for ','Доступ до File Storage: ')+realmLabel(realm)} aria-checked={data.enabled}
-          className="dev-secondary" disabled={busy} onClick={()=>void send(data.enabled?'disable':'enable')}>
-          <span aria-hidden="true" className="cd-access-dot"/>{data.enabled?t('Game access on','Доступ ігор увімкнено'):t('Game access off','Доступ ігор вимкнено')}
-        </button>}
-        <button type="button" className="dev-secondary" disabled={busy} onClick={()=>void send('status')}>{t('Refresh','Оновити')}</button>
-      </div>
     </div>:<div className="cd-card">
       <div className="cd-row"><h4>{t('Game access','Доступ ігор')}</h4>
         <div className="cd-realms">
@@ -134,6 +143,7 @@ function PrimaryRealm({game,realm,kind,selectRealm}:{game:string;realm:Realm;kin
       </div>
       {data&&<p>{t('Only eligible signed builds can connect. Disabling access keeps existing data.','Підключатися можуть лише сумісні підписані збірки. Вимкнення доступу не видаляє дані.')}</p>}
     </div>}
+    {kind==='files'&&message&&<p className="cd-storage-feedback" role="status">{message}</p>}
     {data&&kind==='files'&&<>
       <div className="cd-fileworkspace">
         <div className="cd-card">

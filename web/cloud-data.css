@@ -53,10 +53,17 @@
 .cd-file-toolbar select{color:#eef2f8;background:#212936;border:1px solid #414c5b;border-radius:8px;font:650 13px system-ui;min-height:36px;padding:5px 8px;cursor:pointer}
 .cd-file-toolbar select:focus-visible{outline:2px solid #bcfa75;outline-offset:3px}
 .cd-file-access{display:flex;align-items:center;flex-wrap:wrap;gap:4px}
-.cd-root .cd-file-toolbar .dev-secondary{min-height:36px;padding:5px 8px;font-size:12px;background:transparent;color:#c1cbda}
-.cd-root .cd-file-toolbar [aria-checked=true]{color:#ceebad}
-.cd-access-dot{display:inline-block;width:7px;height:7px;border-radius:50%;margin-right:5px;background:#8590a1}
-[aria-checked=true] .cd-access-dot{background:#bcfa75}
 .cd-fileworkspace .cd-card{margin-top:10px}
 .cd-root .cd-collection-count{font:500 11px/1.5 ui-monospace,monospace;color:#a9b5c6;white-space:nowrap}
 .cd-root .cd-filehint{color:#a9b5c6;font-size:11px;margin-top:8px}
+
+.cd-storage-title{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px 14px}
+.cd-root .cd-storage-title h3{margin:0}
+.cd-root .cd-storage-title .dev-secondary{min-height:36px;font-size:12px;padding:5px 8px}
+.cd-root .cd-storage-feedback{font-size:12px;margin:6px 0;color:#b8c5d5}
+
+.cd-root .cd-storage-title .cd-switch,.cd-root .cd-storage-title .cd-switch[aria-checked=true]{display:inline-flex;align-items:center;gap:8px;width:auto;min-height:36px;padding:4px 7px;background:transparent;color:#e3eaf3;font-size:12px}
+.cd-switch-track{display:block;position:relative;width:36px;height:20px;flex:none;border-radius:20px;border:1px solid #6c798a;background:#323d4d}
+.cd-switch-track:after{content:'';position:absolute;left:2px;top:2px;width:14px;height:14px;border-radius:50%;background:#cbd5e2}
+.cd-switch[aria-checked=true] .cd-switch-track{background:#bcfa75;border-color:#bcfa75}
+.cd-switch[aria-checked=true] .cd-switch-track:after{transform:translateX(16px);background:#25321f}
