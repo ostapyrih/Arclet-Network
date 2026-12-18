@@ -1,6 +1,7 @@
 import {AchievementPublisher} from './achievement-publisher'
 import {useEffect,useId,useState,type FormEvent} from 'react'
-import {t} from './language'
+import {language,t} from './language'
+import {guides,type useServiceDraft} from './service-settings'
 import {ByteLimit,utf8Bytes} from './utf8-limit'
 import './developer-achievements.css'
 
@@ -18,14 +19,26 @@ const init=(def:Declaration):Draft=>({
  code:def.id,goal:def.goal,revision:0,name_en:def.title,name_uk:'',description_en:'',description_uk:'',secret:false,has_icon:false,
 })
 
-function DraftForm({game,original,def,onCancel,onSave}:{
- game:string;original?:Draft;def:Declaration;onCancel:()=>void;onSave:(d:Draft)=>void
+const draftIcon=(game:string,d:Draft)=>endpoint(game)+'/'+encodeURIComponent(d.code)+'/icon?r='+d.revision
+const displayName=(def:Declaration,d?:Draft)=>d?(language==='uk'?d.name_uk||d.name_en:d.name_en)||def.title:def.title
+
+function DraftForm({game,original,def,onLock,onSave}:{
+ game:string;original?:Draft;def:Declaration;onLock:(locked:boolean)=>void;onSave:(d:Draft)=>void
 }){
  const source=original??init(def)
  const [draft,setDraft]=useState({...source,goal:def.goal})
- const [lang,setLang]=useState<'en'|'uk'>('en')
+ const [lang,setLang]=useState<'en'|'uk'>(language)
  const [earned,setEarned]=useState(false)
+ const [preview,setPreview]=useState(false)
+ const [saved,setSaved]=useState(false)
  const [icon,setIcon]=useState<File>()
+ const [iconPreview,setIconPreview]=useState('')
+ useEffect(()=>{
+  if(!icon){setIconPreview('');return}
+  const url=URL.createObjectURL(icon)
+  setIconPreview(url)
+  return ()=>URL.revokeObjectURL(url)
+ },[icon])
  const [remove,setRemove]=useState(false)
  const [pending,setPending]=useState(false)
  const [error,setError]=useState('')
@@ -34,12 +47,16 @@ function DraftForm({game,original,def,onCancel,onSave}:{
  const description=draft['description_'+lang as 'description_en'|'description_uk']
  const exceeding=([draft.name_en,draft.name_uk].some(a=>utf8Bytes(a.trim())>titleLimit)||
    [draft.description_en,draft.description_uk].some(a=>utf8Bytes(a.trim())>descriptionLimit))
- const changed=!!icon||remove||Object.keys(source).some(k=>source[k as keyof Draft]!==draft[k as keyof Draft])
+ const changed=!!icon||remove||Object.keys(source).some(k=>k!=='goal'&&source[k as keyof Draft]!==draft[k as keyof Draft])
+ const canSave=changed||!source.revision||source.goal!==def.goal
  const hidden=!earned&&draft.secret
+ const iconSrc=iconPreview||(!remove&&draft.has_icon?draftIcon(game,draft):'')
+ useEffect(()=>{onLock(changed||pending);return ()=>onLock(false)},[changed,pending,onLock])
  async function submit(e:FormEvent<HTMLFormElement>) {
   e.preventDefault()
-  if(pending||exceeding||!draft.name_en.trim()||(!changed&&!!source.revision))return
-  setPending(true);setError('')
+  const fileInput=e.currentTarget.querySelector<HTMLInputElement>('input[type=file]')
+  if(pending||exceeding||!draft.name_en.trim()||!canSave)return
+  setPending(true);setError('');setSaved(false)
   try{
    let encoded:string|undefined
    if(icon){
@@ -60,131 +77,183 @@ function DraftForm({game,original,def,onCancel,onSave}:{
     return
    }
    if(!response.ok)throw Error()
-   onSave(await response.json())
+   const next:Draft=await response.json()
+   setDraft(next);setIcon(undefined);setRemove(false);setSaved(true)
+   if(fileInput)fileInput.value=''
+   onSave(next)
   }catch{setError(t('Could not save your draft. Try again.','Не вдалося зберегти чернетку. Спробуйте ще раз.'))}
   finally{setPending(false)}
  }
+ const editDraft=(next:Draft)=>{setDraft(next);setSaved(false)}
  return <form className="award-draft-form" onSubmit={submit}>
   <header>
-   <h4>{t('Edit achievement draft','Редагувати чернетку досягнення')}</h4>
-   <p><code>{draft.code}</code> · {t('SDK goal','Ціль із SDK')}: {def.goal}</p>
-   {source.goal!==def.goal&&<p role="status">{t('The SDK goal changed. This editor saves presentation only; use a new ID if the old goal has shipped.',
-    'Ціль у SDK змінилася. Редактор зберігає лише оформлення. Якщо стара ціль уже вийшла, використайте новий ID.')}</p>}
+   <h4>{displayName(def,original)}</h4>
+   <small><code>{draft.code}</code> · {t('SDK goal','Ціль із SDK')}: {def.goal}</small>
+   {source.goal!==def.goal&&<p role="status">{t('The SDK goal changed. If the old goal has shipped, use a new ID.',
+    'Ціль у SDK змінилася. Якщо стара ціль уже вийшла, використайте новий ID.')}</p>}
   </header>
-  <div className="award-draft-grid">
-   <fieldset disabled={pending}>
-    <legend>{t('Presentation','Оформлення')}</legend>
-    <div className="award-draft-options" aria-label={t('Text language','Мова тексту')}>
+  <div className="award-draft-options award-tabs" role="group" aria-label={t('Editor view','Режим редактора')}>
+   <button className="dev-secondary" type="button" aria-pressed={!preview} onClick={()=>setPreview(false)}>{t('Presentation','Оформлення')}</button>
+   <button className="dev-secondary" type="button" aria-pressed={preview} onClick={()=>setPreview(true)}>{t('Preview','Перегляд')}</button>
+  </div>
+  <fieldset className="award-fields" disabled={pending||preview} hidden={preview} aria-label={t('Presentation','Оформлення')}>
+    <div className="award-draft-options" role="group" aria-label={t('Text language','Мова тексту')}>
      <button className="dev-secondary" type="button" aria-pressed={lang==='en'} onClick={()=>setLang('en')}>English</button>
      <button className="dev-secondary" type="button" aria-pressed={lang==='uk'} onClick={()=>setLang('uk')}>Українська</button>
     </div>
     <label>{t('Display name','Назва')} {lang==='en'?'*':''}
-     <input value={name} onChange={e=>setDraft({...draft,['name_'+lang]:e.currentTarget.value})} required={lang==='en'}
-      aria-describedby={field+'-name'} />
+     <input value={name} onChange={e=>editDraft({...draft,['name_'+lang]:e.currentTarget.value})} required={lang==='en'}
+      aria-invalid={utf8Bytes(name.trim())>titleLimit||undefined} aria-describedby={field+'-name'}/>
     </label>
-    <ByteLimit id={field+'-name'} bytes={utf8Bytes(name.trim())} limit={titleLimit}/>
+    <ByteLimit id={field+'-name'} bytes={utf8Bytes(name.trim())} limit={titleLimit} compact/>
     <label>{t('Description','Опис')}
-     <textarea value={description} onChange={e=>setDraft({...draft,['description_'+lang]:e.currentTarget.value})}
-      aria-describedby={field+'-description'} rows={3}/>
+     <textarea value={description} onChange={e=>editDraft({...draft,['description_'+lang]:e.currentTarget.value})}
+      aria-invalid={utf8Bytes(description.trim())>descriptionLimit||undefined} aria-describedby={field+'-description'} rows={2}/>
     </label>
-    <ByteLimit id={field+'-description'} bytes={utf8Bytes(description.trim())} limit={descriptionLimit}/>
-    <label>{t('Icon','Іконка')}
-     <input type="file" accept="image/png,image/jpeg" aria-describedby={field+'-icon'} onChange={e=>{
-      const f=e.currentTarget.files?.[0];setError('')
-      if(f&&f.size>iconLimit){e.currentTarget.value='';setIcon(undefined);setError(t('Choose an icon up to 128 KiB.','Виберіть іконку до 128 КіБ.'));return}
-      setIcon(f);if(f)setRemove(false)
-     }}/>
-    </label>
-    <small id={field+'-icon'}>PNG / JPEG · 256 × 256 max · 128 KiB</small>
-    {draft.has_icon&&!icon&&<label className="award-draft-check">
-     <input type="checkbox" checked={remove} onChange={e=>setRemove(e.currentTarget.checked)}/>
-     {t('Remove saved icon','Прибрати збережену іконку')}
-    </label>}
-    <label className="award-draft-check">
-     <input type="checkbox" checked={draft.secret} onChange={e=>setDraft({...draft,secret:e.currentTarget.checked})}/>
-     {t('Secret until earned','Секретне до здобуття')}
-    </label>
-   </fieldset>
-   <section aria-label={t('Player preview','Перегляд для гравця')} className="award-draft-preview">
-    <strong>{t('Player preview','Перегляд для гравця')}</strong>
-    <small>{t('Simulated. Does not change anyone’s achievements.','Симуляція. Не змінює досягнення гравців.')}</small>
+    <ByteLimit id={field+'-description'} bytes={utf8Bytes(description.trim())} limit={descriptionLimit} compact/>
+    <div className="award-icon-line">
+     <small>{t('Icon','Іконка')}</small><span className="award-icon" aria-hidden="true">{iconSrc?<img alt="" src={iconSrc}/>: '✦'}</span>
+     <label className="award-icon-file"><span>{t('Choose icon','Вибрати іконку')}</span>
+      <input type="file" accept="image/png,image/jpeg" aria-describedby={field+'-icon'} onChange={e=>{
+       const f=e.currentTarget.files?.[0];setError('')
+       if(!f)return
+       if(f.size>iconLimit){e.currentTarget.value='';setIcon(undefined);setError(t('Choose an icon up to 128 KiB.','Виберіть іконку до 128 КіБ.'));return}
+       setIcon(f);setRemove(false);setSaved(false)
+      }}/>
+     </label>
+     {(draft.has_icon||icon)&&<button className="dev-secondary" type="button" onClick={e=>{
+      const input=e.currentTarget.parentElement?.querySelector<HTMLInputElement>('input[type=file]')
+      if(input)input.value=''
+      setIcon(undefined);setRemove(!remove&&draft.has_icon);setSaved(false)
+     }}>{remove?t('Restore icon','Повернути іконку'):t('Remove icon','Прибрати іконку')}</button>}
+     <small id={field+'-icon'}>PNG / JPEG · 256 × 256 max · 128 KiB</small>
+    </div>
+    <button className="award-switch" type="button" role="switch" aria-checked={draft.secret} onClick={()=>editDraft({...draft,secret:!draft.secret})}>
+      <span>{t('Hide until earned','Приховувати до здобуття')}</span><span className="cd-switch-track" aria-hidden="true"/>
+    </button>
+  </fieldset>
+  {preview&&<section aria-label={t('Player preview','Перегляд для гравця')} className="award-draft-preview">
     <div className="award-draft-options">
-     <button className="dev-secondary" type="button" aria-pressed={!earned} onClick={()=>setEarned(false)}>{t('Locked','Закрито')}</button>
-     <button className="dev-secondary" type="button" aria-pressed={earned} onClick={()=>setEarned(true)}>{t('Earned','Здобуто')}</button>
+     <button className="dev-secondary" type="button" aria-pressed={!earned} onClick={()=>setEarned(false)}>{t('Before earning','До здобуття')}</button>
+     <button className="dev-secondary" type="button" aria-pressed={earned} onClick={()=>setEarned(true)}>{t('After earning','Після здобуття')}</button>
     </div>
     <div className="award-draft-badge" data-locked={!earned}>
-     {!hidden&&draft.has_icon&&!remove?
-      <img alt="" src={endpoint(game)+'/'+encodeURIComponent(draft.code)+'/icon?r='+draft.revision}/>:<span aria-hidden="true">{hidden?'?':'✦'}</span>}
+     <span className="award-icon" aria-hidden="true">{!hidden&&iconSrc?<img alt="" src={iconSrc}/>:hidden?'?':'✦'}</span>
      <div><b>{hidden?t('Secret achievement','Секретне досягнення'):name.trim()||draft.name_en||def.title}</b>
       {!hidden&&<small>{description.trim()||draft.description_en}</small>}
       {!hidden&&<small>{earned?def.goal:0} / {def.goal}</small>}
      </div>
     </div>
-    {icon&&<small>{t('Save the draft to see the new icon.','Збережіть чернетку, щоб побачити нову іконку.')}</small>}
-   </section>
-  </div>
+    <small>{t('This is how the achievement appears in a player profile.','Так досягнення виглядатиме у профілі гравця.')}</small>
+   </section>}
   {error&&<p role="alert">{error}</p>}
-  <footer className="award-draft-options">
-   <button className="dev-secondary" type="button" disabled={pending} onClick={onCancel}>{t('Cancel','Скасувати')}</button>
-   <button className="dev-primary" type="submit" disabled={pending||!draft.name_en.trim()||exceeding||(!changed&&!!source.revision)}>
-    {pending?t('Saving…','Зберігаємо…'):t('Save draft','Зберегти чернетку')}
-   </button>
+  <footer className="award-draft-options award-form-footer">
+   <small>{t('Draft · does not change the release','Чернетка · не змінює реліз')}</small>
+   <div className="award-draft-options">
+    <button className="dev-secondary" type="button" disabled={pending||!changed} onClick={e=>{
+     const input=e.currentTarget.form?.querySelector<HTMLInputElement>('input[type=file]')
+     if(input)input.value=''
+     setDraft({...source,goal:def.goal});setIcon(undefined);setRemove(false);setError('');setSaved(false);setPreview(false)
+    }}>{t('Cancel','Скасувати')}</button>
+    <button className="dev-primary" type="submit" data-success={saved&&!changed||undefined} aria-live="polite"
+     disabled={pending||!draft.name_en.trim()||exceeding||!canSave}>
+     {pending?t('Saving…','Зберігаємо…'):saved&&!changed?t('✓ Saved','✓ Збережено'):t('Save draft','Зберегти чернетку')}
+    </button>
+   </div>
   </footer>
  </form>
 }
 
-export function DeveloperAchievements({game}:{game:string}){
+export function DeveloperAchievements({game,settings,unlocks,refreshUsage}:{
+ game:string;settings:ReturnType<typeof useServiceDraft>;unlocks?:number;refreshUsage:()=>void
+}){
  const [data,setData]=useState<Data>()
  const [failed,setFailed]=useState(false)
+ const [loading,setLoading]=useState(true)
  const [revision,refresh]=useState(0)
- const [editing,setEditing]=useState('')
- const [saved,setSaved]=useState('')
+ const [selected,select]=useState('')
+ const [locked,setLocked]=useState(false)
+ const pendingAwards=settings.changed.includes('awards')
+ const otherPending=settings.changed.some(k=>k!=='awards')
  useEffect(()=>{
   const controller=new AbortController()
-  setFailed(false);setData(undefined);setEditing('');setSaved('')
+  setFailed(false);setLoading(true)
   fetch(endpoint(game),{signal:controller.signal}).then(async res=>{
    if(!res.ok)throw Error()
    const next=await res.json() as Data
    if(!Array.isArray(next.declarations)||!Array.isArray(next.drafts))throw Error()
-   if(!controller.signal.aborted)setData(next)
+   if(!controller.signal.aborted){
+    setData(next)
+    select(id=>next.declarations.some(item=>item.id===id)?id:next.declarations[0]?.id||'')
+   }
   }).catch(()=>{if(!controller.signal.aborted)setFailed(true)})
+    .finally(()=>{if(!controller.signal.aborted)setLoading(false)})
   return ()=>controller.abort()
  },[game,revision])
  const byCode=new Map(data?.drafts.map(d=>[d.code,d]))
  const defs=new Map(data?.declarations.map(d=>[d.id,d]))
  const detached=data?.drafts.filter(d=>!defs.has(d.code))??[]
+ const current=defs.get(selected)
+ const currentDraft=byCode.get(selected)
  return <section className="award-drafts">
-  <header><h4>{t('Achievement drafts','Чернетки досягнень')}</h4>
-   <p>{t('Edit how achievements will look. Your game still controls how players earn them.',
-    'Змініть вигляд досягнень. За що їх отримують гравці, як і раніше, визначає сама гра.')}</p>
-   {data?<AchievementPublisher key={game} game={game} drafts={data.drafts} editing={!!editing} fallback={instruction()}/>:<p className="award-draft-publish">{instruction()}</p>}
+  <header className="award-head">
+   <div className="award-head-copy"><h3>{t('Achievements','Досягнення')}</h3><span>- {t('Set how players see achievements.','Налаштуйте, як їх бачать гравці.')}</span></div>
+   <div className="award-draft-options">
+    {settings.config&&<><button className="award-switch" type="button" role="switch" aria-checked={!!settings.flags.awards}
+      title={t('SDK draft only. Published versions do not change.','Лише чернетка SDK. Опубліковані версії не змінюються.')}
+      disabled={settings.busy||settings.stale||otherPending} onClick={()=>settings.edit('awards')}>
+      <span>{t('In the next build','У наступній збірці')}</span><span className="cd-switch-track" aria-hidden="true"/>
+     </button>
+     {(pendingAwards||settings.saved&&!otherPending)&&<button type="button" className="dev-secondary"
+      data-success={settings.saved&&!pendingAwards||undefined} aria-live="polite"
+      disabled={!pendingAwards||settings.busy||settings.stale||otherPending} onClick={()=>void settings.save()}>
+      {!pendingAwards&&settings.saved?t('✓ Saved','✓ Збережено'):t('Save','Зберегти')}
+     </button>}
+     {pendingAwards&&settings.stale&&!otherPending&&<button type="button" className="dev-secondary" onClick={()=>void settings.cancel()}>
+       {t('Reload settings','Оновити налаштування')}
+     </button>}
+    </>}
+    <button className="dev-secondary award-refresh" type="button" aria-busy={loading} disabled={loading||locked}
+     onClick={()=>{refresh(n=>n+1);refreshUsage()}}>
+     <svg aria-hidden="true" viewBox="0 0 16 16" width="14" height="14" className={loading?'cd-refresh-spin':undefined}><path fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" d="M13.5 6A5.7 5.7 0 1 0 13 11M13.5 2v4h-4"/></svg>
+     {t('Refresh','Оновити')}
+    </button>
+   </div>
   </header>
-  {failed?<p role="alert">{t('Could not load drafts.','Не вдалося завантажити чернетки.')} <button className="dev-secondary" onClick={()=>refresh(n=>n+1)}>{t('Retry','Повторити')}</button></p>:
-   !data?<p role="status">{t('Loading drafts…','Завантажуємо чернетки…')}</p>:
-   <><div className="award-draft-toolbar"><small>{t('Source: SDK draft, not a released build','Джерело: чернетка SDK, а не випущена збірка')}</small>
-    <button className="dev-secondary" type="button" disabled={!!editing} onClick={()=>refresh(n=>n+1)}>{t('Refresh drafts','Оновити чернетки')}</button></div>
-    {saved&&<p role="status">{t('Draft saved: ','Чернетку збережено: ')}<code>{saved}</code></p>}
-    {!data.declarations.length&&<p>{t('Add achievements to game.json, sync with the CLI, then refresh.',
-     'Додайте досягнення в game.json, синхронізуйте через CLI та оновіть список.')}</p>}
-    {data.declarations.map(def=>{
-     const d=byCode.get(def.id), open=editing===def.id
-     return <div key={def.id} className="award-draft-entry">
-      <div className="award-draft-row"><div><strong>{(d&&(d.name_uk&&t(d.name_en,d.name_uk)||d.name_en))||def.title}</strong>
-       <small><code>{def.id}</code> · {t('Goal','Ціль')}: {def.goal}</small></div>
-       {d&&<small>{t('Saved draft','Збережена чернетка')}</small>}
-       <button className="dev-secondary" type="button" disabled={!!editing} aria-expanded={open} onClick={()=>{setEditing(def.id);setSaved('')}}>
-        {d?t('Edit','Редагувати'):t('Set up','Налаштувати')}
-       </button>
-      </div>
-      {open&&<DraftForm game={game} original={d} def={def} onCancel={()=>setEditing('')}
-       onSave={next=>{setData({...data,drafts:[...data.drafts.filter(x=>x.code!==next.code),next]});setSaved(next.code);setEditing('')}}/>}
-     </div>
-    })}
-    {!!detached.length&&<details><summary>{t('Drafts missing from SDK','Чернетки без декларації в SDK')} · {detached.length}</summary>
-     <p>{t('These drafts are kept but cannot be edited until the same ID returns to the SDK declaration.',
-      'Ці чернетки збережені. Щоб відновити редагування, поверніть той самий ID у декларацію SDK.')}</p>
-     <ul>{detached.map(d=><li key={d.code}>{d.name_en} · <code>{d.code}</code></li>)}</ul>
-    </details>}
-   </>}
+  {settings.readError&&!settings.config&&<p role="alert">{settings.readError}</p>}
+  {otherPending&&<p>{t('Save or discard the draft in the other service before changing this switch.','Збережіть або скасуйте чернетку в іншому сервісі перед зміною перемикача.')}</p>}
+  {pendingAwards&&settings.failure!==undefined&&<p role="alert">{settings.stale?t('Settings changed elsewhere. Reload before saving.','Налаштування змінилися деінде. Оновіть перед збереженням.'):t('Could not save settings. Try again.','Налаштування не збережено. Спробуйте ще раз.')}</p>}
+  {failed&&<p role="alert">{t('Could not load drafts. Refresh to retry.','Не вдалося завантажити чернетки. Натисніть «Оновити».')}</p>}
+  {loading&&!data&&<p role="status">{t('Loading drafts…','Завантажуємо чернетки…')}</p>}
+  {data&&<div className="award-work">
+    <div className="award-well">
+     <div className="award-list-head"><h4>{t('Achievement list','Список досягнень')}</h4><small>{data.declarations.length}</small></div>
+     <div className="award-list">{data.declarations.map(def=>{
+      const d=byCode.get(def.id),active=selected===def.id
+      return <button key={def.id} type="button" className="dev-secondary award-entry" aria-pressed={active} disabled={locked&&!active} onClick={()=>select(def.id)}>
+       <span className="award-icon" aria-hidden="true">{d?.has_icon?<img alt="" src={draftIcon(game,d)}/>:d?.secret?'◈':'✦'}</span>
+       <span><strong>{displayName(def,d)}</strong><small><code>{def.id}</code> · {d?.secret?t('Secret','Секретне'):d?t('Draft','Чернетка'):t('From build','Зі збірки')}</small></span>
+      </button>
+     })}</div>
+     <small>{t('IDs and goals come from ','ID та цілі беруться з ')}<code>game.json</code>.</small>
+     <details><summary>{t('How to add an achievement','Як додати досягнення')}</summary>
+      <p>{t('Add it in game.json, sync with the CLI, then refresh.','Додайте його в game.json, синхронізуйте через CLI та оновіть список.')}</p>
+      <code className="award-guide">{guides.awards[2]}</code>
+     </details>
+     {!!detached.length&&<details><summary>{t('Drafts missing from SDK','Чернетки без декларації в SDK')} · {detached.length}</summary>
+      <p>{t('To edit these drafts, restore the same ID in the SDK declaration.','Щоб редагувати ці чернетки, поверніть той самий ID у декларацію SDK.')}</p>
+      <ul>{detached.map(d=><li key={d.code}>{d.name_en} · <code>{d.code}</code></li>)}</ul>
+     </details>}
+    </div>
+    <div className="award-well">{current?
+     <DraftForm key={revision+':'+current.id} game={game} original={currentDraft} def={current} onLock={setLocked}
+      onSave={next=>setData(old=>old&&({...old,drafts:[...old.drafts.filter(x=>x.code!==next.code),next]}))}/>
+     :<p>{t('No achievements declared yet.','Досягнень у game.json ще немає.')}</p>}</div>
+  </div>}
+  {data&&<AchievementPublisher key={game+':'+revision} game={game} drafts={data.drafts} editing={locked||loading} fallback={instruction()}/>}
+  <details className="award-usage"><summary>{t('SDK and usage details','Деталі SDK та використання')}</summary>
+    {unlocks!==undefined&&<small>{t('Unlocks · all time','Відкриті досягнення · за весь час')}: {unlocks.toLocaleString(language)}</small>}
+    <p>{guides.awards[1]}</p><code>arclet services</code>
+  </details>
  </section>
 }

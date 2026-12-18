@@ -1,20 +1,67 @@
-.award-drafts{display:grid;gap:.85rem;min-width:0;margin-block:1.5rem}
-.award-drafts h4,.award-drafts p,.award-drafts code{margin:0}
-.award-drafts header,.award-draft-badge>div{display:grid;gap:.35rem;overflow-wrap:anywhere}
-.award-draft-toolbar,.award-draft-row,.award-draft-options{display:flex;align-items:center;gap:.6rem;flex-wrap:wrap}
-.award-draft-row>div,.award-draft-toolbar>small{flex:1;min-width:9rem}
-.award-draft-row small,.award-drafts small{display:block;color:#aab8ca}
-.award-draft-entry,.award-draft-preview,.award-draft-form,.award-draft-publish{padding:.75rem;border:1px solid #354050;border-radius:.65rem;overflow-wrap:anywhere}
-.award-draft-form{display:grid;gap:1rem;margin-top:.7rem;background:#111720}
-.award-draft-publish,.award-draft-preview{background:#1b222d}
-.award-draft-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.9rem;align-items:start}
-.award-draft-grid fieldset{margin:0;min-width:0;border:0;padding:0}
-.award-draft-grid fieldset label{display:grid;margin-top:.65rem;gap:.3rem;min-width:0}
-.award-draft-grid fieldset input:not([type=checkbox]),.award-draft-grid textarea{width:100%;min-width:0}
-.award-draft-grid fieldset .award-draft-check{display:flex;align-items:center;gap:.4rem}
-.award-draft-preview{display:grid;gap:.55rem;min-width:0}
-.award-draft-form [aria-pressed=true]{border-color:#b9fa79}
-.award-draft-badge{display:flex;gap:.65rem;align-items:center}
-.award-draft-badge>img,.award-draft-badge>span{display:grid;place-items:center;inline-size:2.5rem;block-size:2.5rem;flex:0 0 2.5rem;border-radius:.45rem;background:#263444;object-fit:contain}
-.award-draft-badge[data-locked=true]>img{filter:grayscale(1)}
-@media(max-width:850px){.award-draft-grid{grid-template-columns:1fr}}
+.award-drafts{min-width:0;color:#f4f6fb;overflow-wrap:anywhere}
+.award-drafts h3,.award-drafts h4,.award-drafts p,.award-drafts code{margin:0}
+.award-drafts h3{font-size:19px}
+.award-drafts h4{font-size:14px}
+.award-drafts small,.award-head-copy>span,.award-drafts details{color:#aab8ca;font-size:12px}
+.award-drafts small{display:block}
+.award-drafts code{font:11px/1.5 ui-monospace,monospace}
+.award-drafts [role=alert]{color:#ffb5a7}
+.award-head,.award-head-copy,.award-list-head,.award-draft-options,.award-icon-line{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.award-head,.award-list-head{justify-content:space-between}
+.award-head{padding-bottom:10px;border-bottom:1px solid #354050}
+.award-head-copy{align-items:baseline}
+.award-drafts button.dev-secondary,.award-drafts button.dev-primary,.award-dialog button{width:auto;min-height:32px;padding:4px 8px;border-radius:7px;font:650 12px/1.35 system-ui}
+.award-drafts button[aria-pressed=true]{background:#293927;color:#bcfa75}
+.award-drafts button[data-success=true],.award-drafts button[data-success=true]:disabled{opacity:1;background:#293e2a;color:#c5f499;border:1px solid #6f9c5e}
+.award-drafts button:focus-visible,.award-drafts summary:focus-visible,.award-icon-file:focus-within{outline:2px solid #bcfa75;outline-offset:2px}
+.award-drafts .award-refresh{display:inline-flex;align-items:center;gap:5px}
+.award-switch,.award-switch[aria-checked=true]{display:inline-flex;align-items:center;gap:7px;width:auto;min-height:32px;padding:4px 6px;background:transparent;color:#e3eaf3;border:0;font:650 12px/1.35 system-ui}
+.award-switch[aria-checked=true] .cd-switch-track{background:#bcfa75;border-color:#bcfa75}
+.award-switch[aria-checked=true] .cd-switch-track:after{transform:translateX(16px);background:#25321f}
+.award-work{display:grid;grid-template-columns:minmax(155px,.77fr) minmax(0,1.7fr);gap:10px;align-items:start;margin-top:10px}
+.award-well{background:#141a22;border:1px solid #354050;border-radius:10px;min-width:0;padding:10px 12px}
+.award-list{display:grid;gap:5px;margin:8px 0}
+.award-drafts button.award-entry{display:flex;align-items:center;gap:7px;width:100%;text-align:left;border:1px solid #394554;padding:6px 8px}
+.award-drafts button.award-entry[aria-pressed=true]{background:#283728;border-color:#648452;color:#e4f6d5}
+.award-entry small{font-size:11px}
+.award-icon{display:grid;place-items:center;inline-size:27px;block-size:27px;flex:0 0 27px;background:#344653;color:#c9e6ef;border-radius:6px;overflow:hidden}
+.award-icon img{width:100%;height:100%;object-fit:cover}
+.award-drafts details{margin-top:5px}
+.award-drafts summary{cursor:pointer}
+.award-guide{white-space:pre-wrap}
+.award-draft-form{width:100%;margin:0}
+.award-draft-form header{display:grid;gap:1px}
+.award-tabs{margin:8px 0 7px;padding-bottom:7px;border-bottom:1px solid #354050}
+.award-fields{padding:0;margin:0;border:0;min-width:0}
+.award-fields>label{display:grid;gap:3px;margin-top:6px;color:#c6d1de;font-size:12px}
+.award-fields input:not([type=file]),.award-fields textarea{width:100%;min-width:0;padding:5px 7px;background:#101319;border:1px solid #3b4658;border-radius:6px;color:#f4f6fb;margin:0;min-height:31px;font:13px/1.4 system-ui}
+.award-fields textarea{resize:vertical}
+.award-fields [aria-invalid=true]{border-color:#ffb5a7}
+.award-fields>small{font-size:10px;text-align:right}
+.award-icon-line{margin:6px 0 3px}
+.award-icon-line>small:last-child{font-size:10px}
+.award-icon-file{position:relative;display:inline-flex;align-items:center;min-height:30px;padding:4px 8px;background:#242c38;border-radius:7px;cursor:pointer;font:650 12px system-ui}
+.award-icon-file input{position:absolute;inset:0;opacity:0;width:100%;height:100%;cursor:pointer;margin:0}
+.award-form-footer{justify-content:space-between;border-top:1px solid #354050;margin-top:8px;padding-top:7px}
+.award-form-footer>div{margin-left:auto}
+.award-draft-preview{display:grid;gap:7px;min-height:145px}
+.award-draft-badge{display:flex;align-items:center;gap:8px;padding:9px;border:1px solid #354050;border-radius:8px}
+.award-draft-badge[data-locked=true] img{filter:grayscale(1)}
+.award-draft-publish{margin-top:8px;display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;color:#aab8ca;font-size:12px}
+.award-draft-publish strong{color:#dbe4f0}
+.award-dialog{width:min(440px,calc(100% - 24px));color:#f4f6fb;background:#1a2029;border:1px solid #354050;border-radius:12px;padding:14px}
+.award-dialog h3{margin:0}
+.award-dialog p{margin:6px 0 10px}
+.award-dialog .award-draft-options{justify-content:flex-end}
+.award-dialog::backdrop{background:#06090dcc}
+@media(max-width:630px){.award-work{grid-template-columns:minmax(0,1fr)}}
+@media(pointer:coarse){.award-drafts button.dev-secondary,.award-drafts button.dev-primary,.award-switch,.award-icon-file{min-height:40px}}
+/* The Services canvas already supplies its own panel. Override app-wide cards and form defaults locally. */
+.award-drafts,.award-drafts .award-draft-preview{padding:0;background:transparent;border:0;border-radius:0}
+.award-drafts code,.award-dialog code{display:inline;width:auto;padding:0;border:0;border-radius:0;background:none;color:#bbcadc;margin:0;font:11px/1.5 ui-monospace,monospace}
+.award-drafts code.award-guide{display:block;margin-top:5px}
+.services .award-fields>label{display:grid;align-items:start;gap:3px;margin-top:6px;color:#c6d1de;font-size:12px}
+.developer .award-fields textarea{min-height:54px;padding:5px 7px;border-radius:6px;margin:0;font:13px/1.4 system-ui}
+.services label.award-icon-file{display:inline-flex;color:#e3eaf3;font:650 12px system-ui}
+.services .award-fields input:not([type=file]){margin:0}
+.award-drafts .award-head h3{margin:0}

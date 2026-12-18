@@ -10,15 +10,19 @@ url = base + '/developer/games/' + game + '/?view=services#awards'
 web = Path(__file__).resolve().parents[1] / 'web'
 project = dict(game=game, title='Orbital Garden', owned=True)
 config = dict(revision=3, services=dict(awards=True),
-              manifest=dict(achievements=[dict(id='chests', title='Find treasure', goal=10)]),
+              manifest=dict(achievements=[dict(id='chests', title='Find treasure', goal=10),
+                                          dict(id='arrival', title='First arrival', goal=1)]),
               listing=dict(name={}, description={}, assets={}))
 definitions = config['manifest']['achievements']
 
 with sync_playwright() as pw:
-    browser = pw.chromium.launch(executable_path=os.getenv('CHROMIUM', '/tmp/chromium'), args=['--no-sandbox'])
     for lang, width in [('en', 1280), ('uk', 320)]:
+        browser = pw.chromium.launch(executable_path=os.getenv('CHROMIUM', '/tmp/chromium'), args=['--no-sandbox','--disable-gpu','--no-zygote','--single-process'])
         drafts, writes, errors, publications = [], [], [], []
         mode = {'published_build': False}
+        cfg = {**config, 'services': dict(config['services'])}
+        flag_writes = []
+        stats_reads = []
 
         def route(r):
             u = r.request.url
@@ -33,9 +37,14 @@ with sync_playwright() as pw:
                 data = [project] if body['action']=='list' else dict(project, assets={}, builds=[], submissions=[], testers=[])
                 return r.fulfill(json=dict(developer=data))
             if u.endswith('/developer/services/'+game):
-                assert not r.request.post_data_json
-                return r.fulfill(json=config)
+                body = r.request.post_data_json
+                if body:
+                    assert body==dict(revision=3,services=dict(awards=False)),body
+                    flag_writes.append(body)
+                    cfg.update(revision=4,services=dict(awards=False))
+                return r.fulfill(json=cfg)
             if u.endswith('/id/usage'):
+                stats_reads.append(True)
                 parent = dict(Environment='Production', Services=dict(
                     achievements=2, releases=[], versions=[], usageMonth=r.request.post_data_json['code']))
                 return r.fulfill(json=dict(usage=[parent]))
@@ -73,37 +82,64 @@ with sync_playwright() as pw:
         def button(en,uk):
             return area.get_by_role('button',name=word(en,uk),exact=True)
         expect(area).to_contain_text(word('Publish is unavailable','Публікація стане доступною'))
-        button('Set up','Налаштувати').click()
+        toggle=area.get_by_role('switch',name=word('In the next build','У наступній збірці'))
+        expect(toggle).to_have_attribute('aria-checked','true')
+        toggle.click()
+        expect(toggle).to_have_attribute('aria-checked','false')
+        assert not flag_writes
+        button('Save','Зберегти').click()
+        expect(button('✓ Saved','✓ Збережено')).to_have_attribute('data-success','true')
+        assert len(flag_writes)==1
+        expect(p.locator('.award-entry')).to_have_count(2)
+        p.locator('.award-entry').nth(1).click()
+        expect(p.locator('.award-draft-form h4')).to_have_text('First arrival')
+        p.locator('.award-entry').first.click()
+        button('English','English').click()
         area.get_by_label(word('Display name','Назва')).fill('Discard this')
+        expect(p.locator('.award-entry').nth(1)).to_be_disabled()
+        expect(button('Refresh','Оновити')).to_be_disabled()
         button('Cancel','Скасувати').click()
         assert not writes
-        button('Set up','Налаштувати').click()
+        expect(p.locator('.award-entry').nth(1)).to_be_enabled()
+        usage_before = len(stats_reads)
+        button('Refresh','Оновити').click()
+        expect(button('Refresh','Оновити')).to_be_enabled()
+        assert len(stats_reads)>usage_before
+        button('English','English').click()
         area.get_by_label(word('Display name','Назва')).fill('Synthetic Explorer')
-        area.get_by_label(word('Secret until earned','Секретне до здобуття')).check()
+        area.get_by_role('switch',name=word('Hide until earned','Приховувати до здобуття')).click()
+        button('Preview','Перегляд').click()
         expect(p.locator('.award-draft-preview')).not_to_contain_text('Synthetic Explorer')
-        button('Earned','Здобуто').click()
+        button('After earning','Після здобуття').click()
         expect(p.locator('.award-draft-preview')).to_contain_text('Synthetic Explorer')
         expect(p.locator('.award-draft-preview')).to_contain_text('10 / 10')
-        button('Locked','Закрито').click()
+        button('Before earning','До здобуття').click()
         expect(p.locator('.award-draft-preview')).not_to_contain_text('Synthetic Explorer')
+        button('Presentation','Оформлення').click()
         button('Save draft','Зберегти чернетку').click()
-        expect(area.locator('[role=status]')).to_contain_text('chests')
+        expect(p.locator('.award-draft-form button[type=submit]')).to_have_attribute('data-success','true')
         assert len(writes)==1 and writes[0]['secret']
         p.reload()
-        button('Edit','Редагувати').click()
+        button('English','English').click()
         expect(area.get_by_label(word('Display name','Назва'))).to_have_value('Synthetic Explorer')
         button('Українська','Українська').click()
         area.get_by_label(word('Display name','Назва')).fill('Мандрівник')
+        button('Preview','Перегляд').click()
         expect(p.locator('.award-draft-preview')).not_to_contain_text('Мандрівник')
-        button('Earned','Здобуто').click()
+        button('After earning','Після здобуття').click()
         expect(p.locator('.award-draft-preview')).to_contain_text('Мандрівник')
         assert p.evaluate('document.documentElement.scrollWidth <= innerWidth'), (lang,width)
         button('Cancel','Скасувати').click()
         mode['published_build']=True
         p.reload()
+        expect(button('Review publication','Перевірити публікацію')).to_be_visible()
+        if output := os.getenv('AWARDS_SCREENSHOTS'):
+            p.screenshot(path=Path(output)/f'achievements-{lang}-{width}.png',full_page=True)
         button('Review publication','Перевірити публікацію').click()
         assert not publications
-        button('Cancel','Скасувати').click()
+        expect(area.get_by_role('dialog')).to_be_visible()
+        p.keyboard.press('Escape')
+        expect(area.get_by_role('dialog')).to_be_hidden()
         assert not publications
         button('Review publication','Перевірити публікацію').click()
         mode['wrong_goal']=True
@@ -113,9 +149,9 @@ with sync_playwright() as pw:
         mode['wrong_goal']=False
         button('Review publication','Перевірити публікацію').click()
         button('Publish presentation','Опублікувати оформлення').click()
-        expect(area).to_contain_text(word('Presentation published.','Оформлення опубліковано.'))
+        expect(area).to_contain_text(word('Presentation published','Оформлення опубліковано'))
         assert len(publications)==1
         assert not errors, errors
         p.close()
-    browser.close()
+        browser.close()
     print('Achievement draft Services route, EN desktop + UK 320px, cancellation, preview secrecy, persistence passed')

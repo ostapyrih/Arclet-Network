@@ -1,5 +1,6 @@
-import {useEffect,useState} from 'react'
+import {useEffect,useId,useState} from 'react'
 import {t} from './language'
+import {ModalFrame} from './modal-frame'
 import {formatGameVersion} from './game-version'
 
 type Release={review_id:number;build_sha512:string;publication_revision:number;version:number;declarations:{id:string;goal:number;title:string}[]}
@@ -10,7 +11,11 @@ export function AchievementPublisher({game,drafts,editing,fallback}:{game:string
  const [review,check]=useState(false)
  const [status,setStatus]=useState('')
  const [pending,lock]=useState(false)
+ const [published,setPublished]=useState(false)
+ const titleId=useId()
  const [reload,retry]=useState(0)
+ const draftRevisions=drafts.map(d=>d.code+':'+d.revision).sort().join(',')
+ useEffect(()=>setPublished(false),[draftRevisions])
  useEffect(()=>{
   const ac=new AbortController()
   setRelease(undefined)
@@ -29,7 +34,7 @@ export function AchievementPublisher({game,drafts,editing,fallback}:{game:string
  if(!release)return <p className="award-draft-publish">{status||fallback}</p>
  const selected=Object.fromEntries(drafts.filter(d=>release.declarations.some(a=>a.id===d.code&&a.goal===d.goal)).map(d=>[d.code,d.revision]))
  async function publish(release:Release){
-  lock(true);setStatus('')
+  lock(true);setStatus('');setPublished(false)
   try{
    const r=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},
     body:JSON.stringify({review_id:release.review_id,build_sha512:release.build_sha512,
@@ -47,20 +52,30 @@ export function AchievementPublisher({game,drafts,editing,fallback}:{game:string
    }
    const next=await r.json()
    setRelease({...release,publication_revision:next.publication_revision})
-   check(false);setStatus(t('Presentation published.','Оформлення опубліковано.'))
+   check(false);setPublished(true)
   }catch{setStatus(t('Could not verify or publish the presentation.','Не вдалося перевірити або опублікувати оформлення.'))}
   finally{lock(false)}
  }
- return <div className="award-draft-publish">
-  <strong>{t('Release candidate for presentation','Збірка для публікації оформлення')} · v{formatGameVersion(release.version)}</strong>
-  <small>{t('Store review','Рев’ю в Store')} #{release.review_id} · <code>{release.build_sha512.slice(0,12)}</code></small>
-  <small>{release.declarations.length} {t('declared','задекларовано')} · {Object.keys(selected).length} {t('matching drafts','відповідних чернеток')}</small>
-  {review&&!editing?<><p>{t('Publish the presentation for this released build? IDs without a draft use the public title from the build. Other drafts stay private. No player progress changes.',
-   'Опублікувати оформлення для цієї збірки? Для ID без чернетки публікується назва зі збірки. Інші чернетки приватні. Прогрес не зміниться.')}</p>
-   <div className="award-draft-options">
-    <button className="dev-secondary" disabled={pending} onClick={()=>check(false)}>{t('Cancel','Скасувати')}</button>
-    <button disabled={pending} onClick={()=>void publish(release)}>{t('Publish presentation','Опублікувати оформлення')}</button>
-   </div></>:<button className="dev-secondary" disabled={editing} onClick={()=>check(true)}>{t('Review publication','Перевірити публікацію')}</button>}
-  {status&&<p role="status">{status}</p>}
- </div>
+ return <>
+  <div className="award-draft-publish">
+   <span><strong>Store v{formatGameVersion(release.version)}</strong> · {t('Review','Рев’ю')} #{release.review_id} · {release.declarations.length} {t('in build','у збірці')} · {Object.keys(selected).length} {t('matching drafts','відповідних чернеток')}</span>
+   <button className="dev-secondary" disabled={editing} data-success={published||undefined} aria-live="polite"
+    onClick={()=>{setStatus('');check(true)}}>
+    {published?t('✓ Presentation published','✓ Оформлення опубліковано'):t('Review publication','Перевірити публікацію')}
+   </button>
+  </div>
+  {status&&<p role="alert">{status}</p>}
+  <ModalFrame open={review&&!editing} className="award-dialog" labelledBy={titleId} blockDismiss={pending} onDismiss={()=>check(false)}>
+   {close=><>
+    <h3 id={titleId}>{t('Publish the presentation?','Опублікувати оформлення?')}</h3>
+    <small>Store v{formatGameVersion(release.version)} · #{release.review_id} · <code>{release.build_sha512.slice(0,12)}</code></small>
+    <p>{t('IDs without a draft use the public title from the build. Other drafts stay private. Player progress does not change.',
+      'Для ID без чернетки лишиться назва зі збірки. Інші чернетки приватні. Прогрес гравців не зміниться.')}</p>
+    <div className="award-draft-options">
+      <button className="dev-secondary" type="button" disabled={pending} onClick={close} data-dialog-focus>{t('Cancel','Скасувати')}</button>
+      <button type="button" disabled={pending} onClick={()=>void publish(release)}>{t('Publish presentation','Опублікувати оформлення')}</button>
+    </div>
+   </>}
+  </ModalFrame>
+ </>
 }

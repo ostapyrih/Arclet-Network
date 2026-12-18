@@ -137,7 +137,7 @@ export function Services({nick,game,owner}:{nick:string;game:string;owner:boolea
           data-pending={owner&&settings.changed.includes(id)||undefined}>{guides[id][0]}</a>)}
         {owner&&<><a href="#cloud-data" aria-current={cloud&&!storage?'page':undefined}>Cloud Database</a><a href="#cloud-storage" aria-current={storage?'page':undefined}>Cloud Storage</a></>}
       </nav>
-      {cloud?<CloudData key={game+':'+page} storage={storage} game={game} environment={u?.Environment} failed={failed} retry={retry}/>:<div className="svc-data">
+      {cloud?<CloudData key={game+':'+page} storage={storage} game={game} environment={u?.Environment} failed={failed} retry={retry}/>:active==='awards'&&owner?<DeveloperAchievements key={game} game={game} settings={settings} unlocks={s?.achievements} refreshUsage={retry}/>:<div className="svc-data">
       <ServiceHeader game={game} owner={owner} id={active} state={settings}/>
       <div className="svc-heading">
         <h3>{t('Usage','Використання')}</h3>
@@ -172,7 +172,6 @@ export function Services({nick,game,owner}:{nick:string;game:string;owner:boolea
             <span>{t('Records','Записів')} {num(c.records)}</span><b>{size(c.bytes)}</b></div>)}
         </>}
         {active==='awards'&&<Stats rows={[[t('Unlocks · all time','Відкриті досягнення · за весь час'),s.achievements]]}/>}
-        {active==='awards'&&owner&&<DeveloperAchievements key={game} game={game}/>}
         <Registration service={active} services={s}/>
       </>}
       </div>}
