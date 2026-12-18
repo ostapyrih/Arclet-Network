@@ -14,7 +14,7 @@ const label=(s:string)=>({
   'start-failed':t('Runtime module could not start','Модуль не запустився'),exited:t('Process exited','Процес завершився'),
 }[s]||s)
 
-export function RuntimeInstances({game,releases}:{game:string;releases:Release[]}){
+export function RuntimeInstances({game,releases,view,selectView,revision}:{game:string;releases:Release[];view:'servers'|'templates';selectView:(v:'servers'|'templates')=>void;revision:number}){
   const [data,set]=useState<Worker>()
   const [busy,lock]=useState(false)
   const [error,warn]=useState('')
@@ -25,6 +25,10 @@ export function RuntimeInstances({game,releases}:{game:string;releases:Release[]
   const [key,name]=useState('')
   const [opened,open]=useState<number>()
   const [events,setEvents]=useState<LifecycleEvent[]>()
+  const [eventFailed,failEvents]=useState(false)
+  const [starting,showStart]=useState(false)
+  const [filter,filterBy]=useState('')
+  const [readError,readFail]=useState(false)
   const endpoint='/api/v1/developer/runtime/'+encodeURIComponent(game)
   const available=releases.filter(r=>r.kind==='sessions'&&r.registered&&r.wasm&&r.wasm_registered)
   const send=async (patch:object,signal?:AbortSignal)=>{
@@ -40,23 +44,23 @@ export function RuntimeInstances({game,releases}:{game:string;releases:Release[]
       reading=true
       try{
         const d=await send({action:'list'},abort.signal)
-        if(!abort.signal.aborted)set(d)
-      }catch{if(!abort.signal.aborted)warn(t('Could not refresh servers.','Не вдалося оновити сервери.'))}
+        if(!abort.signal.aborted){set(d);readFail(false)}
+      }catch{if(!abort.signal.aborted)readFail(true)}
       finally{reading=false}
     }
     void read()
     const timer=setInterval(()=>{if(!document.hidden)void read()},5000)
     return()=>{abort.abort();clearInterval(timer)}
-  },[endpoint,refresh])
+  },[endpoint,refresh,revision])
   useEffect(()=>{
-    if(opened===undefined)return
+    if(opened===undefined||view!=='servers')return
     const abort=new AbortController()
-    setEvents(undefined)
+    setEvents(undefined);failEvents(false)
     send({action:'events',id:opened},abort.signal).then(result=>{
       if(!abort.signal.aborted)setEvents(result.events)
-    }).catch(()=>{if(!abort.signal.aborted)setEvents([])})
+    }).catch(()=>{if(!abort.signal.aborted)failEvents(true)})
     return()=>abort.abort()
-  },[endpoint,opened,refresh])
+  },[endpoint,opened,refresh,revision,view])
   async function change(input:object){
     lock(true);warn('')
     try{await send(input);tick(i=>i+1);return true}
@@ -64,25 +68,28 @@ export function RuntimeInstances({game,releases}:{game:string;releases:Release[]
     finally{lock(false)}
   }
   const selectedTemplate=data?.templates.find(spec=>spec.template===target)||data?.templates[0]
-  return <section className="svc-section svc-runtime-servers" aria-label={t('Servers','Сервери')}>
-    <div className="svc-live-header">
-      <div><h3>{t('Servers','Сервери')}</h3>
-        <span>{t('Start a WASM instance by key. Your game owns its state.','Запускай WASM-інстанси за ключем. Станом керує код гри.')}</span>
-      </div>
-      <button type="button" className="dev-secondary" disabled={!data||busy||!available.length} onClick={()=>{
+  const selected=data?.instances.find(i=>i.id===opened)
+  const rows=data?.instances.filter(i=>!filter||i.template===filter)??[]
+  const title=view==='templates'?t('Templates','Шаблони'):t('Servers','Сервери')
+  return <section className="svc-section svc-runtime-servers" aria-label={title}>
+    <div className="svc-toolbar"><h3>{title}{data?' · '+(view==='templates'?data.templates.length:data.instances.length):''}</h3>
+      {view==='templates'&&data&&available.length>0&&<button type="button" className="dev-secondary" disabled={busy} onClick={()=>{
         showCreate(true);edit({template:'',version:available[0].version,seats:available[0].capacity,limit:2,allowPlayers:false,autostart:false,alwaysOn:false,idleSeconds:120})
-      }}>{t('New template','Новий шаблон')}</button>
+      }}>{t('New template','Новий шаблон')}</button>}
+      {view==='servers'&&data&&selectedTemplate&&!starting&&<button type="button" disabled={busy||!data.workerReady} onClick={()=>showStart(true)}>{t('Start server','Запустити сервер')}</button>}
     </div>
-    {!data&&!error&&<p role="status">{t('Loading servers…','Завантажуємо сервери…')}</p>}
+    {!data&&!readError&&<p role="status">{t('Loading servers…','Завантажуємо сервери…')}</p>}
+    {readError&&<p role="alert">{t('Could not refresh servers.','Не вдалося оновити сервери.')}</p>}
     {error&&<p role="alert">{error}</p>}
     {data&&!data.workerReady&&<p role="status">{t('Runtime worker unavailable. Settings are saved; servers cannot start yet.','Вузол Runtime недоступний. Налаштування збережені, але сервери поки не запустяться.')}</p>}
-    {data&&!available.length&&<p className="svc-muted">{t('Register a WASM Sessions build to create a template.','Зареєструй збірку WASM із Sessions, щоб створити шаблон.')}</p>}
-    {data&&data.templates.length>0&&<div className="svc-inline-summary">
+    {view==='templates'&&data&&!available.length&&<p className="svc-muted">{t('Register a WASM Sessions build to create a template.','Зареєструй збірку WASM із Sessions, щоб створити шаблон.')} <a href="?view=builds#service-test-builds">{t('Open builds','Відкрити збірки')}</a></p>}
+    {view==='templates'&&data&&available.length>0&&!data.templates.length&&!editing&&<p className="svc-muted">{t('Create a template to choose a build, capacity and startup policy.','Створи шаблон і задай збірку, місткість та умови запуску.')}</p>}
+    {view==='templates'&&data&&data.templates.length>0&&<div className="svc-inline-summary">
       {data.templates.map(spec=><button type="button" className="dev-secondary" key={spec.template} disabled={busy} onClick={()=>{showCreate(false);edit(spec)}}>
-        {spec.template} · v{formatGameVersion(spec.version)}
+        <strong>{spec.template}</strong> · v{formatGameVersion(spec.version)} · {spec.seats} {t('seats','місць')} · {t('limit','ліміт')} {spec.limit}
       </button>)}
     </div>}
-    {editing&&<form className="svc-policy" onSubmit={async e=>{e.preventDefault();if(await change({action:'configure',spec:editing}))edit(null)}}>
+    {view==='templates'&&editing&&<form className="svc-policy" onSubmit={async e=>{e.preventDefault();if(await change({action:'configure',spec:editing}))edit(null)}}>
       <fieldset disabled={busy}>
         <label>{t('Template','Шаблон')} <input value={editing.template} maxLength={24} pattern="[A-Za-z0-9_\-]+" required readOnly={!create}
           onChange={e=>edit({...editing,template:e.currentTarget.value})}/></label>
@@ -103,30 +110,41 @@ export function RuntimeInstances({game,releases}:{game:string;releases:Release[]
         <button type="button" className="dev-secondary" onClick={()=>edit(null)}>{t('Cancel','Скасувати')}</button>
       </fieldset>
     </form>}
-    {data&&selectedTemplate&&<form className="svc-policy" onSubmit={async e=>{
-      e.preventDefault();if(await change({action:'start',template:selectedTemplate.template,key}))name('')
+    {view==='servers'&&starting&&data&&selectedTemplate&&<form className="svc-policy" onSubmit={async e=>{
+      e.preventDefault();if(await change({action:'start',template:selectedTemplate.template,key})){name('');showStart(false)}
     }}>
       <fieldset disabled={busy||!data.workerReady}>
         <label>{t('Template','Шаблон')} <select value={selectedTemplate.template} onChange={e=>pick(e.currentTarget.value)}>
           {data.templates.map(s=><option key={s.template} value={s.template}>{s.template}</option>)}
         </select></label>
-        <label>{t('Instance key','Ключ інстансу')} <input value={key} required maxLength={64} onChange={e=>name(e.currentTarget.value)}/></label>
+        <label>{t('Instance key','Ключ інстансу')} <input autoFocus value={key} required maxLength={64} onChange={e=>name(e.currentTarget.value)}/></label>
         <button type="submit" className="dev-secondary">{t('Start server','Запустити сервер')}</button>
+        <button type="button" className="dev-secondary" onClick={()=>showStart(false)}>{t('Cancel','Скасувати')}</button>
       </fieldset>
     </form>}
-    {data&&!data.instances.length&&<p className="svc-muted">{t('No instances yet. Start one here or let the game request it.','Інстансів ще немає. Запусти тут або з гри.')}</p>}
-    {data?.instances.map(i=><div key={i.id} className="svc-line svc-build-row">
-      <div className="svc-build-name"><strong>{i.key}</strong><span>{i.template} · v{formatGameVersion(i.version)} · #{i.id}</span></div>
-      <small>{label(i.state)} · {i.players}/{i.seats} {t('connected','підключено')}{i.state==='ready'? ' · '+i.cpuMillis+' ms CPU':''}</small>
-      <div className="svc-inline-summary">
-        {i.desired!=='stopped'&&<button type="button" className="dev-secondary" disabled={busy} onClick={()=>void change({action:'stop',id:i.id})}>{t('Stop','Зупинити')}</button>}
-        <button type="button" className="dev-secondary" disabled={busy||!data.workerReady} onClick={()=>void change({action:'restart',id:i.id})}>
-          {i.desired==='stopped'?t('Start','Запустити'):t('Restart','Перезапустити')}</button>
-        <button type="button" aria-expanded={opened===i.id} className="dev-secondary" onClick={()=>open(opened===i.id?undefined:i.id)}>
-          {t('Events','Події')}</button>
-      </div>
-      {opened===i.id&&(events?.length?<ul>{events.map((event,j)=><li key={j}>{label(event.event)} · <time dateTime={event.at}>{event.at.slice(0,19).replace('T',' ')} UTC</time></li>)}</ul>:
-        <p>{events?t('No events recorded.','Подій немає.'):t('Loading events…','Завантажуємо події…')}</p>)}
-    </div>)}
+    {view==='servers'&&data&&<>
+      {data.templates.length>1&&<label>{t('Filter by template','Фільтр за шаблоном')} <select value={filter} onChange={e=>{filterBy(e.currentTarget.value);open(undefined)}}>
+        <option value="">{t('All templates','Усі шаблони')}</option>{data.templates.map(s=><option key={s.template}>{s.template}</option>)}</select></label>}
+      {!data.templates.length?<p className="svc-muted">{t('A server needs a template.','Для сервера потрібен шаблон.')} <button type="button" className="dev-secondary" onClick={()=>selectView('templates')}>{t('Open templates','Відкрити шаблони')}</button></p>:
+        !rows.length&&<p className="svc-muted">{t('No instances yet. Start one here or let the game request it.','Інстансів ще немає. Запусти тут або з гри.')}</p>}
+      {!!rows.length&&<div><div className="svc-cols" aria-hidden="true"><span>{t('Key','Ключ')}</span><span>{t('Template','Шаблон')}</span><span>{t('State','Стан')}</span><span>{t('Players','Гравці')}</span></div><ul className="svc-instance-list">{rows.map(i=><li key={i.id}>
+        <button className="svc-instance-row" type="button" aria-expanded={opened===i.id} onClick={()=>open(opened===i.id?undefined:i.id)}>
+          <strong>{i.key}</strong><span>{i.template}</span><span>{label(i.state)}</span><span>{i.players}/{i.seats} {t('players','гравців')}</span>
+        </button>
+      </li>)}</ul></div>}
+      {selected&&<section aria-label={t('Selected server','Вибраний сервер')} className="svc-instance-detail">
+        <h4>{selected.key}</h4>
+        <p>{selected.template} · v{formatGameVersion(selected.version)} · #{selected.id}
+          {selected.state==='ready'&&' · '+selected.cpuMillis+' '+t('ms CPU','мс CPU')}</p>
+        <div className="svc-inline-summary">
+          {selected.desired!=='stopped'&&<button type="button" className="dev-secondary" disabled={busy} onClick={()=>void change({action:'stop',id:selected.id})}>{t('Stop','Зупинити')}</button>}
+          <button type="button" className="dev-secondary" disabled={busy||!data.workerReady} onClick={()=>void change({action:'restart',id:selected.id})}>
+            {selected.desired==='stopped'?t('Start','Запустити'):t('Restart','Перезапустити')}</button>
+        </div><h4>{t('Events','Події')}</h4>
+        {eventFailed?<p role="alert">{t('Could not load events. Try Refresh.','Не вдалося завантажити події. Натисни «Оновити».')}</p>:
+          events?.length?<ul>{events.map((event,j)=><li key={j}>{label(event.event)} · <time dateTime={event.at}>{event.at.slice(0,19).replace('T',' ')} UTC</time></li>)}</ul>:
+          <p>{events?t('No events recorded.','Подій немає.'):t('Loading events…','Завантажуємо події…')}</p>}
+      </section>}
+    </>}
   </section>
 }

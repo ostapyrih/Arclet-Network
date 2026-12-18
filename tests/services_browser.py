@@ -125,7 +125,18 @@ with sync_playwright() as pw:
     submit = settings.locator('button[type=submit]')
     refresh = svc.get_by_role('button',name='Refresh',exact=True)
     def tab(key):
-        svc.locator(f'a[href="#{key}"]').click()
+        link=svc.locator(f'a[href="#{key}"]')
+        link.click()
+        expect(link).to_have_attribute("aria-current","page")
+        sdk()
+    def sdk():
+        details=svc.locator('.svc-sdk')
+        details.wait_for(state='attached')
+        if not details.evaluate('(d)=>d.open'):
+            details.locator(':scope > summary').click()
+    def section(name):
+        svc.locator('.svc-runtime-tabs').get_by_role('button',name=name,exact=True).click()
+    sdk()
     expect(svc.get_by_role('alert')).to_contain_text('Could not update live data')
     expect(limit).to_have_value('4')
     limit.fill('33')
@@ -145,11 +156,50 @@ with sync_playwright() as pw:
     mode['usage']='hold'
     refresh.click()
     expect(refresh).to_be_disabled()
+    expect(refresh.locator('[data-spin]')).to_have_count(1)
     assert held
     req,data=held.pop()
     req.fulfill(json=dict(usage=[data]))
     expect(svc.locator('.svc-time')).to_contain_text('19:11:10 UTC')
     expect(refresh).to_be_enabled()
+    expect(svc.locator('.svc-live-sessions')).to_have_count(0)
+    expect(svc.locator('input[type=month]')).to_have_count(0)
+    mode['usage']='ok'
+    auto=svc.locator('section').filter(has=p.get_by_role('heading',name='Automatic matchmaking',exact=True))
+    expect(auto.get_by_role('button',name='Save queue')).to_be_disabled()
+    expect(auto.get_by_label('Transport')).not_to_be_visible()
+    auto.get_by_role('switch',name='Accept new searches').check()
+    auto.get_by_role('spinbutton').fill('3')
+    auto.get_by_role('button',name='Save queue').click()
+    expect(auto).to_contain_text('5 rosters assembled')
+    expect(auto).to_contain_text('2 waiting')
+    expect(auto.get_by_role('button',name='Saved')).to_have_attribute('data-saved','true')
+    expect(auto.get_by_role('button',name='Saved')).to_be_disabled()
+    assert queue_writes==[dict(version=0x10001,seats=3,transport='wasm',enabled=True)]
+    assert writes==[dict(revision=3,services=dict(runtime=True))]
+    tab('runtime')
+    servers=svc.get_by_role('region',name='Servers')
+    expect(servers.get_by_role('textbox',name='Instance key')).to_have_count(0)
+    servers.get_by_role('button',name='Open templates').click()
+    templates=svc.get_by_role('region',name='Templates')
+    templates.get_by_role('button',name='New template').click()
+    templates.get_by_role('textbox',name='Template').fill('sector')
+    templates.get_by_role('checkbox',name='Start missing instances on request').check()
+    templates.get_by_role('button',name='Save template').click()
+    section('Servers')
+    servers.get_by_role('button',name='Start server').click()
+    servers.get_by_role('textbox',name='Instance key').fill('β/zone-2')
+    servers.get_by_role('button',name='Start server').click()
+    expect(servers.get_by_text('β/zone-2',exact=True)).to_be_visible()
+    expect(servers.get_by_role('button',name='Stop',exact=True)).to_have_count(0)
+    servers.get_by_role('button',name='β/zone-2',exact=False).click()
+    expect(servers.get_by_role('region',name='Selected server')).to_contain_text('2 ms CPU')
+    expect(servers.get_by_text('Started ·',exact=False)).to_be_visible()
+    servers.get_by_role('button',name='Stop',exact=True).click()
+    expect(servers).to_contain_text('Stopped')
+    assert [a['action'] for a in runtime_calls]==['configure','start','events','stop','events']
+    section('Diagnostics')
+    svc.get_by_text('Active sessions and network traffic',exact=True).click()
     live=svc.locator('.svc-live-sessions')
     expect(live.locator('.svc-session-list:visible li')).to_have_count(2)
     expect(live).to_contain_text('2 sessions')
@@ -159,36 +209,11 @@ with sync_playwright() as pw:
     expect(live.get_by_text('Persistent worlds',exact=False)).to_have_count(0)
     expect(live).not_to_contain_text('older API')
 
-    mode['usage']='ok'
-    auto=svc.locator('section').filter(has=p.get_by_role('heading',name='Automatic matchmaking',exact=True))
-    expect(auto.get_by_role('button',name='Save queue')).to_be_disabled()
-    auto.get_by_role('checkbox',name='Accept new searches').check()
-    auto.get_by_role('spinbutton').fill('3')
-    auto.get_by_role('button',name='Save queue').click()
-    expect(auto).to_contain_text('5 rosters assembled')
-    expect(auto).to_contain_text('2 waiting')
-    assert queue_writes==[dict(version=0x10001,seats=3,transport='wasm',enabled=True)]
-    assert writes==[dict(revision=3,services=dict(runtime=True))]
-    tab('runtime')
-    servers=svc.get_by_role('region',name='Servers')
-    servers.get_by_role('button',name='New template').click()
-    servers.get_by_role('textbox',name='Template').fill('sector')
-    servers.get_by_role('checkbox',name='Start missing instances on request').check()
-    servers.get_by_role('button',name='Save template').click()
-    servers.get_by_role('textbox',name='Instance key').fill('β/zone-2')
-    servers.get_by_role('button',name='Start server').click()
-    expect(servers.get_by_text('β/zone-2',exact=True)).to_be_visible()
-    servers.get_by_role('button',name='Events').click()
-    expect(servers.get_by_text('Started ·',exact=False)).to_be_visible()
-    servers.get_by_role('button',name='Stop',exact=True).click()
-    expect(servers).to_contain_text('Stopped')
-    assert [a['action'] for a in runtime_calls]==['configure','start','events','stop','events']
-    tab('matches')
-    svc.get_by_text('Multiplayer traffic and activity',exact=True).click()
-    expect(svc.locator('.svc-usage')).to_contain_text('Not matchmaking searches')
     svc.locator('input[type=month]').fill('2023-02')
-    expect(svc.locator('.svc-stats dd').first).to_have_text('23')
+    expect(svc.get_by_text('Player minutes',exact=True).locator('..').locator('dd')).to_have_text('23')
+    tab('matches')
     p.reload()
+    sdk()
     expect(limit).to_have_value('12')
     expect(switch).not_to_be_checked()
     submit.click()
@@ -233,17 +258,20 @@ with sync_playwright() as pw:
     limit.fill('16')
     mode['nick']='AnotherOwner'
     p.reload()
+    sdk()
     expect(limit).to_have_value('8')
     mode['nick']='Sample'
     p.reload()
+    sdk()
     expect(limit).to_have_value('16')
     settings.get_by_role('button',name='Cancel').click()
     tab('runtime')
+    section('Diagnostics')
     expect(svc.locator('.svc-version').first).to_contain_text('RPC unknown')
     expect(svc.locator('.svc-version').nth(1)).to_contain_text('RPC requires a Sessions policy')
     expect(svc.locator('.svc-version').last).to_contain_text('WASM module missing')
+    svc.locator('details > summary').filter(has_text='Recent errors').click()
     expect(svc.get_by_text('Execution timed out',exact=True)).to_be_visible()
-    svc.get_by_text('Runtime execution metrics',exact=True).click()
     expect(svc.locator('.svc-usage')).to_contain_text('WASM calls')
     expect(svc.locator('.svc-usage')).not_to_contain_text('Inbound')
     svc.get_by_text('Server state',exact=True).click()
@@ -255,6 +283,7 @@ with sync_playwright() as pw:
     p.evaluate("([key,rev])=>sessionStorage.setItem(key,JSON.stringify({revision:rev,flags:{storage:false,runtime:false}}))",
                ['arclet:services:v1:Sample:'+game,old])
     p.reload()
+    sdk()
     expect(settings.locator('.svc-dirty')).to_have_text('Unsaved: Runtime')
     submit.click()
     expect(settings.get_by_role('status')).to_contain_text('Saved')
@@ -262,12 +291,26 @@ with sync_playwright() as pw:
 
     samples[0].update(rpc=True,development_build_sha512='a'*128)
     p.reload()
+    section('Diagnostics')
     expect(svc.get_by_role('button',name='Check RPC',exact=True)).to_have_count(0)
     mode['environment']='Development'
     p.reload()
+    section('Diagnostics')
     svc.get_by_role('button',name='Check RPC',exact=True).click()
     expect(svc.get_by_role('status')).to_contain_text('No game state was read or saved.')
     assert len(probes)==1
+    samples[0]['development_build_sha512']=''
+    p.reload()
+    section('Diagnostics')
+    expect(svc.get_by_role('button',name='Check RPC',exact=True)).to_have_count(0)
+    samples[0]['development_build_sha512']='a'*128
+    saved_samples=list(samples)
+    samples[:]=[]
+    tab('matches')
+    refresh.click()
+    expect(svc.get_by_role('heading',name='No eligible builds')).to_be_visible()
+    expect(svc.get_by_role('link',name='Open builds')).to_have_attribute('href','?view=builds#service-test-builds')
+    samples[:]=saved_samples
     for locale in ('en','uk'):
         mode['environment']='Development' if locale=='uk' else 'Production'
         p.evaluate("lang=>localStorage.setItem('arclet-language',lang)", locale)
@@ -279,12 +322,19 @@ with sync_playwright() as pw:
             for key in ('runtime','matches'):
                 tab(key)
                 assert p.evaluate("document.documentElement.scrollWidth <= innerWidth"), (locale,width,key)
+                if key=='runtime':
+                    for panel in (('Servers','Templates','Diagnostics') if locale=='en' else ('Сервери','Шаблони','Діагностика')):
+                        section(panel)
+                        assert p.evaluate("document.documentElement.scrollWidth <= innerWidth"),(locale,width,panel)
+                else:
+                    expect(svc.locator('.svc-live-sessions, .svc-usage, input[type=month]')).to_have_count(0)
                 if width in (390,1280) and os.getenv('ARCLET_SCREENSHOTS'):
                     svc.screenshot(path=f'/tmp/services-next-{key}-{locale}-{width}.png')
 
     config.update(revision=30,services={},manifest={})
     p.evaluate("localStorage.setItem('arclet-language','en')")
     p.reload()
+    sdk()
     settings.get_by_role('button',name='Use defaults').click()
     submit.click()
     expect(settings.get_by_role('status')).to_contain_text('Saved')
