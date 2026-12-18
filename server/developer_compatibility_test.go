@@ -145,7 +145,10 @@ func TestGameSDK013UploadCompatibility(t *testing.T) {
 	}{
 		{"retired SDK", "require Arclet SDK 0.1.6", 2, 1, 36},
 		{"frozen old SDK", "require Arclet SDK 0.1.6", 3, 1, 36},
-		{"latest payload", "", 6, 1, 36},
+		{"baseline payload", "", 6, 1, 36},
+		{"Sessions cleanup payload", "", 9, 1, 36},
+		{"Sessions cleanup wrong ABI", "ABI does not match", 9, 2, 36},
+		{"Sessions cleanup low floor", "compatibility floor is too low", 9, 1, 35},
 		{"mismatched ABI", "ABI does not match", 6, 2, 36},
 		{"unverified floor", "compatibility floor is too low", 6, 1, 35},
 		{"unknown game SDK", "Unsupported pinned SDK version", 99, 1, 36},
@@ -186,7 +189,7 @@ func TestCloudDatabaseRequiresOwnCompatibilityFloor(t *testing.T) {
 		pin, floor uint16
 		valid      bool
 	}{
-		{3, 43, false}, {6, 36, false}, {6, 42, false}, {6, 43, true}, {6, 44, true}, {8, 42, false}, {8, 43, true},
+		{3, 43, false}, {6, 36, false}, {6, 42, false}, {6, 43, true}, {6, 44, true}, {8, 42, false}, {8, 43, true}, {9, 42, false}, {9, 43, true},
 	} {
 		for _, required := range []bool{false, true} {
 			b := compatibilityFixture(true, func(b []byte) {
@@ -225,6 +228,26 @@ func TestSDK018PackagesKeepFilesAndMatchmakingCompatibility(t *testing.T) {
 		p, e := inspectNewBuildUpload("test-game", b)
 		if e != nil || p.compatibility == nil || p.compatibility.SDKVersion != runtimeGameSDK {
 			t.Fatalf("pin=%d runtime SDK refused: %v", patch, e)
+		}
+	}
+}
+
+func TestSDK019CloudFilesCompatibility(t *testing.T) {
+	for _, floor := range []uint16{47, 48, 50} {
+		b := compatibilityFixture(true, func(b []byte) {
+			le.PutUint16(b[332:], 9)
+			le.PutUint16(b[338:], floor)
+			le.PutUint16(b[344:], floor)
+			le.PutUint16(b[346:], 0)
+			le.PutUint32(b[56:], le.Uint32(b[56:])|cloudFilesFeatureBit)
+		})
+		p, err := inspectNewBuildUpload("test-game", b)
+		if floor == 47 {
+			if err == nil || !strings.Contains(err.Error(), "Cloud Data Files requires SDK 0.1.7") {
+				t.Fatalf("low Cloud Files floor: %v", err)
+			}
+		} else if err != nil || p.compatibility == nil || p.compatibility.SDKVersion != sessionsGameSDK {
+			t.Fatalf("floor 0.1.%d: %v; %+v", floor, err, p)
 		}
 	}
 }

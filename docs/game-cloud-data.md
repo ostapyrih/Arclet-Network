@@ -50,7 +50,7 @@ A modified host sharing its own credential is not proof of what code it runs;
 it still cannot override data owner, project or realm after launch. Do not
 store secrets that depend on the trustworthiness of a player host.
 
-Both paths require game SDK 0.1.6, 0.1.7 or 0.1.8 metadata (OS floor 0.1.43)
+Both paths require game SDK 0.1.6–0.1.9 metadata (OS floor 0.1.43)
 and the Cloud Database capability (manifest bit 9), projected
 from the actual immutable uploaded package, and an active owner-enabled realm.
 Success: 200 `{"credential":"cd1.<64 lowercase hex digits>","expiresIn":119}`.

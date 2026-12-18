@@ -154,8 +154,10 @@ func verifyPrimaryGameCloud(t *testing.T, db *sql.DB) {
 
 	game, v := "test-game", 0x010203
 	fixture := os.Getenv("ARCLET_GAME_CLOUD_NATIVE_ARC")
+	sdkFixture, sdkPatch := sessionsGameSDK, uint16(9)
 	if fixture != "" {
 		game, v = "database-demo", 0x000100
+		sdkFixture, sdkPatch = currentGameSDK, 6
 	}
 	exec("INSERT INTO developer_projects(game,owner_id,title) VALUES($1,1,'Cloud Test')", game)
 	native := func(version uint32) []byte {
@@ -164,7 +166,7 @@ func verifyPrimaryGameCloud(t *testing.T, db *sql.DB) {
 			copy(b[76:108], game)
 			le.PutUint32(b[36:], version)
 			le.PutUint32(b[56:], le.Uint32(b[56:])|1<<9)
-			le.PutUint16(b[332:], 6)
+			le.PutUint16(b[332:], sdkPatch)
 			le.PutUint16(b[338:], 43)
 			le.PutUint16(b[344:], 43)
 			le.PutUint16(b[346:], 0)
@@ -181,7 +183,7 @@ func verifyPrimaryGameCloud(t *testing.T, db *sql.DB) {
 	}
 	inspected, e := inspectNewBuildUpload(game, packageBytes)
 	must(e)
-	if inspected.version != v || inspected.compatibility.SDKVersion != currentGameSDK ||
+	if inspected.version != v || inspected.compatibility.SDKVersion != sdkFixture ||
 		inspected.compatibility.Floor != "0.1.43" || inspected.arches != "ESP32, ESP32-S3" && fixture != "" {
 		t.Fatal("wrong package/SDK/floor at strict upload gate")
 	}
@@ -239,7 +241,7 @@ func verifyPrimaryGameCloud(t *testing.T, db *sql.DB) {
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, req)
 		if w.Code != 200 {
-			t.Fatalf("actual owner upload did not accept exact 0.1.6 bytes: %d %s", w.Code, w.Body.String())
+			t.Fatalf("actual owner upload did not accept exact SDK package bytes: %d %s", w.Code, w.Body.String())
 		}
 		var receipt struct {
 			SHA512        string
@@ -247,7 +249,7 @@ func verifyPrimaryGameCloud(t *testing.T, db *sql.DB) {
 			Inspection    *packageInspection `json:"package_inspection"`
 		}
 		must(json.Unmarshal(w.Body.Bytes(), &receipt))
-		if receipt.SHA512 != digest || receipt.Compatibility == nil || receipt.Compatibility.SDKVersion != currentGameSDK ||
+		if receipt.SHA512 != digest || receipt.Compatibility == nil || receipt.Compatibility.SDKVersion != sdkFixture ||
 			receipt.Compatibility.Floor != "0.1.43" || receipt.Inspection == nil || receipt.Inspection.NativeABI != "0.1" {
 			t.Fatal("actual upload receipt did not confirm exact build")
 		}
@@ -259,7 +261,7 @@ func verifyPrimaryGameCloud(t *testing.T, db *sql.DB) {
 	}
 	upload(packageBytes, digestBuild, inspected)
 	upload(storePkg, storePrivate, storeInspected)
-	t.Log("real owner upload handler accepted exact 0.1.6 bytes and issued verifiable fixture AT28; private artifact sink remained local")
+	t.Logf("real owner upload handler accepted exact SDK %s bytes and issued verifiable fixture AT28; private artifact sink remained local", sdkFixture)
 	var review int64
 	must(db.QueryRow(`INSERT INTO developer_submissions(project,sha512,title,description,title_en,description_en,assets,status)
  VALUES($1,$2,'test','','test','','{}','published') RETURNING id`, game, storePrivate).Scan(&review))
@@ -653,7 +655,7 @@ func verifyPrimaryGameCloud(t *testing.T, db *sql.DB) {
 			copy(b[76:108], game)
 			le.PutUint32(b[36:], uint32(fileV))
 			le.PutUint32(b[56:], le.Uint32(b[56:])|cloudFilesFeatureBit)
-			le.PutUint16(b[332:], 7)
+			le.PutUint16(b[332:], 9)
 			le.PutUint16(b[338:], 48)
 			le.PutUint16(b[344:], 48)
 			le.PutUint16(b[346:], 0)
