@@ -200,7 +200,7 @@ func gameCloudOwnerRun(ctx context.Context, tx *sql.Tx, session []byte, in gameC
 			} else {
 				_, e = tx.ExecContext(ctx, `INSERT INTO arclet_game_cloud.cd_collections
  (environment,game,name,kind,schema_version,owner_limit,byte_limit,item_limit,shared,access_rules,rules_revision)
- VALUES($1,$2,$3,$6,1,8,CASE WHEN $6='files' THEN 4194304 ELSE 65536 END,64,$4,$5::jsonb,1)`, in.Environment, out.Game, in.Name, *in.Shared, string(in.Rules), kind)
+ VALUES($1,$2,$3,$6,1,8,CASE WHEN $6='files' THEN $7 ELSE 65536 END,64,$4,$5::jsonb,1)`, in.Environment, out.Game, in.Name, *in.Shared, string(in.Rules), kind, clouddata.GameFilesCollectionBytes)
 			}
 			if e != nil {
 				return e

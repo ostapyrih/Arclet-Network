@@ -30,19 +30,23 @@ export function CloudData({game,environment,failed,retry,storage=false}:{game:st
   </div>
 }
 
-function StorageTitle({enabled,busy=false,refresh,access,realm}:{enabled?:boolean;busy?:boolean;refresh?:()=>void;access?:()=>void;realm?:Realm}){
+function StorageTitle({enabled,busy=false,refreshing=false,refresh,access,realm}:{enabled?:boolean;busy?:boolean;refreshing?:boolean;refresh?:()=>void;access?:()=>void;realm?:Realm}){
   return <>
     <div className="cd-storage-title">
-      <h3>Cloud Storage</h3>
+      <div className="cd-storage-title-copy"><h3>Cloud Storage</h3>
+        <span className="cd-storage-description">- {t('Store and manage files your game creates.','Зберігайте та керуйте файлами, які створює гра.')}</span>
+      </div>
       {refresh&&<div className="cd-file-access">
         {enabled!==undefined&&access&&<button type="button" className="cd-switch" role="switch" aria-checked={enabled}
           aria-label={t('Game access for ','Доступ ігор для ')+(realm?realmLabel(realm):'')} onClick={access} disabled={busy}>
           <span>{t('Game access','Доступ ігор')}</span><span className="cd-switch-track" aria-hidden="true"/>
         </button>}
-        <button type="button" className="dev-secondary" disabled={busy} onClick={refresh}>{t('Refresh','Оновити')}</button>
+        <button type="button" className="dev-secondary cd-storage-refresh" disabled={busy} aria-busy={refreshing} onClick={refresh}>
+          <svg aria-hidden="true" viewBox="0 0 16 16" width="14" height="14" className={refreshing?'cd-refresh-spin':undefined}><path fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" d="M13.5 6A5.7 5.7 0 1 0 13 11M13.5 2v4h-4"/></svg>
+          {t('Refresh','Оновити')}
+        </button>
       </div>}
     </div>
-    <p>{t('Store and manage files your game creates.','Зберігайте та керуйте файлами, які створює гра.')}</p>
   </>
 }
 
@@ -52,7 +56,7 @@ type PrimaryData={game:string;environment:Realm;enabled:boolean;filesAvailable?:
 type PrimaryAction='status'|'create'|'enable'|'disable'|'validate-rules'|'apply-rules'
 type RuleInput={name:string;shared:boolean;rulesRevision:number;rawRules:string}
 const ownerRules={version:1,read:'isOwner',create:'isOwner',update:'isOwner',delete:'isOwner'}
-const ownerFileRules={...ownerRules,validate:{file:{maxBytes:65536,contentTypes:['text/plain']}}}
+const ownerFileRules={...ownerRules,validate:{file:{maxBytes:8388608,contentTypes:['text/plain']}}}
 const realmLabel=(realm:Realm)=>realm==='development'?'Development':realm==='testers'?'Testers':'Store'
 
 function PrimaryDatabase({game,kind}:{game:string;kind:Kind}){
@@ -74,13 +78,14 @@ function PrimaryRealm({game,realm,kind,selectRealm}:{game:string;realm:Realm;kin
   const [data,setData]=useState<PrimaryData>()
   const [name,setName]=useState('')
   const [busy,setBusy]=useState(false)
+  const [refreshing,setRefreshing]=useState(false)
   const [message,setMessage]=useState('')
   const [error,setError]=useState('')
   const active=useRef<AbortController|null>(null)
-  async function send(action:PrimaryAction,rules?:RuleInput){
+  async function send(action:PrimaryAction,rules?:RuleInput,manual=false){
     if(active.current)return
     const controller=new AbortController()
-    active.current=controller;setBusy(true);setError('');setMessage('')
+    active.current=controller;setBusy(true);setRefreshing(manual&&action==='status');setError('');setMessage('')
     try{
       const {rawRules,...ruleMeta}=rules??{}
       const payload=JSON.stringify({environment:realm,...(kind==='files'?{kind}:{}),action,...(action==='create'?{name}:{}),...ruleMeta})
@@ -111,7 +116,7 @@ function PrimaryRealm({game,realm,kind,selectRealm}:{game:string;realm:Realm;kin
       if(action==='disable'&&kind!=='files')setMessage(t('Access disabled. Existing data was kept.','Доступ вимкнено. Наявні дані збережено.'))
       if(action==='enable'&&kind!=='files')setMessage(t('Database access enabled.','Доступ до Database увімкнено.'))
     }catch{if(!controller.signal.aborted)setError(t('Could not confirm the change. Refresh before retrying.','Не вдалося підтвердити стан. Оновіть дані перед повтором.'))}
-    finally{if(active.current===controller){active.current=null;setBusy(false)}}
+    finally{if(active.current===controller){active.current=null;setBusy(false);setRefreshing(false)}}
   }
   useEffect(()=>{
     void send('status')
@@ -121,9 +126,28 @@ function PrimaryRealm({game,realm,kind,selectRealm}:{game:string;realm:Realm;kin
   const [create,setCreate]=useState(false)
   const [pane,showPane]=useState<'files'|'rules'>('files')
   const selected=data?.collections.find(c=>c.name===chosen)??data?.collections[0]
+  const createInput=useRef<HTMLInputElement>(null)
+  const createButton=useRef<HTMLButtonElement>(null)
+  useEffect(()=>{if(create)createInput.current?.focus()},[create])
+  function cancelCreation(restore=false){
+    setCreate(false);setName('');setError('')
+    if(restore)createButton.current?.focus()
+  }
+  function submitCollection(){
+    if(active.current)return
+    if(!/^[A-Za-z0-9_-]{1,48}$/.test(name)){
+      setError(t('Use 1–48 letters, digits, _ or -.','Введіть 1–48 латинських літер, цифр, _ або -.'))
+      return
+    }
+    if(data?.collections.some(c=>c.name===name)){
+      setError(t('This collection already exists.','Така колекція вже існує.'))
+      return
+    }
+    void send('apply-rules',{name,shared:false,rulesRevision:0,rawRules:JSON.stringify(ownerFileRules)})
+  }
   return <>
-    {kind==='files'&&<StorageTitle enabled={data?.enabled} busy={busy} realm={realm} refresh={()=>void send('status')} access={()=>{if(data)void send(data.enabled?'disable':'enable')}}/>}
-    {error&&<p role="alert">{error}</p>}
+    {kind==='files'&&<StorageTitle enabled={data?.enabled} busy={busy} refreshing={refreshing} realm={realm} refresh={()=>void send('status',undefined,true)} access={()=>{if(data)void send(data.enabled?'disable':'enable')}}/>}
+    {error&&!create&&<p role="alert">{error}</p>}
     {kind!=='files'&&message&&<p role="status">{message}</p>}
     {kind!=='files'&&busy&&<p role="status">{t('Updating…','Оновлюємо…')}</p>}
     {kind==='files'&&selectRealm?<div className="cd-file-toolbar">
@@ -143,22 +167,29 @@ function PrimaryRealm({game,realm,kind,selectRealm}:{game:string;realm:Realm;kin
       </div>
       {data&&<p>{t('Only eligible signed builds can connect. Disabling access keeps existing data.','Підключатися можуть лише сумісні підписані збірки. Вимкнення доступу не видаляє дані.')}</p>}
     </div>}
-    {kind==='files'&&message&&<p className="cd-storage-feedback" role="status">{message}</p>}
+    {kind==='files'&&message&&!create&&<p className="cd-storage-feedback" role="status">{message}</p>}
     {data&&kind==='files'&&<>
       <div className="cd-fileworkspace">
         <div className="cd-card">
-          <div className="cd-row"><h4>{t('Collections','Колекції')} <small className="cd-collection-count">{data.collections.length}/{data.collectionLimit}</small></h4><button type="button" className="cd-primary" disabled={busy||data.collections.length>=data.collectionLimit} onClick={()=>{setCreate(true);setName('')}}>{t('New','Нова')}</button></div>
-          {!data.collections.length&&<p>{t('No collections yet.','Колекцій ще немає.')}</p>}
-          {data.collections.map(c=><button type="button" key={c.name} className="dev-secondary cd-filecollection" aria-pressed={!create&&selected?.name===c.name} onClick={()=>{setCreate(false);setName('');setChosen(c.name);showPane('files')}}>
-            <strong>{c.name}</strong><small>{c.shared?t('Shared','Спільна'):t('Private','Приватна')} · {c.items} / {c.itemLimit} {t('files','файлів')} · {c.bytes.toLocaleString()} B</small></button>)}
+          <div className="cd-row"><h4>{t('Collections','Колекції')} <small className="cd-collection-count">{data.collections.length}/{data.collectionLimit}</small></h4><button type="button" ref={createButton} className="cd-primary" disabled={busy||data.collections.length>=data.collectionLimit} onClick={()=>{setName('');setError('');setCreate(true);createInput.current?.focus()}}>{t('New','Нова')}</button></div>
+          {!data.collections.length&&!create&&<p>{t('No collections yet.','Колекцій ще немає.')}</p>}
+          {create&&<div className="cd-draft-row">
+            <input ref={createInput} type="text" maxLength={48} aria-label={t('Collection name','Назва колекції')}
+              aria-invalid={!!error} aria-describedby={error?'cd-draft-error':undefined}
+              placeholder={t('Collection name','Назва колекції')} value={name} autoComplete="off" readOnly={busy}
+              onChange={e=>{setName(e.target.value);if(error)setError('')}}
+              onBlur={()=>{if(!active.current)cancelCreation()}}
+              onKeyDown={e=>{if(e.nativeEvent.isComposing)return
+                if(e.key==='Enter'){e.preventDefault();submitCollection()}
+                else if(e.key==='Escape'){e.preventDefault();cancelCreation(true)}
+              }}/>
+            {error&&<small id="cd-draft-error" role="alert">{error}</small>}
+          </div>}
+          {data.collections.map(c=><button type="button" key={c.name} className="dev-secondary cd-filecollection" aria-pressed={selected?.name===c.name} onClick={()=>{setCreate(false);setName('');setChosen(c.name);showPane('files')}}>
+            <strong>{c.name}</strong><small><span>{c.shared?t('Shared','Спільна'):t('Private','Приватна')}</span><span>{c.items}/{c.itemLimit} {t('files','файлів')}</span><span>{c.bytes.toLocaleString()} B</span></small></button>)}
         </div>
         <div className="cd-card">
-          {create?<><h4>{t('New file collection','Нова колекція файлів')}</h4><label htmlFor="cd-main-name">{t('Collection name','Назва колекції')}</label>
-            <input id="cd-main-name" value={name} onChange={e=>setName(e.target.value)} maxLength={48} autoComplete="off" disabled={busy}/>
-            {/^[A-Za-z0-9_-]{1,48}$/.test(name)&&!data.collections.some(c=>c.name===name)&&<RuleEditor expanded key={name}
-              name={name} collection={{name,schema:1,items:0,bytes:0,byteLimit:4194304,itemLimit:64,ownerLimit:8}}
-              realm={realm} kind={kind} busy={busy} submit={(action,input)=>void send(action,input)}/>}</>:
-            selected?<><h4>{selected.name}</h4><small>{realmLabel(realm)} · {selected.shared?t('Shared','Спільна'):t('Private','Приватна')}</small>
+          {selected?<><h4>{selected.name}</h4><small>{realmLabel(realm)} · {selected.shared?t('Shared','Спільна'):t('Private','Приватна')}</small>
               <div className="cd-realms cd-filetabs" role="group" aria-label={t('Collection view','Перегляд колекції')}>
                 <button type="button" className="dev-secondary" aria-pressed={pane==='files'} onClick={()=>showPane('files')}>{t('Files','Файли')}</button>
                 <button type="button" className="dev-secondary" aria-pressed={pane==='rules'} onClick={()=>showPane('rules')}>{t('Rules','Правила')}</button>
@@ -168,7 +199,7 @@ function PrimaryRealm({game,realm,kind,selectRealm}:{game:string;realm:Realm;kin
             </>:<p>{t('Create a collection to manage files.','Створіть колекцію, щоб керувати файлами.')}</p>}
         </div>
       </div>
-      <p className="cd-filehint">{t('Limits: 4 MiB per collection · 1 MiB per file via Console · 4 KiB via device.','Ліміти: 4 МіБ на колекцію · 1 МіБ на файл через консоль · 4 КіБ через пристрій.')}</p>
+      <p className="cd-filehint">{t('Limits: 64 MiB per collection · 8 MiB per file via Console · 4 KiB via device.','Ліміти: 64 МіБ на колекцію · 8 МіБ на файл через консоль · 4 КіБ через пристрій.')}</p>
     </>}
     {data&&kind==='database'&&<div className="cd-card">
       <div className="cd-row"><h4>{t('Collections','Колекції')}</h4><small>{data.collections.length} / {data.collectionLimit}</small></div>

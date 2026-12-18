@@ -84,12 +84,44 @@ with sync_playwright() as pw:
     access.press('Space')
     expect(access).not_to_be_checked()
     expect(title.locator('.cd-storage-state')).to_have_count(0)
-    title.get_by_role('button',name='Refresh',exact=True).click()
+    p.evaluate('''() => {
+      const fetchNow=window.fetch;
+      window.fetch=(url,options)=>{
+        const body=typeof options?.body==='string'?JSON.parse(options.body):{};
+        if(typeof url==='string' && url.includes('/api/v1/developer/cloud-data/') && body.kind==='files' && body.action==='status'){
+          return new Promise(resolve=>{window.finishStorageRefresh=()=>resolve(fetchNow(url,options))});
+        }
+        return fetchNow(url,options);
+      };
+      window.restoreStorageFetch=()=>{window.fetch=fetchNow};
+    }''')
+    refresh=title.get_by_role('button',name='Refresh',exact=True)
+    refresh.click()
+    expect(refresh).to_have_attribute('aria-busy','true')
+    expect(refresh.locator('.cd-refresh-spin')).to_be_visible()
+    p.evaluate('window.restoreStorageFetch(); window.finishStorageRefresh()')
+    expect(refresh).to_have_attribute('aria-busy','false')
     expect(access).to_be_enabled()
-    root.get_by_role('button',name='New',exact=True).click()
-    root.get_by_label('Collection name').fill('browser-files')
-    root.get_by_role('button',name='Apply to Testers').click()
+    expect(title.locator('.cd-storage-description')).to_have_text('- Store and manage files your game creates.')
+    new_collection=root.get_by_role('button',name='New',exact=True)
+    draft=root.locator('.cd-fileworkspace .cd-draft-row').get_by_label('Collection name')
+    new_collection.click()
+    expect(draft).to_be_focused()
+    draft.fill('browser-files')
+    draft.press('Enter')
+    expect(draft).to_have_count(0)
     expect(root.get_by_role('heading',name='browser-files')).to_be_visible()
+    new_collection.click()
+    draft.fill('cancelled-on-blur')
+    expect(root.get_by_role('heading',name='browser-files')).to_be_visible()
+    root.get_by_role('heading',name='browser-files').click()
+    expect(draft).to_have_count(0)
+    expect(root.locator('.cd-filecollection')).to_have_count(1)
+    new_collection.click()
+    draft.fill('cancelled-on-escape')
+    draft.press('Escape')
+    expect(new_collection).to_be_focused()
+    expect(draft).to_have_count(0)
     root.get_by_role('button',name='Upload',exact=True).click()
     modal=p.get_by_role('dialog',name='Manage file')
     modal.locator('input[type=file]').set_input_files(

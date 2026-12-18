@@ -34,12 +34,12 @@ that the current Database module RPC can write Files.
 
 The service checks byte length, digest and detected media from the received
 content before committing. A realm may further limit type and size in rules.
-Server storage ceilings are 1 MiB per object, 4 MiB per collection, 64 objects
+Server storage ceilings are 8 MiB per object, 64 MiB per collection, 64 objects
 per collection and eight collections per realm. The first firmware profile allows at most 4 KiB per file; the server ceiling is not device capacity.
 
 ## Deployment and verification
 
-Migrations 048 and 049 extend the existing optional schema on the same
+Migrations 048–050 extend the existing optional schema on the same
 Network. Files collections must have rules, and Files opt-in is off initially.
 The stock content filter allows opaque data, plain text, and common PNG, JPEG,
 GIF, WebP, Wave, MPEG audio and Ogg. Active browser documents are not accepted.
@@ -52,9 +52,7 @@ including the private transport marker (see the [example Caddyfile](Caddyfile));
 without it every Files request answers 403. The API image needs a writable `/tmp`
 for staging file bytes.
 
-Do not mark this integration released until the SDK packager, Store
-verification, OS, Console/CLI and docs agree on the new capability and the
-same signed demo has passed write/read verification on a real device.
+The first firmware profile remains capped at 4 KiB per object. For large asset distribution, use streaming clients and a dedicated asset delivery design rather than assuming this limit supports game-size packages.
 
 ## Developer Console file manager
 

@@ -4,9 +4,10 @@ import {t} from './language'
 
 type FileInfo={key:string;size:number;type:string;schema:number;revision:string}
 type FileCmd={action:'list'}|{action:'download';key:string}|{action:'upload';key:string;revision:string;schema:number;bytes:string}|{action:'delete';key:string;revision:string;schema:number}
-const limit=1<<20
+const mib=1<<20
+const limit=8*mib
 const keyShape=/^[A-Za-z0-9_-]{1,48}$/
-const size=(n:number)=>n<1024?n+' B':n<limit?(n/1024).toFixed(1)+' KiB':(n/limit).toFixed(1)+' MiB'
+const size=(n:number)=>n<1024?n+' B':n<mib?(n/1024).toFixed(1)+' KiB':(n/mib).toFixed(1)+' MiB'
 const failure=(code:string)=>({
  conflict:t('This file changed. Refresh and retry.','Файл змінився. Оновіть список і повторіть.'),
  denied:t('You cannot manage files in this collection.','Ви не можете керувати файлами цієї колекції.'),
@@ -18,6 +19,7 @@ const failure=(code:string)=>({
  invalid:t('Check the file key, size and collection rules.','Перевірте ключ, розмір і правила колекції.')
 }[code]||t('Could not complete the request.','Не вдалося виконати запит.'))
 const textType=(type:string)=>type==='text/plain'
+const fileCount=(n:number)=>n+' '+t(n===1?'file':'files',n%10===1&&n%100!==11?'файл':n%10>=2&&n%10<=4&&!(n%100>=12&&n%100<=14)?'файли':'файлів')
 const suffix=(type:string)=>({'text/plain':'.txt','image/png':'.png','image/jpeg':'.jpg','image/webp':'.webp','image/gif':'.gif','audio/wave':'.wav','audio/mpeg':'.mp3','application/ogg':'.ogg'}[type]||'')
 async function toBase64(file:Blob){
  const a=new Uint8Array(await file.arrayBuffer());let raw=''
@@ -114,7 +116,7 @@ export function FileObjects({game,realm,collection,schema,refresh}:{game:string;
   },true)
  }
  return <div className="cd-fileobjects">
-  <div className="cd-row"><div><strong>{t('Files','Файли')}</strong><p>{t('Shared files or your own private files.','Спільні або ваші приватні файли.')}</p></div>
+  <div className="cd-row cd-file-list-title"><small>{loading?t('Files','Файли'):fileCount(files.length)}</small>
    <button type="button" className="cd-primary" onClick={()=>open({kind:'upload'})} disabled={busy||loading}>{t('Upload','Завантажити')}</button></div>
   {loading&&<p role="status">{t('Loading files…','Завантажуємо файли…')}</p>}
   {error&&<div role="alert">{error} <button type="button" className="dev-secondary" disabled={busy||loading} onClick={()=>void list()}>{t('Refresh','Оновити')}</button></div>}

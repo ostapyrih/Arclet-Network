@@ -13,7 +13,7 @@ import (
 	"github.com/ostapyrih/Arclet-Network/server/internal/clouddata"
 )
 
-const consoleFileBytes = 1 << 20
+const consoleFileBytes = clouddata.MaxGameFileBytes
 const consoleFileRequestBytes = (consoleFileBytes+2)/3*4 + 2048
 
 type consoleFileRequest struct {

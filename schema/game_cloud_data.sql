@@ -35,7 +35,7 @@ CREATE TABLE arclet_game_cloud.cd_collections (
  CONSTRAINT cd_files_need_rules CHECK (kind<>'files' OR access_rules IS NOT NULL),
  CONSTRAINT cd_shared_needs_rules CHECK (NOT shared OR access_rules IS NOT NULL),
  owner_limit integer NOT NULL CHECK(owner_limit=8),
- byte_limit bigint NOT NULL CHECK((kind='database' AND byte_limit=65536) OR (kind='files' AND byte_limit=4194304)),
+ byte_limit bigint NOT NULL CHECK((kind='database' AND byte_limit=65536) OR (kind='files' AND byte_limit IN (4194304,67108864))),
  item_limit integer NOT NULL CHECK(item_limit=64),
  FOREIGN KEY(environment,game) REFERENCES arclet_game_cloud.game_access,
  PRIMARY KEY(environment,game,name,kind)
@@ -52,14 +52,14 @@ CREATE TABLE arclet_game_cloud.cd_objects (
  CONSTRAINT cd_objects_kind_payload CHECK
     ((kind='database' AND bytes BETWEEN 1 AND 4096 AND document IS NOT NULL
       AND jsonb_typeof(document)='object' AND sha256 IS NULL)
-    OR (kind='files' AND bytes BETWEEN 1 AND 1048576 AND document IS NULL
+    OR (kind='files' AND bytes BETWEEN 1 AND 8388608 AND document IS NULL
       AND sha256 IS NOT NULL AND octet_length(sha256)=32)),
  CONSTRAINT cd_object_scope_key UNIQUE NULLS NOT DISTINCT (environment,game,name,kind,owner_id,key),
  FOREIGN KEY(environment,game,name,kind) REFERENCES arclet_game_cloud.cd_collections
 );
 CREATE TABLE arclet_game_cloud.cd_local_blocks (
  revision bigint NOT NULL REFERENCES arclet_game_cloud.cd_objects(revision) ON DELETE CASCADE,
- ordinal smallint NOT NULL CHECK(ordinal BETWEEN 0 AND 63),
+ ordinal smallint NOT NULL CHECK(ordinal BETWEEN 0 AND 511),
  payload bytea NOT NULL CHECK(octet_length(payload) BETWEEN 1 AND 16384),
  PRIMARY KEY(revision,ordinal)
 );

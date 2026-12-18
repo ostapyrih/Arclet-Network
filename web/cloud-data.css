@@ -67,3 +67,32 @@
 .cd-switch-track:after{content:'';position:absolute;left:2px;top:2px;width:14px;height:14px;border-radius:50%;background:#cbd5e2}
 .cd-switch[aria-checked=true] .cd-switch-track{background:#bcfa75;border-color:#bcfa75}
 .cd-switch[aria-checked=true] .cd-switch-track:after{transform:translateX(16px);background:#25321f}
+
+.cd-storage-title-copy{display:flex;align-items:baseline;flex-wrap:wrap;gap:3px 8px;min-width:0}
+.cd-storage-description{font-size:13px;font-weight:400;color:#b9c5d5}
+.cd-storage-title{margin-bottom:10px}
+.cd-root .cd-storage-refresh{display:inline-flex;align-items:center;gap:5px;width:auto}
+.cd-refresh-spin{animation:cd-refresh-rotate .8s linear infinite;transform-origin:center}
+@keyframes cd-refresh-rotate{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){.cd-refresh-spin{animation:none}}
+
+.cd-fileworkspace{align-items:start}
+.cd-root .cd-fileworkspace .cd-card{padding:10px 12px}
+.cd-root .cd-fileworkspace h4{font-size:14px}
+.cd-root .cd-fileworkspace button.dev-secondary,.cd-root .cd-fileworkspace button.cd-primary{
+ min-height:32px;padding:4px 8px;border-radius:7px;font-size:12px;line-height:1.35
+}
+.cd-root .cd-fileworkspace button.cd-filecollection{padding:7px 8px;font-weight:650}
+.cd-root .cd-fileworkspace .cd-filecollection small{display:flex;flex-wrap:wrap;gap:0 6px;font-size:11px;font-weight:450}
+.cd-filecollection small span{white-space:nowrap}
+.cd-filecollection small span+span::before{content:'·';margin-right:6px;color:#8590a1}
+.cd-file-entry{padding:6px 0}
+.cd-root .cd-file-entry small{font-size:11px}
+.cd-filetabs{gap:4px;margin:6px 0;padding-bottom:6px}
+.cd-file-list-title{margin:0 0 5px}
+.cd-root .cd-file-list-title small{font-size:12px}
+@media(pointer:coarse){.cd-root .cd-fileworkspace button.dev-secondary,.cd-root .cd-fileworkspace button.cd-primary{min-height:40px}}
+
+.cd-draft-row{margin-top:7px;min-width:0}
+.cd-root .cd-draft-row input{width:100%;margin:0;padding:6px 8px;min-height:32px;border-radius:7px;font:13px/1.35 system-ui,sans-serif}
+.cd-root .cd-draft-row [role=alert]{display:block;color:#ffb5a7;margin-top:3px}

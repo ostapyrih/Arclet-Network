@@ -17,12 +17,21 @@ import (
 type Inspect func(context.Context, io.Reader) error
 
 const (
-	blockSize = 16 * 1024
-	maxFile   = 1 << 20
+	blockSize                = 16 * 1024
+	maxFile                  = 1 << 20
+	MaxGameFileBytes         = 8 << 20
+	GameFilesCollectionBytes = 64 << 20
 )
 
+func (s *Store) fileSizeLimit() int {
+	if s.gameDatabase {
+		return MaxGameFileBytes
+	}
+	return maxFile
+}
+
 func (s *Store) Upload(ctx context.Context, k Key, c Condition, size int, sum [32]byte, src io.Reader) (int64, error) {
-	if k.Kind != Files || size <= 0 || size > maxFile || src == nil {
+	if k.Kind != Files || size <= 0 || size > s.fileSizeLimit() || src == nil {
 		return 0, ErrInvalid
 	}
 	a, err := s.authorize(ctx, Files)

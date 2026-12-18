@@ -111,7 +111,7 @@ func verifyPrimaryGameCloud(t *testing.T, db *sql.DB) {
 	legacy = strings.ReplaceAll(legacy, "session bytea NOT NULL REFERENCES public.sessions(digest) ON DELETE CASCADE,\n kind text NOT NULL DEFAULT 'database' CHECK(kind IN ('database','files')),\n PRIMARY KEY(session,kind),", "session bytea PRIMARY KEY REFERENCES public.sessions(digest) ON DELETE CASCADE,")
 	legacy = strings.ReplaceAll(legacy, "kind text NOT NULL CHECK(kind IN ('database','files'))", "kind text NOT NULL CHECK(kind='database')")
 	legacy = strings.ReplaceAll(legacy, " CONSTRAINT cd_files_need_rules CHECK (kind<>'files' OR access_rules IS NOT NULL),\n", "")
-	legacy = strings.ReplaceAll(legacy, "CHECK((kind='database' AND byte_limit=65536) OR (kind='files' AND byte_limit=4194304))", "CHECK(byte_limit=65536)")
+	legacy = strings.ReplaceAll(legacy, "CHECK((kind='database' AND byte_limit=65536) OR (kind='files' AND byte_limit IN (4194304,67108864)))", "CHECK(byte_limit=65536)")
 	payload, scope := strings.Index(legacy, " bytes integer NOT NULL,"), strings.Index(legacy, " CONSTRAINT cd_object_scope_key")
 	// The legacy fixture's primary key has no constraint name.
 	if scope < 0 {
@@ -134,7 +134,7 @@ func verifyPrimaryGameCloud(t *testing.T, db *sql.DB) {
 	must(e)
 	_, e = tx.Exec(string(moduleMigration))
 	must(e)
-	for _, filename := range []string{"048_game_cloud_files_storage.sql", "049_game_cloud_files_leases.sql"} {
+	for _, filename := range []string{"048_game_cloud_files_storage.sql", "049_game_cloud_files_leases.sql", "050_game_cloud_files_capacity.sql"} {
 		patch, e := os.ReadFile("../migrations/" + filename)
 		must(e)
 		_, e = tx.Exec(string(patch))
@@ -724,6 +724,27 @@ SELECT environment,game,name,kind,2,'other_player',schema_version,bytes,sha256
 			if string(got) != "owner asset" {
 				t.Fatal("shared owner asset not readable by game")
 			}
+
+			// The larger server/Console limit is real, rather than a label. A
+			// file at the new ceiling round-trips with exact bytes.
+			raw, _ = json.Marshal(gameCloudOwnerAction{Environment: "development", Kind: "files", Action: "apply-rules", Name: "large-assets",
+				Shared: &shared, RulesRevision: &zeroRevision, Rules: json.RawMessage(`{"version":1,"read":"signedIn","validate":{"file":{"maxBytes":8388608,"contentTypes":["text/plain"]}}}`)})
+			call("POST", strings.Replace(gameCloudOwnerPath, "{game}", game, 1), "", ownerCookie, raw, "", 200)
+			var collectionBytes int
+			must(db.QueryRow("SELECT byte_limit FROM arclet_game_cloud.cd_collections WHERE environment='development' AND game=$1 AND kind='files' AND name='large-assets'", game).Scan(&collectionBytes))
+			if collectionBytes != clouddata.GameFilesCollectionBytes {
+				t.Fatalf("Files collection limit = %d", collectionBytes)
+			}
+			put.Collection, put.Key, put.Revision, put.Bytes = "large-assets", "large_map", "0", bytes.Repeat([]byte("x"), clouddata.MaxGameFileBytes)
+			must(json.Unmarshal(own(put, 200), &c))
+			read.Collection, read.Key = put.Collection, put.Key
+			must(json.Unmarshal(own(read, 200), &downloaded))
+			if !bytes.Equal(put.Bytes, downloaded.Bytes) {
+				t.Fatal("large Console download mismatch")
+			}
+			remove = put
+			remove.Action, remove.Bytes, remove.Revision = "delete", nil, c.Revision
+			own(remove, 200)
 		})
 		fileControl(ownerCookie, "testers", "enable", "", nil, 200)
 		fileControl(ownerCookie, "development", "disable", "", nil, 200)
