@@ -110,6 +110,15 @@ func TestPrivateServiceFlow(t *testing.T) {
 		verifySessionOnlyMatchmaking(t, db)
 	})
 
+	t.Run("private-multiplayer-canary", func(t *testing.T) {
+		if os.Getenv("ARCLET_PRIVATE_CANARY_PACKAGE") == "" {
+			t.Skip("set ARCLET_PRIVATE_CANARY_PACKAGE to the CI multiplayer-canary.arc")
+		}
+		db := fresh("arclet_private_multiplayer_canary")
+		defer db.Close()
+		verifyPrivateMultiplayerCanary(t, db)
+	})
+
 	dev := fresh("arclet_development")
 	defer dev.Close()
 	control := fresh("arclet_testers_lab")

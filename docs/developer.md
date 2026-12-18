@@ -331,3 +331,27 @@ infer required hardware, or use values from the editable Console draft.
 Build details and the review queue show **Checked package structure** separately
 from **Declared compatibility**. Older builds without a report show only any
 recorded compatibility. The report does not change public catalog fields.
+
+### Private multiplayer Canary (Development)
+
+The firmware CI artifact **private-multiplayer-canary** is for private testing,
+not a public Store release. In the separate Development stack, upload its
+`multiplayer-canary.arc`, share the build with the intended Testers, then use
+**Register version in Development** as the owner. Sharing without registration
+does not enable the server module. Configure a two-seat WASM queue, and create
+an on-demand Runtime template named `pilot` for the same version, with player
+access and at least two active instances.
+
+With two linked Development Studio profiles: both press **A** to find a
+match, both score with **A**, then check **MATCH COMPLETE**. Press **B** to leave
+and **B** again to enter Hangar; press **A** to switch to Outpost. This is the
+separate Development Studio workflow. The production Testers device launch
+does not forward multiplayer to Development; do not use a public Store
+listing as a workaround.
+
+For a reproducible local check, export `ARCLET_PRIVATE_CANARY_PACKAGE` (the
+CI .arc path), `ARCLET_PRIVATE_CANARY_SIM` (the native Studio executable built
+from the same Canary source), and `ARCLET_INSTANCE_STUDIO_DIR` (Studio source
+root). With disposable PostgreSQL tools available, run
+`ARCLET_ISOLATED_SERVICES=1 go test -count=1 -run '^TestPrivateServiceFlow$/^private-multiplayer-canary$' -v ./server`.
+The fixture uses a temporary database and signing key, never a Store token.

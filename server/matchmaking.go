@@ -403,8 +403,8 @@ func queueSettings(db *sql.DB) http.HandlerFunc {
 			return
 		}
 		res, e := db.ExecContext(r.Context(), `INSERT INTO matchmaking_queues(game,version,transport,seats,enabled)
-   SELECT s.game,s.version,$4,$5,$6 FROM session_policy s JOIN developer_projects p ON p.game=s.game
-   WHERE s.game=$1 AND s.version=$2 AND p.owner_id=$3 AND s.capacity>=$5
+   SELECT s.game,s.version,$4::text,$5::smallint,$6::boolean FROM session_policy s JOIN developer_projects p ON p.game=s.game
+   WHERE s.game=$1 AND s.version=$2 AND p.owner_id=$3 AND s.capacity>=$5::smallint
     AND (($4='relay' AND s.relay) OR ($4='wasm' AND s.wasm AND EXISTS(
           SELECT FROM match_modules m WHERE m.game=s.game AND m.version=s.version)))
    ON CONFLICT(game,version) DO UPDATE SET transport=excluded.transport,seats=excluded.seats,enabled=excluded.enabled`,

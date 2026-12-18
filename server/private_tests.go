@@ -115,7 +115,11 @@ func activateTest(ctx context.Context, tx *sql.Tx, uid int64, in request, fetch 
 		return err
 	}
 	blob, err := fetch(ctx, in.Game, in.Code)
-	if err != nil || len(blob) < 284 || le.Uint32(blob[24:]) != flags || int(le.Uint32(blob[36:])) != version {
+	if err != nil || fmt.Sprintf("%x", sha512.Sum512(blob)) != in.Code {
+		return errConflict
+	}
+	pkg, err := inspectDeveloperPackage(in.Game, blob)
+	if err != nil || pkg.policy != flags || pkg.version != version {
 		return errConflict
 	}
 	if _, err = tx.ExecContext(ctx, "INSERT INTO development_modules VALUES($1,$2,$3)", in.Game, version, in.Code); err != nil {

@@ -84,7 +84,27 @@ func verifyAutoMatchmaking(t *testing.T, db *sql.DB, transport string) {
 		return r
 	}
 	call(a, "queueJoin", 409)
-	exec(`INSERT INTO matchmaking_queues(game,version,transport,seats,enabled) VALUES('garden',256,$1,2,true)`, transport)
+	ownerToken := secret(32)
+	exec("INSERT INTO sessions(digest,account_id,expires) VALUES($1,1,now()+interval '1 hour')", digest(ownerToken))
+	configure := func(seats int, enabled bool, want int) {
+		t.Helper()
+		wire, err := json.Marshal(map[string]any{"version": 256, "transport": transport, "seats": seats, "enabled": enabled})
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := httptest.NewRequest(http.MethodPost, "/api/v1/developer/matchmaking/garden", bytes.NewReader(wire))
+		r.SetPathValue("game", "garden")
+		r.Header.Set("Content-Type", "application/json")
+		r.AddCookie(&http.Cookie{Name: cookieName, Value: ownerToken})
+		w := httptest.NewRecorder()
+		queueSettings(db).ServeHTTP(w, r)
+		if w.Code != want {
+			t.Fatalf("enable queue: got %d want %d: %s", w.Code, want, w.Body.String())
+		}
+	}
+	configure(5, true, 409) // Signed capacity is four.
+	configure(2, true, 204) // Insert.
+	configure(2, true, 204) // Upsert stays idempotent.
 	first := require(call(a, "queueJoin", 200), "waiting")
 	if first.Ticket != "" {
 		t.Fatal("waiting gave UDP ticket")
