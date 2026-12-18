@@ -423,7 +423,7 @@ Data is returned only where the server can prove its scope:
 | Dataset | Store | Development | Testers |
 |---|---|---|---|
 | Matchmaking queue and per-build history | Published registered versions on the Production server | No separate operational view | Signed distribution build facts on the primary server; the private worker does not provide separate metrics |
-| Runtime templates, instances and events | Store-linked versions on the Production server | Shared isolated worker data is not split by logical environment | Same limitation; selecting Testers does not proxy to the worker |
+| Runtime templates, instances and events | Developer releases and modules registered from the signed Store catalog on the Production server | On the dedicated Development server: owner-only, read-only inventory shared with Testers | Same shared inventory on the dedicated server; the Production console has no authorized cross-deployment view |
 | Runtime diagnostics | Production deployment's combined usage, and Store-version live sessions/recent errors | Exact module registration and the existing owner RPC probe on the physical Development server; no split monthly totals | No independent usage totals or event stream |
 | Achievements | Latest released declaration/presentation | Project's next-build declarations and private appearance drafts | Exact shared or active assigned Testers build declarations; no presentation or publication control |
 | Cloud Database / Storage | Primary control plane's Store data | Primary control plane's Development data; on the isolated Development host only its separate Database controls | Primary control plane's Testers data |
@@ -437,8 +437,14 @@ was saved for those exact bytes, not a confirmed zero.
 
 Scoped Matchmaking analytics uses `?environment=production`; scoped Runtime
 list and events use `environment` in the request body. They echo the selected
-scope and `available`. Scoped queue or Runtime changes require the Production
-deployment, the owner, and an eligible Store build. Achievement drafts and
+scope and `available`. `Services.scope.runtime: "shared-read-only"` and
+`shared: true, readOnly: true` on inventory mean the Development worker
+services both Development and Testers; a row's launch channel is unknown.
+This doesn't imply separate metrics or permit scope changes. On the Store
+view, a signed catalog registration can be visible even when no Developer
+release receipt exists. Rows with `manageable: false` do not permit actions.
+Scoped queue or Runtime changes still require the Production deployment,
+the owner, and an eligible Store build. Achievement drafts and
 publication keep their existing owner gates with the optional
 `?environment=development` and `?environment=production` respectively.
 Cloud owner APIs already require the exact environment in their JSON body.

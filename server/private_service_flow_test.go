@@ -141,6 +141,12 @@ func TestPrivateServiceFlow(t *testing.T) {
 		verifyPrivateMultiplayerCanary(t, db)
 	})
 
+	t.Run("isolated-runtime-inventory", func(t *testing.T) {
+		db := fresh("arclet_development")
+		defer sqlRun(admin, "DROP DATABASE arclet_development")
+		defer db.Close()
+		verifyIsolatedRuntimeInventory(t, db)
+	})
 	dev := fresh("arclet_development")
 	defer dev.Close()
 	control := fresh("arclet_testers_lab")

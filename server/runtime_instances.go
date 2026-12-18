@@ -52,6 +52,7 @@ type instanceRecord struct {
 	CPUMillis  int64     `json:"cpuMillis"`
 	Event      string    `json:"event,omitempty"`
 	At         time.Time `json:"at"`
+	Manageable *bool     `json:"manageable,omitempty"`
 }
 type liveInstance struct {
 	id, generation int64
@@ -590,24 +591,38 @@ func (h *hub) runtimeAdmin(w http.ResponseWriter, r *http.Request) {
 	read := in.Action == "list" || in.Action == "events"
 	out := map[string]any{}
 	var e error
-	if scoped && servicesRealmScope(in.Environment).Runtime != scopeAvailable {
-		if !read {
-			http.Error(w, "runtime management unavailable in this environment", http.StatusConflict)
-			return
+	// Management retains the existing Store policy and authority checks.
+	if scoped && !read && servicesRealmScope(in.Environment).Runtime != scopeAvailable {
+		http.Error(w, "runtime management unavailable in this environment", http.StatusConflict)
+		return
+	}
+	if read {
+		scope := scopeAvailable // no environment means the existing local API
+		if scoped {
+			scope, e = runtimeInventoryScope(ctx, h.db, in.Environment)
 		}
-		out = map[string]any{"environment": in.Environment, "deployment": consoleServicesDeployment(),
-			"available": false, "reason": servicesRealmScope(in.Environment).Runtime, "workerReady": false,
-			"templates": []any{}, "instances": []any{}, "events": []any{}}
-	} else if read {
-		if in.Action == "list" {
-			out, e = h.listInstances(ctx, game, scoped)
-		} else {
-			out, e = h.listInstanceEvents(ctx, game, in.ID, scoped)
+		if e == nil && scope == scopeOther {
+			out = map[string]any{"environment": in.Environment, "deployment": consoleServicesDeployment(),
+				"available": false, "reason": scope, "workerReady": false,
+				"templates": []any{}, "instances": []any{}, "events": []any{}}
+		} else if e == nil {
+			if in.Action == "list" {
+				out, e = h.listInstances(ctx, game, in.Environment)
+			} else {
+				out, e = h.listInstanceEvents(ctx, game, in.ID, in.Environment)
+			}
+			if scoped && e == nil {
+				out["environment"], out["deployment"], out["available"] = in.Environment, consoleServicesDeployment(), true
+				out["shared"], out["readOnly"] = scope == scopeRuntimeShared, scope == scopeRuntimeShared
+			}
 		}
 	} else {
 		h.creation.Lock()
 		out, e = h.changeRuntime(ctx, game, in)
 		h.creation.Unlock()
+		if scoped && e == nil {
+			out["environment"], out["deployment"], out["available"] = in.Environment, consoleServicesDeployment(), true
+		}
 	}
 	if e != nil {
 		switch {
@@ -625,25 +640,41 @@ func (h *hub) runtimeAdmin(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	if scoped && servicesRealmScope(in.Environment).Runtime == scopeAvailable {
-		out["environment"], out["deployment"], out["available"] = in.Environment, consoleServicesDeployment(), true
-	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(out)
 }
 
-func (h *hub) listInstances(ctx context.Context, game string, storeOnly bool) (map[string]any, error) {
+// Runtime can run modules installed directly from the signed Store catalog,
+// which doesn't always create a developer build/review row. Only the Store
+// importer registers WASM without a Development marker. Both Development
+// registration paths record their exact immutable hash in development_modules
+// before the module/policy can be used. Do not expand the console write gate.
+func runtimeStoreInventorySQL(game, version string) string {
+	return `(` + consoleStoreVersionSQL(game, version) + `) OR (
+ EXISTS(SELECT FROM match_modules m JOIN session_policy p USING(game,version)
+  WHERE m.game=` + game + ` AND m.version=` + version + ` AND p.wasm)
+ AND NOT EXISTS(SELECT FROM development_modules d WHERE d.game=` + game + ` AND d.version=` + version + `))`
+}
+
+func runtimeManageableSQL(game, version string) string {
+	// $2 is the requested console scope; legacy responses omit this field.
+	return `CASE $2 WHEN '' THEN NULL WHEN 'production' THEN (` + consoleStoreVersionSQL(game, version) + `) ELSE false END`
+}
+
+func (h *hub) listInstances(ctx context.Context, game, environment string) (map[string]any, error) {
 	var templates json.RawMessage
-	if e := h.db.QueryRowContext(ctx, `SELECT coalesce(json_agg(t ORDER BY t.template),'[]'::json) FROM (
+	if e := h.db.QueryRowContext(ctx, `SELECT coalesce(json_agg(json_strip_nulls(row_to_json(t)) ORDER BY t.template),'[]'::json) FROM (
  SELECT name AS template,version,seats,limit_instances AS limit,allow_players AS "allowPlayers",
- autostart,always_on AS "alwaysOn",idle_seconds AS "idleSeconds" FROM runtime_templates rt
- WHERE rt.game=$1 AND (NOT $2::boolean OR (`+consoleStoreVersionSQL("rt.game", "rt.version")+`))) t`, game, storeOnly).Scan(&templates); e != nil {
+ autostart,always_on AS "alwaysOn",idle_seconds AS "idleSeconds", `+runtimeManageableSQL("rt.game", "rt.version")+` AS manageable
+ FROM runtime_templates rt
+ WHERE rt.game=$1 AND ($2 <> 'production' OR (`+runtimeStoreInventorySQL("rt.game", "rt.version")+`))) t`, game, environment).Scan(&templates); e != nil {
 		return nil, e
 	}
 	rows, e := h.db.QueryContext(ctx, `SELECT i.id,i.instance_key,i.template,i.version,i.desired,i.generation,
- t.seats,i.last_event,i.event_at FROM runtime_instances i JOIN runtime_templates t ON (t.game,t.name)=(i.game,i.template)
- WHERE i.game=$1 AND (NOT $2::boolean OR ((`+consoleStoreVersionSQL("i.game", "i.version")+`) AND
- (`+consoleStoreVersionSQL("t.game", "t.version")+`))) ORDER BY i.event_at DESC,i.id LIMIT 128`, game, storeOnly)
+ t.seats,i.last_event,i.event_at,`+runtimeManageableSQL("i.game", "i.version")+`
+ FROM runtime_instances i JOIN runtime_templates t ON (t.game,t.name,t.version)=(i.game,i.template,i.version)
+ WHERE i.game=$1 AND ($2 <> 'production' OR (`+runtimeStoreInventorySQL("i.game", "i.version")+`))
+ ORDER BY i.event_at DESC,i.id LIMIT 128`, game, environment)
 	if e != nil {
 		return nil, e
 	}
@@ -651,7 +682,7 @@ func (h *hub) listInstances(ctx context.Context, game string, storeOnly bool) (m
 	result := []instanceRecord{}
 	for rows.Next() {
 		var rec instanceRecord
-		if e = rows.Scan(&rec.ID, &rec.Key, &rec.Template, &rec.Version, &rec.Desired, &rec.Generation, &rec.Seats, &rec.Event, &rec.At); e != nil {
+		if e = rows.Scan(&rec.ID, &rec.Key, &rec.Template, &rec.Version, &rec.Desired, &rec.Generation, &rec.Seats, &rec.Event, &rec.At, &rec.Manageable); e != nil {
 			return nil, e
 		}
 		rec.State = rec.Desired
@@ -682,14 +713,13 @@ func (h *hub) listInstances(ctx context.Context, game string, storeOnly bool) (m
 	return map[string]any{"environment": runtimeEnvironment(), "workerReady": h.runtimeHealthy.Load(), "templates": templates, "instances": result}, rows.Err()
 }
 
-func (h *hub) listInstanceEvents(ctx context.Context, game string, id int64, storeOnly bool) (map[string]any, error) {
+func (h *hub) listInstanceEvents(ctx context.Context, game string, id int64, environment string) (map[string]any, error) {
 	var data json.RawMessage
 	e := h.db.QueryRowContext(ctx, `SELECT coalesce(json_agg(e ORDER BY e.id DESC),'[]'::json)
  FROM (SELECT e.id,e.event,e.occurred_at AS at FROM runtime_instance_events e
- JOIN runtime_instances i ON i.id=e.instance_id JOIN runtime_templates t ON (t.game,t.name)=(i.game,i.template)
- WHERE i.game=$1 AND i.id=$2 AND (NOT $3::boolean OR ((`+consoleStoreVersionSQL("i.game", "i.version")+`) AND
- (`+consoleStoreVersionSQL("t.game", "t.version")+`)))
- ORDER BY e.id DESC LIMIT 64) e`, game, id, storeOnly).Scan(&data)
+ JOIN runtime_instances i ON i.id=e.instance_id
+ WHERE i.game=$1 AND i.id=$2 AND ($3 <> 'production' OR (`+runtimeStoreInventorySQL("i.game", "i.version")+`))
+ ORDER BY e.id DESC LIMIT 64) e`, game, id, environment).Scan(&data)
 	return map[string]any{"events": data}, e
 }
 

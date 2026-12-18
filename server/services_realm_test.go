@@ -63,6 +63,14 @@ func verifyServicesRealms(t *testing.T, db *sql.DB) {
 	exec(`INSERT INTO session_policy(game,version,capacity,wasm,relay,player_create,can_save)
  VALUES('garden',401,2,true,true,true,false),('garden',402,2,true,true,true,false),('garden',407,2,true,true,true,false)`)
 	exec(`INSERT INTO match_modules(game,version,wasm,rpc) VALUES('garden',401,$1,true),('garden',402,$1,true),('garden',407,$1,true)`, serviceWASMFixture(false, false))
+	// Historical first-party catalog registration has no Developer submission.
+	// Use the normal Store import's actual registration entry, not an invented
+	// receipt, and ensure the scoped view keeps its live WASM inventory.
+	must(registerStoreSessionModule(db, catalogGame{ID: game, Sessions: &sessionPolicy{Max: 2, WASM: true}}, 408, instanceWASM(), false))
+	// Unpublished metadata alone is not evidence that an untagged row is Store.
+	exec(`INSERT INTO session_policy(game,version,capacity,wasm,relay,player_create,can_save)
+ VALUES('garden',409,2,true,false,false,false)`)
+
 	exec(`UPDATE developer_projects SET sdk_manifest='{"achievements":[{"id":"draft_only","title":"Draft","goal":1}]}' WHERE game='garden';
  INSERT INTO achievements(account_id,game,code,title,goal,progress) VALUES(1,'garden','untagged','Not scoped',1,1)`)
 	exec(`INSERT INTO developer_build_achievement_declarations VALUES
@@ -78,11 +86,14 @@ func verifyServicesRealms(t *testing.T, db *sql.DB) {
  INSERT INTO matchmaking_outcomes VALUES ('garden',401,date_trunc('hour',now(),'UTC'),'matched',12,4),
  ('garden',402,date_trunc('hour',now(),'UTC'),'matched',99,8);
  INSERT INTO runtime_templates(game,name,version,seats,limit_instances,idle_seconds)
- VALUES ('garden','store-room',401,2,1,120),('garden','private-room',402,2,1,120),('garden','shadow-room',407,2,1,120)`)
-	var released, private int64
+ VALUES ('garden','store-room',401,2,1,120),('garden','private-room',402,2,1,120),('garden','shadow-room',407,2,1,120),
+ ('garden','catalog-room',408,2,1,120),('garden','no-module-room',409,2,1,120)`)
+	var released, private, catalog int64
 	must(db.QueryRow("INSERT INTO runtime_instances(game,template,version,instance_key,desired) VALUES('garden','store-room',401,'public-sector','stopped') RETURNING id").Scan(&released))
 	must(db.QueryRow("INSERT INTO runtime_instances(game,template,version,instance_key,desired) VALUES('garden','private-room',402,'private-sector','stopped') RETURNING id").Scan(&private))
-	exec("INSERT INTO runtime_instance_events(instance_id,event) VALUES($1,'store-event'),($2,'private-event')", released, private)
+	must(db.QueryRow("INSERT INTO runtime_instances(game,template,version,instance_key,desired) VALUES('garden','catalog-room',408,'catalog-sector','running') RETURNING id").Scan(&catalog))
+
+	exec("INSERT INTO runtime_instance_events(instance_id,event) VALUES($1,'store-event'),($2,'private-event'),($3,'catalog-event')", released, private, catalog)
 
 	for _, realm := range []string{realmProduction, realmDevelopment, realmTesters} {
 		tx, err := db.BeginTx(t.Context(), &sql.TxOptions{ReadOnly: true})
@@ -98,6 +109,12 @@ func verifyServicesRealms(t *testing.T, db *sql.DB) {
 	h, e := beginHub(db, 0)
 	must(e)
 	defer h.shutdown()
+	if !h.startRuntimeManager(t.Context()) {
+		t.Fatal("Production Runtime manager wasn't started")
+	}
+	_, e = h.ensureInstance(t.Context(), catalog)
+	must(e)
+
 	mux := http.NewServeMux()
 	mux.Handle("POST /api/v1/id/{op}", identity(db, h))
 	mux.Handle("POST /api/v1/developer/matchmaking/{game}", queueSettings(db))
@@ -193,7 +210,30 @@ func verifyServicesRealms(t *testing.T, db *sql.DB) {
 	}
 
 	runtime := "/api/v1/developer/runtime/garden"
-	checkRaw(do(http.MethodPost, runtime, auth, `{"action":"list","environment":"production"}`, 200), "public-sector", "private-sector", "shadow-room")
+	inventory := do(http.MethodPost, runtime, auth, `{"action":"list","environment":"production"}`, 200)
+	checkRaw(inventory, "public-sector", "private-sector", "shadow-room", "no-module-room")
+	checkRaw(inventory, "catalog-sector")
+	var visible struct {
+		Templates []struct {
+			Template   string
+			Manageable bool
+		}
+		Instances []instanceRecord
+	}
+	must(json.Unmarshal(inventory, &visible))
+	if len(visible.Templates) != 2 || visible.Templates[0].Template != "catalog-room" || visible.Templates[0].Manageable ||
+		visible.Templates[1].Template != "store-room" || !visible.Templates[1].Manageable || len(visible.Instances) != 2 {
+		t.Fatalf("scope lost live rows or claimed write authority: %s", inventory)
+	}
+	for _, i := range visible.Instances {
+		if i.Manageable == nil || *i.Manageable != (i.ID == released) || (i.ID == catalog && i.State != "ready") {
+			t.Fatalf("instance permission doesn't match the write gate: %s", inventory)
+		}
+	}
+	checkRaw(do(http.MethodPost, runtime, auth, fmt.Sprintf(`{"action":"events","id":%d,"environment":"production"}`, catalog), 200), "catalog-event")
+	do(http.MethodPost, runtime, auth, fmt.Sprintf(`{"action":"stop","id":%d,"environment":"production"}`, catalog), 404)
+	do(http.MethodPost, runtime, auth, `{"action":"start","template":"catalog-room","key":"next","environment":"production"}`, 404)
+	do(http.MethodPost, runtime, auth, `{"action":"configure","environment":"production","spec":{"template":"catalog-room","version":408,"seats":2,"limit":1,"idleSeconds":120}}`, 409)
 	checkRaw(do(http.MethodPost, runtime, auth, `{"action":"list","environment":"testers"}`, 200), `"available":false`, "public-sector", "private-sector")
 	checkRaw(do(http.MethodPost, runtime, auth, fmt.Sprintf(`{"action":"events","id":%d,"environment":"production"}`, private), 200),
 		`"events":[]`, "private-event")
@@ -225,6 +265,8 @@ func verifyServicesRealms(t *testing.T, db *sql.DB) {
 	checkRaw(analytics(401, realmProduction, 200), `"available":false`, `"matched":4`)
 	checkRaw(analytics(402, realmDevelopment, 200), `"available":false`, `"matched":8`)
 	checkRaw(do(http.MethodPost, runtime, auth, `{"action":"list","environment":"production"}`, 200), `"available":false`, "public-sector")
+	// Relabeling a primary DB via environment variable isn't isolation.
+	checkRaw(do(http.MethodPost, runtime, auth, `{"action":"list","environment":"development"}`, 200), `"available":false`, "public-sector", "private-sector", "catalog-sector")
 	do(http.MethodPost, runtime, auth, `{"action":"configure","environment":"development","spec":{"template":"forged","version":402,"seats":2,"limit":1,"idleSeconds":120}}`, 409)
 	do(http.MethodPost, queue, auth, `{"version":402,"enabled":false,"environment":"development"}`, 409)
 	var n int

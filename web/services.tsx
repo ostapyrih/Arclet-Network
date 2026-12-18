@@ -276,6 +276,7 @@ function ScopedServices({page,nick,game,owner,realm,deployment,period,selectMont
   const emptyDiagnostics=!!u&&!!s&&s.releases!==undefined&&!s.releases?.length&&!s.versions?.length&&!shared.length&&
     !rooms.length&&!u.Errors?.length&&[u.Calls,u.ComputeSeconds,u.Minutes,u.AvgCCU,u.Peak,u.Ingress,u.Egress].every(n=>n===0)
   const live=!cloud&&(active==='matches'||active==='runtime')
+  const runtimeInventory=owner&&active==='runtime'&&runtimeView!=='diagnostics'
   return <>
       <ServicesMenu page={page} owner={owner} awardsPending={realm==='development'&&settings.changed.includes('awards')}/>
       {cloud?<CloudData key={page} storage={storage} game={game} realm={realm} deployment={deployment}/>:active==='awards'&&owner&&scope&&
@@ -289,8 +290,8 @@ function ScopedServices({page,nick,game,owner,realm,deployment,period,selectMont
           title={last?t('Last updated','Оновлено')+' · '+last.at:undefined} aria-busy={loading} aria-label={t('Refresh','Оновити')}><span aria-hidden="true" data-spin={loading||undefined}>↻</span> {t('Refresh','Оновити')}</button>
       </header>
       {last&&<small className="svc-time svc-muted" hidden={live}>{t('Last updated','Оновлено')} · <When at={last.at}/></small>}
-      {failed&&<p role="alert">{t('Could not update live data. Try Refresh.','Не вдалося оновити дані. Спробуйте «Оновити».')}</p>}
-      {loading&&!last&&<p className="svc-muted" role="status">{t('Updating service data…','Оновлюємо дані сервісу…')}</p>}
+      {!runtimeInventory&&failed&&<p role="alert">{t('Could not update live data. Try Refresh.','Не вдалося оновити дані. Спробуйте «Оновити».')}</p>}
+      {!runtimeInventory&&loading&&!last&&<p className="svc-muted" role="status">{t('Updating service data…','Оновлюємо дані сервісу…')}</p>}
       {s&&active==='awards'&&owner&&<ScopeUnavailable status={scope?.achievements}/>}
       {active==='awards'&&!owner&&realm==='development'&&scope?.achievements==='drafts'&&<ServiceHeader game={game} owner={owner} id="awards" state={settings}/>}
       {s&&active==='matches'&&(scope?.matchmaking!=='available'?<ScopeUnavailable status={scope?.matchmaking}/>:owner?<MatchQueue owner={owner} key={game} game={game} realm={realm} versions={s.releases||[]} queues={s.queues||[]} refresh={retry} analyticsRevision={revision}/>:<p className="svc-muted">{t('Only the project owner can manage queues.','Керувати чергою може лише власник проєкту.')}</p>)}
@@ -299,9 +300,8 @@ function ScopedServices({page,nick,game,owner,realm,deployment,period,selectMont
           {([['servers',t('Servers','Сервери')],['templates',t('Templates','Шаблони')],['diagnostics',t('Diagnostics','Діагностика')]] as const).map(([id,title])=>
             <button type="button" className="dev-secondary" key={id} aria-pressed={runtimeView===id} onClick={()=>setRuntimeTab(id)}>{title}</button>)}
         </nav>}
-        {owner&&s&&runtimeView!=='diagnostics'&&(scope?.runtime==='available'?
-          <RuntimeInstances key={game} game={game} realm={realm} deployment={deployment} releases={s.releases||[]} view={runtimeView} selectView={setRuntimeTab} revision={revision}/>:
-          <ScopeUnavailable status={scope?.runtime}/>)}
+        {owner&&runtimeView!=='diagnostics'&&
+          <RuntimeInstances key={game+':'+realm} game={game} realm={realm} deployment={deployment} releases={s?.releases||[]} view={runtimeView} selectView={setRuntimeTab} revision={revision}/>}
         {runtimeView==='diagnostics'&&s&&u&&(scope?.diagnostics==='available'?<>
           <div className="svc-toolbar svc-period"><strong>{t('Diagnostics','Діагностика')}</strong>
               <label className="svc-month">{t('Usage month (UTC)','Місяць обліку (UTC)')} <input type="month" min="2000-01" max={month()} value={period}

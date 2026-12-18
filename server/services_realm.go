@@ -12,12 +12,13 @@ import (
 )
 
 const (
-	realmProduction  = "production"
-	realmDevelopment = "development"
-	realmTesters     = "testers"
-	scopeAvailable   = "available"
-	scopeOther       = "other-deployment"
-	scopeShared      = "not-separated"
+	realmProduction    = "production"
+	realmDevelopment   = "development"
+	realmTesters       = "testers"
+	scopeAvailable     = "available"
+	scopeOther         = "other-deployment"
+	scopeShared        = "not-separated"
+	scopeRuntimeShared = "shared-read-only"
 )
 
 func validServicesRealm(s string) bool {
@@ -75,7 +76,7 @@ func servicesRealmScope(realm string) serviceRealmScope {
 	case (realm == realmDevelopment || realm == realmTesters) && developmentServicesDeployment():
 		// Both routes may use the same isolated pool. Private credentials,
 		// templates and persisted time series have no trustworthy realm tag.
-		s.Matchmaking, s.Runtime, s.Diagnostics, s.Sessions = scopeShared, scopeShared, scopeShared, scopeShared
+		s.Matchmaking, s.Diagnostics, s.Sessions = scopeShared, scopeShared, scopeShared
 	}
 	if realm == realmDevelopment && (productionServicesDeployment() || developmentServicesDeployment()) {
 		s.Achievements = "drafts" // project-global authoring, no runtime progress
@@ -85,6 +86,27 @@ func servicesRealmScope(realm string) serviceRealmScope {
 		s.Achievements = "test-builds" // primary owns Testers distribution/permits
 	}
 	return s
+}
+
+// Runtime inventory is physically isolated even though Development and Testers
+// may share the same worker. Unlike diagnostics, knowing a particular server
+// exists on that worker does not need a logical channel tag. The caller must
+// already hold owner rights on this deployment; do not proxy device credentials.
+func runtimeInventoryScope(ctx context.Context, db interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}, realm string) (string, error) {
+	if realm == realmProduction && productionServicesDeployment() {
+		return scopeAvailable, nil
+	}
+	if developmentServicesDeployment() && (realm == realmDevelopment || realm == realmTesters) {
+		var isolated bool
+		err := db.QueryRowContext(ctx, `SELECT current_database()='arclet_development'`).Scan(&isolated)
+		if isolated {
+			return scopeRuntimeShared, err
+		}
+		return scopeOther, err
+	}
+	return scopeOther, nil
 }
 
 // The predicate is generated only from internal trusted scope expressions.
@@ -106,6 +128,11 @@ func loadScopedServices(ctx context.Context, tx *sql.Tx, g *gameUsage, month str
 	s := gameServices{Queues: json.RawMessage("[]"), Versions: json.RawMessage("[]"), Releases: json.RawMessage("[]"),
 		Collections: json.RawMessage("[]"), UsageMonth: month, SnapshotAt: time.Now().UTC()}
 	sf := servicesRealmScope(g.Realm)
+	runtimeScope, err := runtimeInventoryScope(ctx, tx, g.Realm)
+	if err != nil {
+		return err
+	}
+	sf.Runtime = runtimeScope
 	s.Scope = &sf
 	g.Services = &s
 	if g.Realm == realmTesters && sf.Achievements == "test-builds" {
@@ -175,7 +202,6 @@ func loadScopedServices(ctx context.Context, tx *sql.Tx, g *gameUsage, month str
 			g.storeVersions[d.Version] = true
 		}
 	}
-	var err error
 	if s.Releases, err = json.Marshal(filtered); err != nil {
 		return err
 	}

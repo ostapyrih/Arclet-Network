@@ -32,7 +32,11 @@ dev_build = dict(version=0x40003, kind='sessions', stage='development', register
 mode = dict(usage='fail', queue_write=204, write=200, reads=0, nick='Sample', environment='Production', worker_ready=True)
 held, writes, errors, probes, queue_writes = [], [], [], [], []
 queues, cloud_calls = [], []
-runtime_templates, runtime_servers, runtime_calls = [], [], []
+runtime_templates, runtime_servers, runtime_calls, runtime_held = [], [], [], []
+shared_templates=[dict(template='shared-test',version=0x40003,seats=4,limit=1)]
+shared_servers=[dict(id=13,key='test-sector',template='shared-test',version=0x40003,
+                     desired='running',state='ready',generation=1,players=1,seats=4,cpuMillis=5)]
+remote_runtime='https://development.arclet.example/developer/games/'+game+'/?view=services#runtime'
 
 analytics_status = dict(mode='ok', hold=None)
 analytics_calls, analytics_requests = [], []
@@ -107,10 +111,28 @@ def route(r):
         return r.fulfill(json=dict(developer=data))
     if u.endswith('/developer/runtime/'+game):
         body=r.request.post_data_json.copy()
-        assert body.pop('environment')=='production'
+        realm=body.pop('environment')
         action=body['action']
+        deployment=mode['environment']
+        if deployment=='Development' and realm in ('development','testers'):
+            assert action in ('list','events'), body
+            if action=='events':
+                assert body['id']==13
+                return r.fulfill(json=dict(environment=realm,deployment=deployment,available=True,readOnly=True,shared=True,
+                    events=[dict(event='started',at='2026-12-19T13:45:00Z')]))
+            return r.fulfill(json=dict(environment=realm,deployment=deployment,available=True,readOnly=True,shared=True,
+                workerReady=True,templates=shared_templates,instances=shared_servers))
+        if deployment!='Production' or realm!='production':
+            assert action in ('list','events'), body
+            return r.fulfill(json=dict(environment=realm,deployment=deployment,available=False,reason='other-deployment',
+                consoleUrl=mode.get('runtime_url',remote_runtime),workerReady=False,templates=[],instances=[],events=[]))
         if action=='list':
-            return r.fulfill(json=dict(workerReady=mode['worker_ready'],environment='production',deployment='Production',available=True,templates=runtime_templates,instances=runtime_servers))
+            value=dict(workerReady=mode['worker_ready'],environment=realm,deployment=deployment,available=True,templates=[dict(t,manageable=t['template']!='catalog-only') for t in runtime_templates],
+                       instances=[dict(i,manageable=i['template']!='catalog-only') for i in runtime_servers])
+            if mode.get('hold_runtime'):
+                runtime_held.append((r,value))
+                return
+            return r.fulfill(json=value)
         runtime_calls.append(body)
         if action=='configure':
             runtime_templates[:]=[t for t in runtime_templates if t['template']!=body['spec']['template']]+[body['spec']]
@@ -532,7 +554,8 @@ with sync_playwright() as pw:
     expect(svc.locator('.svc-queue-card')).to_have_count(0)
     tab('runtime')
     section('Servers')
-    expect(svc.get_by_role('heading',name='Unavailable in this environment')).to_be_visible()
+    expect(svc.get_by_text('Development and Testers share a separate Runtime worker.',exact=False)).to_be_visible()
+    expect(svc.get_by_role('link',name='Open Runtime on the other deployment')).to_have_attribute('href',remote_runtime)
     expect(svc.locator('.svc-instance-row')).to_have_count(0)
     tab('awards')
     expect(svc.get_by_text('Tester only')).to_be_visible()
@@ -647,6 +670,78 @@ with sync_playwright() as pw:
     servers.get_by_role('button',name='Start server',exact=True).click()
     expect(servers.locator('.svc-instance-row')).to_contain_text('region-9')
     assert dict(action='start',template='outpost',key='region-9') in runtime_calls
+    # The catalog has live Store inventory without a developer-release write
+    # proof. It stays visible with events, but cannot be changed here.
+    runtime_templates.append(dict(template='catalog-only',version=0x10000,seats=6,limit=1))
+    runtime_servers.append(dict(id=14,key='catalog-sector',template='catalog-only',version=0x10000,
+                                    desired='running',state='ready',generation=1,players=1,seats=6,cpuMillis=2))
+    refresh.click()
+    servers.get_by_role('combobox',name='Filter by template',exact=True).click()
+    p.get_by_role('listbox').get_by_role('option',name='All templates').click()
+    catalog_row=servers.locator('.svc-instance-row').filter(has_text='catalog-sector')
+    catalog_row.click()
+    detail=servers.get_by_role('region',name='Selected server')
+    expect(detail).to_contain_text('Read-only')
+    expect(detail.get_by_role('button',name=re.compile(r'^(Stop|Restart)$'))).to_have_count(0)
+    expect(detail.get_by_role('button',name='Events',exact=True)).to_be_visible()
+    section('Templates')
+    expect(templates.locator('.svc-template-card').filter(has_text='catalog-only')).to_contain_text('Read-only')
+    expect(templates.locator('.svc-template-card').filter(has_text='catalog-only').get_by_role('button',name='Settings')).to_have_count(0)
+    section('Servers')
+    # Inventory and diagnostics no longer share a gate. A scoped usage
+    # failure does not hide independently returned production inventory.
+    mode['usage']='fail'
+    refresh.click()
+    expect(servers.locator('.svc-instance-row').filter(has_text='region-9')).to_be_visible()
+    section('Diagnostics')
+    expect(svc.get_by_role('alert')).to_contain_text('Could not update live data')
+    section('Servers')
+    expect(servers.locator('.svc-instance-row').filter(has_text='region-9')).to_be_visible()
+    mode['usage']='ok'
+
+    # Switching realms must abort an old Inventory read, not leave production
+    # rows visible after Testers' independent notice arrives.
+    mode['hold_runtime']=True
+    with p.expect_request('**/api/v1/developer/runtime/'+game):
+        refresh.click()
+    choose_env('Testers')
+    expect(svc.get_by_role('link',name='Open Runtime on the other deployment')).to_be_visible()
+    assert runtime_held
+    earlier,old_runtime=runtime_held.pop()
+    try: earlier.fulfill(json=old_runtime)
+    except BrowserError: pass
+    mode['hold_runtime']=False
+    expect(svc.locator('.svc-instance-row')).to_have_count(0)
+    mode['runtime_url']='javascript:alert(1)'
+    choose_env('Development')
+    expect(svc.get_by_text('Development and Testers share a separate Runtime worker.',exact=False)).to_be_visible()
+    expect(svc.get_by_role('link',name='Open Runtime on the other deployment')).to_have_count(0)
+    mode.pop('runtime_url')
+
+    # On the isolated deployment, the shared live inventory is usable even
+    # though metrics cannot be separated. No lifecycle write is exposed.
+    mode['environment']='Development'
+    p.reload()
+    expect(global_env).to_contain_text('Development')
+    expect(servers.locator('.svc-instance-row')).to_contain_text('test-sector')
+    expect(servers.get_by_role('note')).to_contain_text('Shared Development and Testers worker · Read-only')
+    expect(servers.get_by_role('button',name=re.compile(r'^(Stop|Restart|Start server)$'))).to_have_count(0)
+    expect(servers.get_by_text('region-9')).to_have_count(0)
+    servers.get_by_role('button',name='Events',exact=True).click()
+    expect(servers.locator('.svc-server-events')).to_contain_text('Started')
+    for width in (320,390,1280):
+        p.set_viewport_size(dict(width=width,height=920))
+        assert p.evaluate("document.documentElement.scrollWidth <= innerWidth"),width
+        if width in (390,1280) and os.getenv('ARCLET_SCREENSHOTS'):
+            svc.screenshot(path=Path(os.environ['ARCLET_SCREENSHOTS'])/f'runtime-shared-en-{width}.png')
+    section('Templates')
+    expect(templates.locator('.svc-template-card')).to_contain_text('shared-test')
+    expect(templates.get_by_role('button',name=re.compile('^(Settings|New template)$'))).to_have_count(0)
+    section('Diagnostics')
+    expect(svc.get_by_role('heading',name='Unavailable in this environment')).to_be_visible()
+    expect(svc.locator('.svc-usage,.svc-live-sessions')).to_have_count(0)
+    section('Servers')
+    expect(servers.locator('.svc-instance-row')).to_contain_text('test-sector')
     assert not errors,errors
     browser.close()
     print('ok  All five Services: shared navigation, localized docs, dropdown keyboard/focus, Runtime and cloud APIs, EN/UK mobile/desktop')
