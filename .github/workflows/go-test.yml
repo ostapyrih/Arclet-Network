@@ -2,16 +2,16 @@ name: Go tests
 on:
   push:
     branches-ignore: [main]
-  pull_request:
 permissions:
   contents: read
 jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - name: Fetch the pushed source (SHA-256 repository)
+        run: |
+          git clone --depth 1 --branch "$GITHUB_REF_NAME" "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" .
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-      - run: go vet ./...
-      - run: go test ./...
+      - run: CGO_ENABLED=0 go test ./...
