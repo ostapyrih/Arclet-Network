@@ -46,6 +46,15 @@ def handle(route):
     op = path.split('/')[-1]
     if op == 'me':
         return route.fulfill(json={'nick':'ostap'}, status=200 if signed_in else 401)
+    if op == 'console-unlink':
+        data = req.post_data_json
+        assert data['console'] == owner['number']
+        if data['action']=='inspect':
+            return route.fulfill(json={'items':[{'nick':'Player2'}]})
+        assert data==dict(console=12,action='confirm',nick='Player2')
+        writes.append((op,data))
+        devices.remove(owner)
+        return route.fulfill(json={})
     if op == 'devices':
         return route.fulfill(json={'devices':devices}, status=503 if failed else 200)
     writes.append((op, url.query if op == 'import' else req.post_data_json))
@@ -103,6 +112,7 @@ with sync_playwright() as pw:
         expect(p.locator('.console-serial button')).to_have_count(1)
         for w in [320,390,1240]:
             fit(w)
+            assert p.locator('.heroMain').evaluate("(row)=> Math.abs(row.firstElementChild.getBoundingClientRect().top-row.lastElementChild.getBoundingClientRect().top)<1"), w
             assert serial_copy.bounding_box()['height'] >= 44
             assert serial_copy.locator('.serial-pill').bounding_box()['height'] <= 32
             assert serial_copy.locator('.serial-pill').evaluate(
@@ -194,6 +204,38 @@ with sync_playwright() as pw:
     expect(p.locator('.library .game')).to_have_count(3)
     expect(p.locator('.library .game').filter(has_text='MicroCity').locator('.gameIcon')).to_have_text('MC')
     expect(p.locator('.library .game-icon')).to_have_count(0)
+    for w in [390,1240]:
+        fit(w)
+        summary=p.get_by_label('Дії консолі')
+        summary.focus()
+        summary.press('Enter')
+        remove=button('Відв’язати консоль')
+        remove.press('Enter')
+        dialog=p.get_by_role('dialog')
+        cancel=dialog.get_by_role('button',name='Скасувати')
+        expect(cancel).to_be_focused()
+        confirm=dialog.get_by_role('button',name='Відв’язати консоль')
+        owner_picker=dialog.get_by_role('combobox',name='Новий власник')
+        expect(owner_picker).to_be_visible()
+        expect(confirm).to_be_disabled()
+        cancel.press('Escape')
+        expect(dialog).to_have_count(0)
+        expect(summary).to_be_focused()
+        assert not writes
+    summary.press('Enter')
+    button('Відв’язати консоль').press('Enter')
+    dialog=p.get_by_role('dialog')
+    owner_picker=dialog.get_by_role('combobox',name='Новий власник')
+    owner_picker.press('End')
+    owner_picker.press('Enter')
+    confirm=dialog.get_by_role('button',name='Відв’язати консоль')
+    expect(dialog).to_contain_text('Власником консолі стане @Player2.')
+    expect(dialog).to_contain_text('@ostap')
+    confirm.press('Enter')
+    expect(dialog).to_have_count(0)
+    expect(p.locator('.hero h2')).to_have_text(player['name'])
+    expect(button('Прив’язати консоль')).to_be_focused()
+    assert writes.pop()==('console-unlink',dict(console=12,action='confirm',nick='Player2'))
     failed = True
     p.reload()
     expect(button('Спробувати знову')).to_be_visible()

@@ -43,7 +43,8 @@
 .consoles .right{display:grid;grid-template-columns:minmax(0,1fr);gap:12px}
 .consoles .card{background:var(--surface);border:1px solid var(--edge);border-radius:var(--radius);padding:17px 19px}
 .consoles .hero{background:radial-gradient(ellipse at 9% 0%, #25352a 0%, transparent 58%),var(--surface);padding:17px 19px}
-.consoles .heroMain{display:flex;align-items:center;gap:13px}
+.consoles .hero .cardHead{align-items:flex-start}
+.consoles .heroMain{display:flex;align-items:flex-start;gap:13px}
 .consoles .heroMain .glyph{width:53px;height:53px;background:#2c4230;color:var(--lime);border:1px solid #455d43}
 .consoles .heroMain svg{width:29px}
 .consoles .hero h2,.consoles .card h2{margin:0;font-size:20px;line-height:1.2;letter-spacing:-.025em}
@@ -180,6 +181,5 @@
  overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 .consoles .serial-error{flex-basis:100%;color:var(--amber)}
 @media(max-width:730px){
- .consoles .hero:has(.console-serial) :is(.cardHead,.heroMain){align-items:flex-start}
  .consoles .console-serial>span:first-child{flex-basis:100%}
 }

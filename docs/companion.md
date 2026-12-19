@@ -119,3 +119,14 @@ versions expose only aggregate `play_minutes` and `timed_sessions`. Zero
 sessions means no timing data; zero minutes with one session is a valid
 short play. No client wall clock, estimated start time or old activity
 seconds are used. Launch and active-player metrics are unchanged.
+
+### Unlinking a console from the account page
+
+In **My consoles → ⋯ → Unlink console**, the owner confirms the named console.
+If it has other linked players, choose one of them as the new owner first.
+Only the owner's account on that console is unlinked; other consoles, other player
+sessions, installed games and local/cloud saves stay intact. The management queue
+is cleared, just as when detaching the owner on the device. On its next online
+identity check or Home sync, the old session is refused and the firmware signs
+that profile out. An offline console cannot receive the change until it reconnects.
+Linking it again requires an explicit new sign-in or a newly approved code.

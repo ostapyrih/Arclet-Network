@@ -2,6 +2,7 @@ import {ByteLimit,utf8Bytes} from './utf8-limit'
 import {formatGameVersion as version} from './game-version'
 import {AsyncState} from './async-state'
 import {useId,useState} from 'react'
+import {UnlinkConsoleDialog} from './unlink-console-dialog'
 import {Actions} from './actions'
 import {activeJob,consoleLabel,hasJob,labels,size,type Device,type Job} from './console-data'
 import {Dropdown} from './dropdown'
@@ -18,6 +19,7 @@ type Controls={
  refresh:()=>Promise<void>
 }
 type Props=Controls & {
+ onUnlinked:(number:number)=>void
  devices?:Device[]
  selected?:Device
  link:(trigger:HTMLButtonElement)=>void
@@ -55,7 +57,8 @@ function ConsoleSerial({serial}:{serial:string}){
     t('Could not copy. Select the serial number to copy it.','Не вдалося скопіювати. Виділіть серійний номер і скопіюйте його.'):''}</span>
  </div>
 }
-function ConsoleCard({device:d,send,busy}:{device:Device}&Pick<Controls,'send'|'busy'>){
+function ConsoleCard({device:d,nick,send,busy,onUnlinked}:{device:Device}&Pick<Props,'send'|'busy'|'nick'|'onUnlinked'>){
+ const [unlink,setUnlink]=useState<HTMLElement|null>(null)
  const [draft,setDraft]=useState<string>()
  const name=draft?.trim()||''
  const limitId=useId()
@@ -71,8 +74,10 @@ function ConsoleCard({device:d,send,busy}:{device:Device}&Pick<Controls,'send'|'
    </div></div>
    {d.owner&&draft===undefined&&<Actions label={t('Console actions','Дії консолі')}>
     <button disabled={busy} onClick={()=>setDraft(consoleLabel(d))}>{t('Rename','Перейменувати')}</button>
+    <button disabled={busy} onClick={e=>setUnlink(e.currentTarget.closest('details')?.querySelector('summary')??e.currentTarget)}>{t('Unlink console','Відв’язати консоль')}</button>
    </Actions>}
   </div>
+  {unlink&&<UnlinkConsoleDialog device={d} nick={nick} opener={unlink} dismiss={()=>setUnlink(null)} onUnlinked={onUnlinked}/>}
   {d.owner&&draft!==undefined&&<form className="rename" onSubmit={async e=>{
    e.preventDefault()
    if(!busy&&valid&&await send('console-name',{action:'rename',text:name}))setDraft(undefined)
@@ -169,7 +174,7 @@ function Library({device:d,busy,send}:{device:Device}&Pick<Controls,'busy'|'send
  </section>
 }
 
-export function Consoles({devices,selected:d,link,select,error,refreshError,nick,busy,send,refresh}:Props){
+export function Consoles({devices,selected:d,link,select,error,refreshError,nick,busy,send,refresh,onUnlinked}:Props){
  return <div className="consoles">
   <header className="head">
    <div><div className="tag">{t('Devices','Пристрої')}</div><h1>{t('My consoles','Мої консолі')}</h1>
@@ -194,7 +199,7 @@ export function Consoles({devices,selected:d,link,select,error,refreshError,nick
      </button>)}
     </aside>
     <div className="right" key={d.number+':'+d.owner}>
-     <ConsoleCard device={d} busy={busy} send={send}/>
+     <ConsoleCard device={d} nick={nick} busy={busy} send={send} onUnlinked={onUnlinked}/>
      <Queue device={d} nick={nick} busy={busy} send={send}/>
      <Library device={d} busy={busy} send={send}/>
      <details className="card">

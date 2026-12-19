@@ -1,3 +1,4 @@
+import {consoleApi as api} from './console-api'
 import {storeFragmentID,storeInstallSignInPath} from './site-route'
 import {capabilityFacts,systemVersionLabel} from './build-compatibility'
 import {GameTitle} from './game-title'
@@ -37,13 +38,6 @@ function capabilities(g:Game){
 function installOperation(d:Device,g:Game){
  if(!(g.id in d.games))return 'install'
  if(hasGameUpdate(d.games[g.id],g.versionCode))return 'update'
-}
-async function api(op:string,body:object={}){
- const r=await fetch('/api/v1/id/'+op,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
- if(!r.ok)throw Error(op==='console-name'
-   ?t('Could not rename the console. Check the name and your session.','Не вдалося перейменувати консоль. Перевірте назву й сеанс.')
-   :r.status===409?t('This game already has an active job.','Для цієї гри вже є активне завдання.'):t('Check your session and the job queue.','Перевірте сеанс і чергу завдань.'))
- return r.json()
 }
 function ProductDetails({game:g}:{game:Game}){
  const screenshots=g.screenshots
@@ -122,7 +116,13 @@ export function Companion({nick,shop,link}:CompanionProps){
  const featured=games.find(g=>g.genre==='rpg')??games[0]
  const complete=useStoreGame(catalog.revision,shop?(summary??(!query&&!genre?featured:undefined)):undefined)
  if(!shop)return <Consoles nick={nick} devices={devices} selected={d} busy={busy} link={link}
-  error={error} refreshError={refreshError} refresh={async()=>{await refresh().catch(()=>{})}}
+  onUnlinked={number=>{
+   ++serial.current
+   setDevices(list=>list?.filter(x=>x.number!==number))
+   select(0);sessionStorage.removeItem(storageKey)
+   refresh().catch(()=>{})
+   requestAnimationFrame(()=>document.querySelector<HTMLButtonElement>('.consoles .head button')?.focus())
+  }} error={error} refreshError={refreshError} refresh={async()=>{await refresh().catch(()=>{})}}
   select={number=>{select(number);setError('');sessionStorage.setItem(storageKey,String(number))}} send={send}/>
 
  const visible=games.filter(g=>(!genre||catalogGenre(g)===genre)&&

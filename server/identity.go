@@ -260,7 +260,7 @@ func action(ctx context.Context, tx *sql.Tx, op string, in request, out *result)
 			return errDenied
 		}
 		return issue(ctx, tx, in, uid, out)
-	case "developer", "usage", "store-analytics", "store-analytics-overview", "profile-activity", "me", "approve", "logout", "devices", "console-name", "enqueue", "accept", "reject", "cancel", "sync", "pending", "import", "package", "social", "links", "detach", "lobby", "award-art":
+	case "developer", "usage", "store-analytics", "store-analytics-overview", "profile-activity", "me", "approve", "logout", "devices", "console-unlink", "console-name", "enqueue", "accept", "reject", "cancel", "sync", "pending", "import", "package", "social", "links", "detach", "lobby", "award-art":
 		if op == "links" && in.Device != "" {
 			var linked bool
 			if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT FROM profile_links WHERE device=$1 AND slot=$2)", digest(in.Device), in.Slot).Scan(&linked); err != nil || !linked {
@@ -349,6 +349,12 @@ func action(ctx context.Context, tx *sql.Tx, op string, in request, out *result)
 					return errLobbyRetired
 				}
 				return errConflict
+			}
+			if op == "console-unlink" {
+				if slot.Valid {
+					return errDenied
+				}
+				return unlinkFromWeb(ctx, tx, uid, in, out)
 			}
 			if op == "links" || op == "detach" {
 				return unlink(ctx, tx, uid, device, op, in, out)
