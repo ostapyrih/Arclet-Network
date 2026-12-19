@@ -74,7 +74,7 @@ function ConsoleCard({device:d,nick,send,busy,onUnlinked}:{device:Device}&Pick<P
    </div></div>
    {d.owner&&draft===undefined&&<Actions label={t('Console actions','Дії консолі')}>
     <button disabled={busy} onClick={()=>setDraft(consoleLabel(d))}>{t('Rename','Перейменувати')}</button>
-    <button disabled={busy} onClick={e=>setUnlink(e.currentTarget.closest('details')?.querySelector('summary')??e.currentTarget)}>{t('Unlink console','Відв’язати консоль')}</button>
+    <button className="danger" disabled={busy} onClick={e=>setUnlink(e.currentTarget.closest('details')?.querySelector('summary')??e.currentTarget)}>{t('Unlink console','Відв’язати консоль')}</button>
    </Actions>}
   </div>
   {unlink&&<UnlinkConsoleDialog device={d} nick={nick} opener={unlink} dismiss={()=>setUnlink(null)} onUnlinked={onUnlinked}/>}

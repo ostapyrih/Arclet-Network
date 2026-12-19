@@ -28,6 +28,12 @@
 .consoles .head h1{font-size:42px;letter-spacing:-.05em;line-height:1.04;margin:6px 0}
 .consoles .b{width:auto;border:1px solid var(--edge);background:var(--soft);border-radius:9px;color:var(--ink);font:inherit;font-weight:670;font-size:12px;padding:8px 11px;white-space:nowrap}
 .consoles .b.lime{background:var(--lime);color:#15200f;border-color:transparent}
+.consoles{--danger:#ffb5a7;--danger-highlight:#38252b}
+.consoles .arc-actions-popup button.danger,.consoles .unlink-console .b.danger{color:var(--danger)}
+.consoles .arc-actions-popup button.danger:not(:disabled):is(:hover,:focus-visible),
+.consoles .unlink-console .b.danger:not(:disabled):is(:hover,:focus-visible){background:var(--danger-highlight);filter:none}
+.consoles :is(.arc-actions-popup,.unlink-console) button.danger:focus-visible{outline-color:var(--danger)}
+.consoles :is(.arc-actions-popup,.unlink-console) button.danger:disabled{cursor:default;filter:none}
 .consoles .b.big{padding:10px 14px;font-size:13px}
 .consoles .grid{display:grid;grid-template-columns:246px minmax(0,1fr);gap:20px;align-items:start}
 .consoles .left{padding-top:2px}
