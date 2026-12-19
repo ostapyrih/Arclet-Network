@@ -61,19 +61,22 @@ const frameGameSDK = "0.1.10"
 
 // SDK 0.1.11 moves 3D into a render3d driver: native ABI 0.3, Arclet OS 0.1.54+.
 const renderGameSDK = "0.1.11"
+
+// SDK 0.1.12 fixes packing 3D games; the same ABI 0.3 and OS floor as 0.1.11.
+const render3DGameSDK = "0.1.12"
 const render3DFeatureBit = uint32(1 << 11)
 const cloudFilesFeatureBit = uint32(1 << 10)
 const cloudFilesOSFloor = uint64(1<<16 | 48)
 const cloudDatabaseFeatureBit = uint32(1 << 9)
 const cloudDatabaseOSFloor = uint64(1<<16 | 43)
-const currentGameSDKRequired buildCompatibilityError = "New uploads and build releases require Arclet SDK " + currentGameSDK + ", " + cloudFilesSDK + ", " + runtimeGameSDK + ", " + sessionsGameSDK + ", " + frameGameSDK + " or " + renderGameSDK + "."
+const currentGameSDKRequired buildCompatibilityError = "New uploads and build releases require Arclet SDK " + currentGameSDK + ", " + cloudFilesSDK + ", " + runtimeGameSDK + ", " + sessionsGameSDK + ", " + frameGameSDK + ", " + renderGameSDK + " or " + render3DGameSDK + "."
 
 func acceptedGameSDK(sdk string) bool {
 	return sdk == currentGameSDK || gameSDKSupportsFiles(sdk)
 }
 
 func gameSDKSupportsFiles(sdk string) bool {
-	return sdk == cloudFilesSDK || sdk == runtimeGameSDK || sdk == sessionsGameSDK || sdk == frameGameSDK || sdk == renderGameSDK
+	return sdk == cloudFilesSDK || sdk == runtimeGameSDK || sdk == sessionsGameSDK || sdk == frameGameSDK || sdk == renderGameSDK || sdk == render3DGameSDK
 }
 
 const missingCompatibility buildCompatibilityError = "Missing build compatibility metadata (minimum OS, SDK version, and capabilities)."
@@ -92,6 +95,7 @@ var supportedBuildSDK = map[string]struct {
 	sessionsGameSDK: {1<<16 | 36, 1 << 16},
 	frameGameSDK:    {1<<16 | 52, 2 << 16}, // ABI 0.2
 	renderGameSDK:   {1<<16 | 54, 3 << 16}, // ABI 0.3
+	render3DGameSDK: {1<<16 | 54, 3 << 16}, // ABI 0.3
 }
 
 func readBuildCompatibility(blob []byte, end int, manifest []byte, abi uint32) (*buildCompatibility, error) {
@@ -137,8 +141,8 @@ func readBuildCompatibility(blob []byte, end int, manifest []byte, abi uint32) (
 	if fUse&cloudFilesFeatureBit != 0 && (!gameSDKSupportsFiles(sdk) || floorInt < cloudFilesOSFloor) {
 		return nil, buildCompatibilityError("Cloud Data Files requires SDK 0.1.7 and an Arclet OS compatibility floor of at least 0.1.48.")
 	}
-	if fUse&render3DFeatureBit != 0 && (sdk != renderGameSDK || mode&2 == 0) {
-		return nil, buildCompatibilityError("3D requires SDK 0.1.11 and a colour display.")
+	if fUse&render3DFeatureBit != 0 && (sdk != renderGameSDK && sdk != render3DGameSDK || mode&2 == 0) {
+		return nil, buildCompatibilityError("3D requires SDK 0.1.11 or 0.1.12 and a colour display.")
 	}
 	if mode == 0 || mode&^3 != 0 || aReq != 0 && aReq != 2 && aReq != 4 || bReq&^0xffff != 0 || fReq&^0xfff != 0 {
 		return nil, buildCompatibilityError("Invalid required capabilities (display, axes, buttons or features).")
