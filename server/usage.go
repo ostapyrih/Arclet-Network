@@ -86,7 +86,8 @@ func (m *meter) add(game string, delta int, c consumption, now time.Time) {
 
 // Snapshot outside the database transaction so UDP never waits on SQL.
 // Replaying a series after an ambiguous commit replaces its previous totals.
-func (m *meter) flush(db *sql.DB) error {
+func (m *meter) flush(db *sql.DB) error { return m.flushScope(db, nil) }
+func (m *meter) flushScope(db *sql.DB, scope *serviceBuildKey) error {
 	m.mu.Lock()
 	now := time.Now().UTC()
 	for game := range m.live {
@@ -108,10 +109,17 @@ func (m *meter) flush(db *sql.DB) error {
 	}
 	defer tx.Rollback()
 	for k, s := range batch {
-		_, err = tx.ExecContext(ctx, `INSERT INTO service_usage VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+		if scope == nil {
+			_, err = tx.ExecContext(ctx, `INSERT INTO service_usage VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
  ON CONFLICT(game,month,series) DO UPDATE SET player_ns=excluded.player_ns,peak=excluded.peak,
  ingress=excluded.ingress,egress=excluded.egress,calls=excluded.calls,compute_ns=excluded.compute_ns,
  reads=excluded.reads,writes=excluded.writes`, k.game, k.month, s.id, s.playerNS, s.peak, s.in, s.out, s.calls, s.cpu, s.reads, s.writes)
+		} else {
+			_, err = tx.ExecContext(ctx, `INSERT INTO scoped_runtime_usage(game,environment,build_sha512,version,month,series,player_ns,peak,ingress,egress,calls,compute_ns)
+VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+ON CONFLICT(game,environment,build_sha512,month,series) DO UPDATE SET player_ns=excluded.player_ns,peak=excluded.peak,ingress=excluded.ingress,egress=excluded.egress,calls=excluded.calls,compute_ns=excluded.compute_ns`,
+				scope.Game, scope.Environment, scope.SHA512, scope.Version, k.month, s.id, s.playerNS, s.peak, s.in, s.out, s.calls, s.cpu)
+		}
 		if err != nil {
 			return err
 		}
@@ -135,6 +143,9 @@ func (h *hub) collect() {
 	for {
 		select {
 		case <-tick.C:
+			if err := h.runtimeUsage.flush(h.db); err != nil {
+				log.Print("Runtime usage checkpoint failed")
+			}
 			if err := h.usage.flush(h.db); err != nil {
 				log.Print("usage checkpoint failed")
 			}
@@ -227,7 +238,11 @@ func scopedUsageReport(ctx context.Context, tx *sql.Tx, uid int64, in request, o
 		return errDenied
 	}
 	g := gameUsage{Game: in.Game, Environment: consoleServicesDeployment(), Realm: in.Environment}
-	if servicesRealmScope(g.Realm).Diagnostics == scopeAvailable {
+	if exactServiceLanesOnPrimary() {
+		if err := loadScopedRuntimeUsage(ctx, tx, &g, start, now); err != nil {
+			return err
+		}
+	} else if servicesRealmScope(g.Realm).Diagnostics == scopeAvailable {
 		var ns, cpu float64
 		if err := tx.QueryRowContext(ctx, `SELECT coalesce(sum(player_ns),0),coalesce(max(peak),0),
  coalesce(sum(ingress),0),coalesce(sum(egress),0),coalesce(sum(calls),0),coalesce(sum(compute_ns),0)

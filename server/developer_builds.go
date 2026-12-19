@@ -286,6 +286,11 @@ func developerBuildsWithStore(db *sql.DB, slots chan struct{}, store githubBuild
 			return
 		}
 		hash = fmt.Sprintf("%x", sha512.Sum512(blob))
+		private, err := compileUploadServiceBuilds(game, hash, pkg, blob)
+		if err != nil {
+			http.Error(w, "Invalid multiplayer server module in build", http.StatusUnprocessableEntity)
+			return
+		}
 		var declarations []byte
 		if achievementUpload {
 			declarations, err = validateReleaseDeclaration(sidecar, game, hash, pkg.version)
@@ -308,7 +313,7 @@ func developerBuildsWithStore(db *sql.DB, slots chan struct{}, store githubBuild
 			http.Error(w, "test signing unavailable", http.StatusServiceUnavailable)
 			return
 		}
-		err = recordDeveloperBuild(ctx, db, uid, []any{game, hash, pkg.version, len(blob), pkg.arches, pkg.policy, string(compatibility), string(inspection), permit, signedAt, expiresAt}, declarations)
+		err = recordDeveloperBuild(ctx, db, uid, []any{game, hash, pkg.version, len(blob), pkg.arches, pkg.policy, string(compatibility), string(inspection), permit, signedAt, expiresAt}, declarations, private...)
 		if errors.Is(err, errAchievementConflict) {
 			http.Error(w, err.Error(), http.StatusConflict)
 			return

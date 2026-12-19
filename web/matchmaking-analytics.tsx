@@ -5,7 +5,7 @@ import {language,t} from './language'
 export type AnalyticsWindow='24h'|'7d'
 type Outcomes={matched:number;cancelled:number;expired:number}
 type Bucket=Outcomes&{start:string}
-type Analytics=Outcomes&{environment:ServiceRealm;available:boolean;window:AnalyticsWindow;coverage_start:string|null;p90_wait_ms:number|null;buckets:Bucket[]}
+type Analytics=Outcomes&{environment:ServiceRealm;available:boolean;build_sha512:string;window:AnalyticsWindow;coverage_start:string|null;p90_wait_ms:number|null;buckets:Bucket[]}
 const hour=3600000,day=24*hour
 const count=(n:number)=>n.toLocaleString(language)
 export const wait=(ms:number|null|undefined)=>ms==null?'—':(ms/1000).toLocaleString(language,{maximumFractionDigits:1})+' '+t('s','с')
@@ -22,19 +22,19 @@ const utcDay=new Intl.DateTimeFormat(language,{timeZone:'UTC',day:'numeric',mont
 const utcStamp=new Intl.DateTimeFormat(language,{timeZone:'UTC',year:'numeric',month:'short',day:'numeric',hour:'2-digit',minute:'2-digit',hourCycle:'h23'})
 const axisCount=new Intl.NumberFormat(language,{notation:'compact',maximumFractionDigits:1})
 const bucketLabel=(window:AnalyticsWindow,at:number)=>window==='24h'?utcTime.format(at):utcDay.format(at)
-function validate(input:unknown,window:AnalyticsWindow,realm:ServiceRealm):input is Analytics{
+function validate(input:unknown,window:AnalyticsWindow,realm:ServiceRealm,digest:string):input is Analytics{
   if(!input||typeof input!=='object')return false
   const data=input as Partial<Analytics>
   const hasCounts=(o:unknown):boolean=>!!o&&typeof o==='object'&&outcomes.every(([key])=>isCount((o as Partial<Outcomes>)[key]))
-  if(data.environment!==realm||typeof data.available!=='boolean'||data.window!==window||!hasCounts(data)||!(data.coverage_start===null||isUTC(data.coverage_start))||
+  if(data.environment!==realm||data.build_sha512!==digest||typeof data.available!=='boolean'||data.window!==window||!hasCounts(data)||!(data.coverage_start===null||isUTC(data.coverage_start))||
     !(data.p90_wait_ms===null||isCount(data.p90_wait_ms))||!Array.isArray(data.buckets)||
     data.buckets.length>(window==='24h'?24:7)||
     !data.buckets.every(b=>hasCounts(b)&&isUTC((b as Bucket).start)))return false
   return true
 }
 
-export function MatchmakingAnalytics({game,realm,version,window,choose,revision}:{game:string;realm:ServiceRealm;version:number;window:AnalyticsWindow;choose:(w:AnalyticsWindow)=>void;revision:number}){
-  const key=JSON.stringify([game,realm,version,window])
+export function MatchmakingAnalytics({game,realm,version,digest,window,choose,revision}:{game:string;realm:ServiceRealm;version:number;digest:string;window:AnalyticsWindow;choose:(w:AnalyticsWindow)=>void;revision:number}){
+  const key=JSON.stringify([game,realm,version,digest,window])
   const [snapshot,save]=useState<{key:string;data:Analytics;at:number}>()
   const [status,setStatus]=useState<{key:string;revision:number;state:'loading'|'ready'|'failed'}>()
   const heading=useId()
@@ -45,11 +45,11 @@ export function MatchmakingAnalytics({game,realm,version,window,choose,revision}
     setStatus({key,revision,state:'loading'})
     async function read(){
       try{
-        const r=await fetch('/api/v1/developer/matchmaking/'+encodeURIComponent(game)+'/analytics?'+new URLSearchParams({version:String(version),window,environment:realm}),
+        const r=await fetch('/api/v1/developer/matchmaking/'+encodeURIComponent(game)+'/analytics?'+new URLSearchParams({version:String(version),buildSHA512:digest,window,environment:realm}),
           {credentials:'same-origin',signal:abort.signal,cache:'no-store'})
         if(!r.ok)throw Error()
         const data:unknown=await r.json()
-        if(!validate(data,window,realm))throw Error()
+        if(!validate(data,window,realm,digest))throw Error()
         if(!abort.signal.aborted){
           save({key,data,at:Date.now()})
           setStatus({key,revision,state:'ready'})
@@ -58,7 +58,7 @@ export function MatchmakingAnalytics({game,realm,version,window,choose,revision}
     }
     void read()
     return()=>abort.abort()
-  },[game,realm,version,window,key,revision])
+  },[game,realm,version,digest,window,key,revision])
   const analytics=current?.data
   const terminal=analytics?total(analytics):0
   return <div className="svc-match-quality" role="region" aria-labelledby={heading}>

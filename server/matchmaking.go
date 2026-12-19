@@ -345,6 +345,10 @@ func compatibleRoster(eligible []queuePlayer, blocks map[[2]int64]bool, seats in
 }
 
 func (h *hub) makeQueuedRoom(ctx context.Context, tx *sql.Tx, in request, roster []queuePlayer, transport string, private bool) (*match, error) {
+	return h.makeQueueRoomForBuild(ctx, tx, in, roster, transport, private, serviceBuildKey{})
+}
+
+func (h *hub) makeQueueRoomForBuild(ctx context.Context, tx *sql.Tx, in request, roster []queuePlayer, transport string, private bool, key serviceBuildKey) (*match, error) {
 	h.mu.RLock()
 	full := len(h.rooms) >= maxRooms
 	h.mu.RUnlock()
@@ -353,11 +357,17 @@ func (h *hub) makeQueuedRoom(ctx context.Context, tx *sql.Tx, in request, roster
 	}
 	// Scope is a fixed game, exact version, default mode and home region.
 	cfg := &sessionConfig{tag: "auto", mode: transport, capacity: len(roster)}
-	r := &match{config: cfg, queued: true, privateMatch: private, room: lobbyView{Code: secret(6), Game: in.Game, Version: *in.Version}, queue: make(chan packet, 96)}
+	r := &match{config: cfg, serviceBuild: key, queued: true, privateMatch: private, room: lobbyView{Code: secret(6), Game: in.Game, Version: *in.Version}, queue: make(chan packet, 96)}
 	r.readyBy = time.Now().Add(25 * time.Second)
 	if transport == "wasm" {
 		var code []byte
-		if e := tx.QueryRowContext(ctx, `SELECT wasm FROM match_modules WHERE game=$1 AND version=$2`, in.Game, *in.Version).Scan(&code); e != nil {
+		if key.Environment != "" {
+			b, e := loadServiceBuild(ctx, tx, key)
+			if e != nil {
+				return nil, e
+			}
+			code = b.WASM
+		} else if e := tx.QueryRowContext(ctx, `SELECT wasm FROM match_modules WHERE game=$1 AND version=$2`, in.Game, *in.Version).Scan(&code); e != nil {
 			return nil, e
 		}
 		vm, e := newVM(code)
@@ -366,7 +376,7 @@ func (h *hub) makeQueuedRoom(ctx context.Context, tx *sql.Tx, in request, roster
 		}
 		r.machine = vm
 		vm.persistent = true
-		vm.measure = func(cost time.Duration) { h.usage.record(r.room.Game, 0, consumption{calls: 1, cpu: int64(cost)}) }
+		vm.measure = func(cost time.Duration) { h.recordRoomUsage(r, 0, consumption{calls: 1, cpu: int64(cost)}) }
 		if e = vm.hook("arc_init", uint64(len(roster))); e != nil {
 			vm.close()
 			return nil, e
@@ -389,16 +399,26 @@ func (h *hub) makeQueuedRoom(ctx context.Context, tx *sql.Tx, in request, roster
 
 // Repeated poll returns the same still-valid admission, not a second seat.
 func (h *hub) queuedAdmission(r *match, out *result, ticket string) bool {
+	return h.queuedSeat(r, out, ticket, true)
+}
+
+// A cancel that races with assignment reports the already committed room but
+// never creates a transport key or publishes a route.
+func (h *hub) queuedSeat(r *match, out *result, ticket string, admit bool) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.closed || !r.queued || r.privateMatch != out.privateMatch {
+	var expected serviceBuildKey
+	if out.launch != nil {
+		expected = out.launch.Build
+	}
+	if r.serviceBuild != expected || r.closed || !r.queued || r.privateMatch != out.privateMatch {
 		return false
 	}
 	for i, s := range r.players {
 		if s == nil || s.player != out.player || !equal(s.hash, out.session) {
 			continue
 		}
-		if len(s.key) == 0 {
+		if admit && len(s.key) == 0 {
 			key, _ := hex.DecodeString(secret(32))
 			id := sha512.Sum512(key)
 			r.players[i] = &seat{key: key, hash: s.hash, privateMatch: s.privateMatch, id: le.Uint64(id[:8]), last: time.Now(), player: s.player}
@@ -410,7 +430,9 @@ func (h *hub) queuedAdmission(r *match, out *result, ticket string) bool {
 		room := r.room
 		room.Started = r.sealed
 		out.Queue = &queueReply{State: "assigned", Ticket: ticket}
-		out.Ticket = hex.EncodeToString(s.key)
+		if admit {
+			out.Ticket = hex.EncodeToString(s.key)
+		}
 		out.Lobby = &room
 		out.Capacity = r.config.capacity
 		return true
@@ -441,6 +463,7 @@ func queueSettings(db *sql.DB) http.HandlerFunc {
 			Version     *int   `json:"version"`
 			Enabled     *bool  `json:"enabled"`
 			Environment string `json:"environment,omitempty"`
+			BuildSHA512 string `json:"buildSHA512,omitempty"`
 		}
 		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024))
 		dec.DisallowUnknownFields()
@@ -453,7 +476,25 @@ func queueSettings(db *sql.DB) http.HandlerFunc {
 			http.Error(w, "invalid environment", 400)
 			return
 		}
-		if scoped && servicesRealmScope(in.Environment).Matchmaking != scopeAvailable {
+		if in.BuildSHA512 != "" {
+			k := serviceBuildKey{game, in.Environment, in.BuildSHA512, *in.Version}
+			if !k.valid() {
+				http.Error(w, "invalid exact build", 400)
+				return
+			}
+			e := setServiceQueue(r.Context(), db, uid, k, *in.Enabled)
+			if errors.Is(e, sql.ErrNoRows) {
+				http.Error(w, "no compatible build for this project", 409)
+				return
+			}
+			if e != nil {
+				http.Error(w, "queue unavailable", 503)
+				return
+			}
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		if scoped && (in.Environment != realmProduction || servicesRealmScope(in.Environment).Matchmaking != scopeAvailable) {
 			http.Error(w, "queue management unavailable in this environment", 409)
 			return
 		}

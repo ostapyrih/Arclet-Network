@@ -64,7 +64,7 @@ func validateReleaseDeclaration(raw []byte, game, hash string, version int) ([]b
 	return json.Marshal(set.Entries)
 }
 
-func recordDeveloperBuild(ctx context.Context, db *sql.DB, uid int64, insert []any, declarations []byte) error {
+func recordDeveloperBuild(ctx context.Context, db *sql.DB, uid int64, insert []any, declarations []byte, private ...serviceBuild) error {
 	game, hash := insert[0], insert[1]
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
@@ -101,6 +101,16 @@ func recordDeveloperBuild(ctx context.Context, db *sql.DB, uid int64, insert []a
 			if !same {
 				return errAchievementConflict
 			}
+		}
+	}
+	for _, build := range private {
+		k := build.Key
+		if k.Game != game || k.SHA512 != hash || k.Version != insert[2] ||
+			(k.Environment != realmDevelopment && k.Environment != realmTesters) {
+			return errConflict
+		}
+		if err := recordServiceBuild(ctx, tx, build); err != nil {
+			return err
 		}
 	}
 	return tx.Commit()

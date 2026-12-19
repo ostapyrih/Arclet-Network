@@ -9,10 +9,10 @@ matchmaker remains a separate service.
 ## In the Developer Console
 
 Under **Services → Runtime → Servers**, register a template using a verified
-WASM Sessions build. A template pins the build version, seat count, active
+WASM Sessions build. A template pins the exact registered build (including its digest), seat count, active
 instance limit, client access, launch mode and idle policy. Edits are allowed
 only while the template has no running instantiations; stop those servers before
-changing their build or capacity. The signed build sets the upper seat limit.
+changing their capacity. A new build has its own template. The signed build sets the upper seat limit.
 
 - **Owner only** is the default. **Allow signed-in players** grants regular
   admission to the template, subject to the server's admission policy. Use
@@ -32,16 +32,24 @@ changing their build or capacity. The signed build sets the upper seat limit.
   budget used in the current measurement window, not host CPU percentage.
   The player UI has no administrative rights.
 
-The first release runs on one worker per deployment. Development and Production
-use separate Network deployments and database scopes. This is not a regional
+Development, Testers and Production are logical lanes on the same worker.
+The launcher proves the device/profile and installed build automatically. A Testers
+launch additionally needs the active signed assignment; a Development launch
+requires owner authorization. A game never chooses a lane or passes a realm
+token. The same template, key and version in different lanes (or two digests of
+one version) address different instances. The Console lists only the selected
+lane. Historical version-only records are not relabeled. Usage records the
+actual loaded build, and the per-lane view combines only servers within that lane.
+This is not a regional
 scheduler: a key such as `eu-1` is never interpreted as a hosting selection.
 The worker uses a single database ownership lock and retries failed/stopped
 processes that are still desired running. This does not claim distributed HA.
 
 ## Game API
 
-Games use `<arclet/runtime_instances.h>` from SDK 0.1.8 (Arclet OS 0.1.50 or newer). Call one operation at a
-time and poll. The SDK keeps transport credentials out of the game:
+Games use the unchanged `<arclet/runtime_instances.h>` API. Call one operation at a
+time and poll. The SDK keeps transport credentials out of the game. The
+console must run firmware with scoped launch support:
 
 ```cpp
 arc::RuntimeInstances runtime;
@@ -53,17 +61,16 @@ runtime.transfer("overworld", "-127:-128");
 ```
 
 Preparation does not reserve a seat. A match can fill before the client joins.
-The equivalent authenticated POST operations on `/api/v1/id/lobby` are
-`instancePrepare`, `instanceJoin`, and `instanceTransfer`. All take the current
-registered `game` and packed `version`, `text` (template) and `detail` (key:
-1–64 UTF-8 bytes, no control characters). Transfer additionally takes `code`
-(the current incarnation's room code). The caller must be actively connected to
-that source, as the same Arclet ID device session. Versions are not mixed.
+The launcher's internal POST operations on `/api/v1/id/game-services` are
+`instancePrepare`, `instanceJoin`, and `instanceTransfer`. The launcher supplies
+the exact build identity. The game supplies only the template name and key
+(1–64 UTF-8 bytes, no control characters). Transfers are bound to the current
+source admission and the same Arclet ID device profile; lanes and builds never mix.
 A successful prepare returns `instance.id` and no UDP credentials. A successful
 join/transfer adds a limited-lived seat admission and the existing UDP host.
 403 means denied, 409 a stopped/full/incompatible target, 429 a quota, and 503
 a worker/boot failure or retry. Retry transient errors with a delay.
-The firmware/Studio transfer path only replaces the old socket after the
+The firmware transfer path only replaces the old socket after the
 destination acknowledges the new admission over UDP. The game decides what
 transition means and when to write state; the service does not copy memory,
 store inventory, or automatically roll back gameplay mutations.
@@ -80,21 +87,15 @@ WASM servers use `<arclet/runtime_server.h>`:
   Use the existing Cloud Data rules and server RPC when the game needs storage;
   there is no implicit Cloud Database access from a tick callback.
 
-## Owner CLI
+## Owner automation
 
-With CLI 0.1.9 or newer, sign in against the exact target Network origin, then:
+Use **Services → Runtime → Servers** for the selected environment in Developer
+Console. The authenticated owner endpoint `POST /api/v1/developer/runtime/{game}`
+takes an explicit `environment`. Configure and start use the exact
+`buildSHA512`, and stop/restart/events/retire are resolved only inside the
+selected environment. Retiring a stopped or sleeping registration frees the
+instance key, not any game data.
 
-```sh
-arclet runtime --project my-game list
-arclet runtime --project my-game configure overworld --version 1.0.0 --seats 16 --on-demand --allow-players
-arclet runtime --project my-game start overworld -- '-128:-128'
-arclet runtime --project my-game events 42
-arclet runtime --project my-game stop 42
-arclet runtime --project my-game restart 42
-```
-
-The owner endpoint `POST /api/v1/developer/runtime/{game}` accepts the same
-operations and is scoped to the project's authenticated owner. Retiring a
-stopped or sleeping registration frees the key quota, not any game data.
-Devices need Arclet OS 0.1.51 or newer for instance routing; Studio Core 0.1.4
-runs the same calls without a console.
+Raw Studio host compilation is not a verified Development build launch. It
+does not gain access to a live Arclet Runtime instance merely by using the
+same source version.

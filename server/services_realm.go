@@ -63,6 +63,12 @@ type serviceRealmScope struct {
 	RPCProbe            bool   `json:"rpcProbe"`
 }
 
+// The common scoped router is on the canonical deployment. Test fixtures can
+// exercise its data path without changing the existing isolated lab routes.
+func exactServiceLanesOnPrimary() bool {
+	return productionServicesDeployment() && os.Getenv("MATCH_HOST") != ""
+}
+
 func servicesRealmScope(realm string) serviceRealmScope {
 	s := serviceRealmScope{Matchmaking: scopeOther, Runtime: scopeOther, Diagnostics: scopeOther, Sessions: scopeOther,
 		Achievements: scopeOther, AchievementProgress: scopeShared}
@@ -85,6 +91,9 @@ func servicesRealmScope(realm string) serviceRealmScope {
 	if realm == realmTesters && productionServicesDeployment() {
 		s.Achievements = "test-builds" // primary owns Testers distribution/permits
 	}
+	if exactServiceLanesOnPrimary() && validServicesRealm(realm) {
+		s.Matchmaking, s.Runtime, s.Diagnostics = scopeAvailable, scopeAvailable, scopeAvailable
+	}
 	return s
 }
 
@@ -95,6 +104,9 @@ func servicesRealmScope(realm string) serviceRealmScope {
 func runtimeInventoryScope(ctx context.Context, db interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
 }, realm string) (string, error) {
+	if exactServiceLanesOnPrimary() && validServicesRealm(realm) {
+		return scopeAvailable, nil
+	}
 	if realm == realmProduction && productionServicesDeployment() {
 		return scopeAvailable, nil
 	}
@@ -124,7 +136,19 @@ type scopedTestBuild struct {
 	Policy       int64           `json:"-"`
 }
 
+type scopedQueueCatalog func(context.Context, *sql.Tx, string, int64, string) (json.RawMessage, error)
+
 func loadScopedServices(ctx context.Context, tx *sql.Tx, g *gameUsage, month string, uid int64) error {
+	return loadScopedServicesWithQueues(ctx, tx, g, month, uid, func(ctx context.Context, tx *sql.Tx, game string, owner int64, realm string) (json.RawMessage, error) {
+		var rows json.RawMessage
+		err := tx.QueryRowContext(ctx, serviceLaneQueueRowsSQL, game, owner, realm).Scan(&rows)
+		return rows, err
+	})
+}
+
+func loadScopedServicesWithQueues(ctx context.Context, tx *sql.Tx, g *gameUsage, month string, uid int64, exactQueues scopedQueueCatalog) error {
+	exact := exactQueues != nil && exactServiceLanesOnPrimary()
+
 	s := gameServices{Queues: json.RawMessage("[]"), Versions: json.RawMessage("[]"), Releases: json.RawMessage("[]"),
 		Collections: json.RawMessage("[]"), UsageMonth: month, SnapshotAt: time.Now().UTC()}
 	sf := servicesRealmScope(g.Realm)
@@ -169,8 +193,21 @@ func loadScopedServices(ctx context.Context, tx *sql.Tx, g *gameUsage, month str
 		if err = rows.Err(); err != nil {
 			return err
 		}
-		s.Releases, err = json.Marshal(releases)
-		return err
+		rows.Close()
+		if !exact {
+			s.Releases, err = json.Marshal(releases)
+			return err
+		}
+	}
+	if exact {
+		if err = tx.QueryRowContext(ctx, serviceLaneReleaseRowsSQL, g.Game, uid, g.Realm).Scan(&s.Releases); err != nil {
+			return err
+		}
+		s.Queues, err = exactQueues(ctx, tx, g.Game, uid, g.Realm)
+		if err != nil || g.Realm != realmProduction {
+			return err
+		}
+		return loadLegacySharedCollections(ctx, tx, g.Game, &s)
 	}
 	if sf.Matchmaking != scopeAvailable && !sf.RPCProbe {
 		return nil
@@ -209,13 +246,15 @@ func loadScopedServices(ctx context.Context, tx *sql.Tx, g *gameUsage, month str
 		if err = tx.QueryRowContext(ctx, scopedQueueRowsSQL, g.Game, uid).Scan(&s.Queues); err != nil {
 			return err
 		}
-		if err = tx.QueryRowContext(ctx, `SELECT coalesce(json_agg(c),'[]'::json) FROM (
- SELECT 'shared' AS kind,'' AS collection,count(*) AS records,sum(octet_length(value)) AS bytes
- FROM shared_rpc WHERE game=$1 HAVING count(*)>0) c`, g.Game).Scan(&s.Collections); err != nil {
-			return err
-		}
+		return loadLegacySharedCollections(ctx, tx, g.Game, &s)
 	}
 	return nil
+}
+
+func loadLegacySharedCollections(ctx context.Context, tx *sql.Tx, game string, s *gameServices) error {
+	return tx.QueryRowContext(ctx, `SELECT coalesce(json_agg(c),'[]'::json) FROM (
+ SELECT 'shared' AS kind,'' AS collection,count(*) AS records,sum(octet_length(value)) AS bytes
+ FROM shared_rpc WHERE game=$1 HAVING count(*)>0) c`, game).Scan(&s.Collections)
 }
 
 // Actual runtime or queue selection must verify the exact Store build before

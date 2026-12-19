@@ -140,4 +140,3 @@ main:has(.services.svc-workbench) {width:min(1180px,100%)}
 .services .svc-template-filter{margin-bottom:8px}
 
 @media(max-width:360px){.services.svc-workbench .dev-heading{column-gap:4px;flex-wrap:wrap}.services.svc-workbench .svc-docs{padding-inline:3px}}
-.svc-runtime-servers .svc-runtime-shared{margin:0 0 10px;padding:8px 10px;border:1px solid var(--wb-line);border-radius:8px;background:var(--wb-sub)}

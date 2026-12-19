@@ -106,6 +106,9 @@ func maintainMatchmaking(ctx context.Context, db *sql.DB) error {
  SELECT ctid FROM matchmaking_outcomes
  WHERE bucket < date_trunc('hour',now(),'UTC')-`+queueRetentionSQL+`
  ORDER BY bucket LIMIT 10000 FOR UPDATE SKIP LOCKED)`)
+	if err == nil {
+		err = maintainLaneQueues(ctx, db)
+	}
 	return err
 }
 
@@ -117,6 +120,7 @@ type queueAnalyticsBucket struct {
 }
 
 type queueAnalytics struct {
+	BuildDigest   string                 `json:"build_sha512,omitempty"`
 	Environment   string                 `json:"environment,omitempty"`
 	Available     *bool                  `json:"available,omitempty"`
 	Reason        string                 `json:"reason,omitempty"`
@@ -156,7 +160,31 @@ func readQueueAnalytics(ctx context.Context, db *sql.DB, uid int64, game string,
 	if err != nil {
 		return out, err
 	}
-	start, step, n, period := queueWindow(now, window)
+	return queueHistogram(ctx, tx, out, now, since, `SELECT bucket,outcome,wait_ms,searches FROM matchmaking_outcomes WHERE game=$4 AND version=$5 AND bucket >= $1 AND bucket < $2`, game, version)
+}
+
+func readLaneAnalytics(ctx context.Context, db *sql.DB, uid int64, k serviceBuildKey, window string) (queueAnalytics, error) {
+	out := queueAnalytics{Window: window, Environment: k.Environment, BuildDigest: k.SHA512}
+	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
+	if err != nil {
+		return out, err
+	}
+	defer tx.Rollback()
+	var now time.Time
+	var since sql.NullTime
+	var id sql.NullInt64
+	err = tx.QueryRowContext(ctx, `SELECT now(),q.analytics_since,q.id FROM service_builds b JOIN developer_projects p USING(game)
+ LEFT JOIN service_queues q USING(game,environment,version,build_sha512)
+ WHERE b.game=$1 AND b.environment=$2 AND b.version=$3 AND b.build_sha512=$4 AND p.owner_id=$5`,
+		k.Game, k.Environment, k.Version, k.SHA512, uid).Scan(&now, &since, &id)
+	if err != nil {
+		return out, err
+	}
+	return queueHistogram(ctx, tx, out, now, since, `SELECT bucket,outcome,wait_ms,searches FROM service_queue_outcomes WHERE queue_id=$4 AND bucket >= $1 AND bucket < $2`, id)
+}
+
+func queueHistogram(ctx context.Context, tx *sql.Tx, out queueAnalytics, now time.Time, since sql.NullTime, binSQL string, identity ...any) (queueAnalytics, error) {
+	start, step, n, period := queueWindow(now, out.Window)
 	out.Buckets = make([]queueAnalyticsBucket, n)
 	for i := range out.Buckets {
 		out.Buckets[i].Start = start.Add(time.Duration(i) * step)
@@ -169,8 +197,7 @@ func readQueueAnalytics(ctx context.Context, db *sql.DB, uid int64, game string,
 	// Weighted exact discrete nearest rank over the anonymous millisecond
 	// histogram. No raw search record or per-player timestamp is read.
 	rows, err := tx.QueryContext(ctx, `WITH bins AS MATERIALIZED (
- SELECT bucket,outcome,wait_ms,searches FROM matchmaking_outcomes
- WHERE game=$1 AND version=$2 AND bucket >= $3 AND bucket < $4
+ `+binSQL+`
  ), waits AS (
  SELECT wait_ms,sum(searches) AS hits FROM bins WHERE outcome='matched' GROUP BY wait_ms
  ), ranked AS (
@@ -178,12 +205,12 @@ func readQueueAnalytics(ctx context.Context, db *sql.DB, uid int64, game string,
  ), p90 AS (
  SELECT min(wait_ms) AS wait_ms FROM ranked WHERE cumulative*10>=total*9
  )
- SELECT date_trunc($5,bucket,'UTC'),
+ SELECT date_trunc($3,bucket,'UTC'),
   coalesce(sum(searches) FILTER(WHERE outcome='matched'),0),
   coalesce(sum(searches) FILTER(WHERE outcome='cancelled'),0),
   coalesce(sum(searches) FILTER(WHERE outcome='expired'),0),
   (SELECT wait_ms FROM p90)
- FROM bins GROUP BY 1 ORDER BY 1`, game, version, start, start.Add(time.Duration(n)*step), period)
+ FROM bins GROUP BY 1 ORDER BY 1`, append([]any{start, start.Add(time.Duration(n) * step), period}, identity...)...)
 	if err != nil {
 		return out, err
 	}
@@ -235,7 +262,18 @@ func queueAnalyticsHTTP(db *sql.DB) http.HandlerFunc {
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
 		defer cancel()
-		if realm != "" && servicesRealmScope(realm).Matchmaking != scopeAvailable {
+		digest, exact := q["buildSHA512"]
+		k := serviceBuildKey{Game: game, Environment: realm, Version: int(version)}
+		if exact {
+			if len(digest) == 1 {
+				k.SHA512 = digest[0]
+			}
+			if !k.valid() {
+				http.Error(w, "invalid exact build", 400)
+				return
+			}
+		}
+		if !exact && realm != "" && (realm != realmProduction || servicesRealmScope(realm).Matchmaking != scopeAvailable) {
 			owner, err := scopedProjectOwner(ctx, db, game, uid)
 			if err != nil {
 				http.Error(w, "queue analytics unavailable", http.StatusServiceUnavailable)
@@ -246,12 +284,21 @@ func queueAnalyticsHTTP(db *sql.DB) http.HandlerFunc {
 				return
 			}
 			unavailable := false
+			reason := servicesRealmScope(realm).Matchmaking
+			if reason == scopeAvailable {
+				reason = "exact-build-required"
+			}
 			w.Header().Set("Content-Type", "application/json")
 			_ = json.NewEncoder(w).Encode(queueAnalytics{Window: window, Environment: realm, Available: &unavailable,
-				Reason: servicesRealmScope(realm).Matchmaking, Buckets: []queueAnalyticsBucket{}})
+				Reason: reason, Buckets: []queueAnalyticsBucket{}})
 			return
 		}
-		out, err := readQueueAnalytics(ctx, db, uid, game, int(version), window, realm != "")
+		var out queueAnalytics
+		if exact {
+			out, err = readLaneAnalytics(ctx, db, uid, k, window)
+		} else {
+			out, err = readQueueAnalytics(ctx, db, uid, game, int(version), window, realm != "")
+		}
 		if errors.Is(err, sql.ErrNoRows) {
 			http.NotFound(w, r)
 			return

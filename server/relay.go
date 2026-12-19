@@ -39,6 +39,7 @@ type seat struct {
 	received     int
 }
 type match struct {
+	serviceBuild serviceBuildKey // immutable; zero only for the legacy worker namespace
 	privateMatch bool
 	publicMatch  bool
 	instance     *liveInstance
@@ -55,6 +56,8 @@ type match struct {
 	closed       bool
 }
 type hub struct {
+	runtimeUsage   scopedRuntimeMeter
+	servicePlay    serviceRunLeases
 	privatePlay    privateMatchLeases
 	runtimeHealthy atomic.Bool
 	usage          meter
@@ -122,14 +125,28 @@ func (h *hub) reserveLocked(reply *result, mode string, create bool) error {
 	r := h.rooms[room.Code]
 	full := len(h.rooms) >= maxRooms
 	h.mu.RUnlock()
+	var scope serviceBuildKey
+	if reply.launch != nil {
+		scope = reply.launch.Build
+		if !scope.valid() || scope.Game != room.Game || scope.Version != room.Version ||
+			!h.servicePlay.active(reply.session, reply.player, scope, time.Now()) {
+			return errDenied
+		}
+	}
 	if r == nil {
 		if full || !create {
 			return errConflict
 		}
-		r = &match{config: reply.config, room: *room, queue: make(chan packet, 96)}
+		r = &match{serviceBuild: scope, config: reply.config, room: *room, queue: make(chan packet, 96)}
 		if mode == "wasm" {
 			var code []byte
-			if err = h.db.QueryRow("SELECT wasm FROM match_modules WHERE game=$1 AND version=$2", room.Game, room.Version).Scan(&code); err != nil {
+			if scope.Environment != "" {
+				b, e := loadServiceBuild(context.Background(), h.db, scope)
+				if e != nil {
+					return e
+				}
+				code = b.WASM
+			} else if err = h.db.QueryRow("SELECT wasm FROM match_modules WHERE game=$1 AND version=$2", room.Game, room.Version).Scan(&code); err != nil {
 				return err
 			}
 			if r.machine, err = newVM(code); err != nil {
@@ -137,7 +154,7 @@ func (h *hub) reserveLocked(reply *result, mode string, create bool) error {
 			}
 		}
 		if r.machine != nil {
-			r.machine.measure = func(cost time.Duration) { h.usage.record(r.room.Game, 0, consumption{calls: 1, cpu: int64(cost)}) }
+			r.machine.measure = func(cost time.Duration) { h.recordRoomUsage(r, 0, consumption{calls: 1, cpu: int64(cost)}) }
 		}
 		if r.machine != nil && r.config != nil {
 			r.machine.persistent = true
@@ -154,7 +171,7 @@ func (h *hub) reserveLocked(reply *result, mode string, create bool) error {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.closed || r.privateMatch != reply.privateMatch || r.config != reply.config || (r.machine != nil) != (mode == "wasm") || r.room.Game != room.Game || r.room.Version != room.Version {
+	if r.closed || r.serviceBuild != scope || r.privateMatch != reply.privateMatch || r.config != reply.config || (r.machine != nil) != (mode == "wasm") || r.room.Game != room.Game || r.room.Version != room.Version {
 		return errConflict
 	}
 	for i, s := range r.players[:reply.Capacity] {
@@ -217,7 +234,7 @@ func (h *hub) send(r *match, s *seat, kind, src byte, payload []byte) {
 	n := 15 + copy(buf[15:], payload)
 	copy(buf[n:], tag(s.key, buf[:n]))
 	if sent, err := h.socket.WriteToUDP(buf[:n+16], s.addr); err == nil {
-		h.usage.record(r.room.Game, 0, consumption{out: int64(sent)})
+		h.recordRoomUsage(r, 0, consumption{out: int64(sent)})
 	}
 }
 
@@ -235,7 +252,7 @@ func (h *hub) dispatch(r *match, kind, src int, data []byte) error {
 	if len(data) > 0 {
 		for i, s := range r.players {
 			if (target < 0 || i == target) && i != src && s != nil && s.addr != nil &&
-				(!s.privateMatch || h.privatePlay.active(s.hash, s.player, r.room.Game, r.room.Version, "", time.Now())) {
+				h.roomSeatActive(r, s, time.Now()) {
 				h.send(r, s, 2, byte(src), data)
 			}
 		}
@@ -250,7 +267,7 @@ func (h *hub) handle(r *match, p packet, now time.Time) error {
 		if s == nil || s.key == nil || s.id != id {
 			continue
 		}
-		if s.privateMatch && !h.privatePlay.active(s.hash, s.player, r.room.Game, r.room.Version, "", now) {
+		if !h.roomSeatActive(r, s, now) {
 			return h.drop(r, i)
 		}
 		// At most eight authenticated or malformed attempts per seat per tick.
@@ -268,12 +285,12 @@ func (h *hub) handle(r *match, p packet, now time.Time) error {
 				return nil
 			}
 			s.addr = p.addr
-			h.usage.record(r.room.Game, 1, consumption{})
+			h.recordRoomUsage(r, 1, consumption{})
 			if err := h.dispatch(r, 1, i, le.AppendUint64(nil, uint64(s.player))); err != nil {
 				return err
 			}
 		}
-		h.usage.record(r.room.Game, 0, consumption{in: int64(len(b))})
+		h.recordRoomUsage(r, 0, consumption{in: int64(len(b))})
 		s.last, s.in, s.addr = now, seq, p.addr
 		switch b[12] {
 		case 1:
@@ -304,7 +321,7 @@ func (h *hub) drop(r *match, i int) error {
 	delete(h.routes, s.id)
 	h.mu.Unlock()
 	if s.addr != nil {
-		h.usage.record(r.room.Game, -1, consumption{})
+		h.recordRoomUsage(r, -1, consumption{})
 		if err := h.dispatch(r, 4, i, nil); err != nil {
 			return err
 		}
@@ -317,7 +334,7 @@ func (h *hub) tick(r *match, now time.Time) error {
 		if s == nil {
 			continue
 		}
-		if s.privateMatch && !h.privatePlay.active(s.hash, s.player, r.room.Game, r.room.Version, "", now) {
+		if !h.roomSeatActive(r, s, now) {
 			if err := h.drop(r, i); err != nil {
 				return err
 			}
@@ -373,8 +390,8 @@ func (h *hub) refresh(r *match) error {
 			continue
 		}
 		var valid bool
-		if s.privateMatch {
-			valid = h.privatePlay.active(s.hash, s.player, r.room.Game, r.room.Version, "", time.Now())
+		if s.privateMatch || r.serviceBuild.Environment != "" {
+			valid = h.roomSeatActive(r, s, time.Now())
 		} else if err := h.db.QueryRowContext(ctx, "SELECT EXISTS(SELECT FROM sessions WHERE digest=$1 AND account_id=$2 AND expires>now())", s.hash, s.player).Scan(&valid); err != nil {
 			return err
 		}
@@ -394,6 +411,9 @@ func (h *hub) shutdown() {
 	h.creation.Unlock()
 	h.active.Wait()
 	if h.db != nil {
+		if e := h.runtimeUsage.flush(h.db); e != nil {
+			log.Print("Runtime usage shutdown checkpoint failed")
+		}
 		if err := h.usage.flush(h.db); err != nil {
 			log.Print("usage shutdown checkpoint failed")
 		}
@@ -436,7 +456,9 @@ func (h *hub) run(r *match) {
 				if r.instance != nil {
 					kind = "instance"
 				}
-				reportFailure(r.room.Game, r.room.Version, kind, err)
+				if r.serviceBuild.Environment == "" {
+					reportFailure(r.room.Game, r.room.Version, kind, err)
+				}
 				log.Printf("game %s stopped: %v", r.room.Game, err)
 			}
 			if r.machine != nil {
@@ -448,7 +470,7 @@ func (h *hub) run(r *match) {
 			for i, s := range r.players {
 				if s != nil && s.addr != nil {
 					h.send(r, s, 3, byte(i), nil)
-					h.usage.record(r.room.Game, -1, consumption{})
+					h.recordRoomUsage(r, -1, consumption{})
 				}
 			}
 			r.mu.Unlock()
@@ -479,6 +501,11 @@ func (h *hub) loadAdmission(r *match, player int64) error {
 	if f == nil {
 		return nil
 	}
+	if r.serviceBuild.Environment != "" {
+		// This retired, unscoped game_records lookup predates launch
+		// realms. No new lane may read it; use scoped Cloud Data instead.
+		return errDenied
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	res, cost, e := execute(ctx, f)
@@ -504,6 +531,6 @@ func (h *hub) loadAdmission(r *match, player int64) error {
 	if !v.module.Memory().Write(v.ptr, packet[:]) {
 		return invalidModule
 	}
-	h.usage.record(r.room.Game, 0, consumption{reads: 1})
+	h.recordRoomUsage(r, 0, consumption{reads: 1})
 	return nil
 }

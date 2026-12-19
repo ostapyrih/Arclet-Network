@@ -117,6 +117,14 @@ func syncModules(ctx context.Context, db *sql.DB, root ed25519.PublicKey, get fe
 			if !g.Sessions.valid(g) {
 				continue
 			}
+			// Import a verified exact build separately from the historical
+			// version-only policy. A missing lane registration never corrupts or
+			// suppresses the old worker's signed module import.
+			if buildHash.MatchString(g.SHA512) {
+				if e := syncServiceStoreBuild(ctx, db, g, version, get); e != nil {
+					log.Printf("game services catalog registration failed for %s v%s", g.ID, g.Version)
+				}
+			}
 			if !g.Sessions.WASM {
 				if err := installPolicy(db, g, version); err != nil {
 					return err

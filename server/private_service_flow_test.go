@@ -101,6 +101,15 @@ func TestPrivateServiceFlow(t *testing.T) {
 		defer db.Close()
 		verifyRuntimeInstances(t, db)
 	})
+	t.Run("service-launch-provenance", func(t *testing.T) {
+		if os.Getenv("ARCLET_PRIVATE_CANARY_PACKAGE") == "" {
+			t.Skip("set ARCLET_PRIVATE_CANARY_PACKAGE to the CI multiplayer-canary.arc")
+		}
+		db := fresh("arclet_service_launches")
+		defer db.Close()
+		verifyServiceLaunchProvenance(t, db)
+	})
+
 	t.Run("queue-signed-policy", func(t *testing.T) {
 		db := fresh("arclet_queue_signed_policy")
 		defer db.Close()

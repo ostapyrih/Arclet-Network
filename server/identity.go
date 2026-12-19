@@ -71,6 +71,7 @@ type request struct {
 	javaIcons           bool
 }
 type result struct {
+	launch         *serviceLaunch
 	Instance       *playerInstance `json:"instance,omitempty"`
 	instanceOwner  bool
 	privateMatch   bool

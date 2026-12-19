@@ -72,7 +72,7 @@ func (h *hub) sessionRequest(ctx context.Context, in request, out *result) error
 	h.mu.RLock()
 	var rooms []*match
 	for _, r := range h.rooms {
-		if r.config != nil && r.room.Game == in.Game {
+		if r.config != nil && r.serviceBuild.Environment == "" && r.room.Game == in.Game {
 			rooms = append(rooms, r)
 		}
 	}

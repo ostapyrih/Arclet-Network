@@ -29,6 +29,8 @@ const projectInstanceLimit = 4
 const runtimeLock int64 = 0x4152434c45545249
 
 type instanceSpec struct {
+	BuildSHA512  string `json:"buildSHA512,omitempty"`
+	Environment  string `json:"-"`
 	Game         string `json:"-"`
 	Template     string `json:"template"`
 	Version      int    `json:"version"`
@@ -40,19 +42,20 @@ type instanceSpec struct {
 	IdleSeconds  int    `json:"idleSeconds"`
 }
 type instanceRecord struct {
-	ID         int64     `json:"id"`
-	Key        string    `json:"key"`
-	Template   string    `json:"template"`
-	Version    int       `json:"version"`
-	Desired    string    `json:"desired"`
-	State      string    `json:"state"`
-	Generation int64     `json:"generation"`
-	Players    int       `json:"players"`
-	Seats      int       `json:"seats"`
-	CPUMillis  int64     `json:"cpuMillis"`
-	Event      string    `json:"event,omitempty"`
-	At         time.Time `json:"at"`
-	Manageable *bool     `json:"manageable,omitempty"`
+	BuildSHA512 string    `json:"build_sha512,omitempty"`
+	ID          int64     `json:"id"`
+	Key         string    `json:"key"`
+	Template    string    `json:"template"`
+	Version     int       `json:"version"`
+	Desired     string    `json:"desired"`
+	State       string    `json:"state"`
+	Generation  int64     `json:"generation"`
+	Players     int       `json:"players"`
+	Seats       int       `json:"seats"`
+	CPUMillis   int64     `json:"cpuMillis"`
+	Event       string    `json:"event,omitempty"`
+	At          time.Time `json:"at"`
+	Manageable  *bool     `json:"manageable,omitempty"`
 }
 type liveInstance struct {
 	id, generation int64
@@ -167,16 +170,18 @@ func (h *hub) waitRuntimeRooms() {
 }
 
 func (h *hub) reconcileRuntime(ctx context.Context) {
-	rows, e := h.db.QueryContext(ctx, `SELECT i.id FROM runtime_instances i
- WHERE i.desired='running' AND i.retry_at<=now()
- ORDER BY i.event_at LIMIT 128`)
+	rows, e := h.db.QueryContext(ctx, `SELECT id,scoped FROM (SELECT id,event_at,false AS scoped FROM runtime_instances WHERE desired='running' AND retry_at<=now() UNION ALL SELECT id,event_at,true FROM scoped_runtime_instances WHERE desired='running' AND retry_at<=now()) i ORDER BY event_at LIMIT 256`)
 	if e != nil {
 		return
 	}
-	var ids []int64
+	type pending struct {
+		id     int64
+		scoped bool
+	}
+	var ids []pending
 	for rows.Next() {
-		var id int64
-		if rows.Scan(&id) == nil {
+		var id pending
+		if rows.Scan(&id.id, &id.scoped) == nil {
 			ids = append(ids, id)
 		}
 	}
@@ -188,10 +193,8 @@ func (h *hub) reconcileRuntime(ctx context.Context) {
 		if !h.creation.TryLock() {
 			return
 		}
-		var desired string
-		e = h.db.QueryRowContext(ctx, "SELECT desired FROM runtime_instances WHERE id=$1", id).Scan(&desired)
-		if e == nil && desired == "running" && h.instanceRoom(id) == nil {
-			_, _ = h.ensureInstance(ctx, id)
+		if h.instanceRoom(id.id) == nil {
+			_, _ = h.ensureRuntimeInstance(ctx, id.id, id.scoped)
 		}
 		h.creation.Unlock()
 	}
@@ -213,19 +216,23 @@ func (h *hub) instanceRoom(id int64) *match {
 // or tokens go into logs. Only bounded lifecycle event codes are stored.
 func recordInstance(ctx context.Context, tx interface {
 	ExecContext(context.Context, string, ...any) (sql.Result, error)
-}, id int64, event string) error {
-	_, e := tx.ExecContext(ctx, `WITH changed AS (
+}, id int64, event string, scope ...bool) error {
+	scoped := len(scope) == 1 && scope[0]
+	_, e := tx.ExecContext(ctx, runtimeSQL(scoped, `WITH changed AS (
  UPDATE runtime_instances SET last_event=$2,event_at=now() WHERE id=$1 RETURNING id)
- INSERT INTO runtime_instance_events(instance_id,event) SELECT id,$2 FROM changed`, id, event)
+ INSERT INTO runtime_instance_events(instance_id,event) SELECT id,$2 FROM changed`), id, event)
 	if e != nil {
 		return e
 	}
-	_, e = tx.ExecContext(ctx, `DELETE FROM runtime_instance_events WHERE instance_id=$1 AND id<(
- SELECT id FROM runtime_instance_events WHERE instance_id=$1 ORDER BY id DESC OFFSET 63 LIMIT 1)`, id)
+	_, e = tx.ExecContext(ctx, runtimeSQL(scoped, `DELETE FROM runtime_instance_events WHERE instance_id=$1 AND id<(
+ SELECT id FROM runtime_instance_events WHERE instance_id=$1 ORDER BY id DESC OFFSET 63 LIMIT 1)`), id)
 	return e
 }
 
 func (h *hub) ensureInstance(ctx context.Context, id int64) (*match, error) {
+	return h.ensureRuntimeInstance(ctx, id, false)
+}
+func (h *hub) ensureRuntimeInstance(ctx context.Context, id int64, scoped bool) (*match, error) {
 	select {
 	case <-h.stop:
 		return nil, errInstanceUnavailable
@@ -247,10 +254,15 @@ func (h *hub) ensureInstance(ctx context.Context, id int64) (*match, error) {
 	var v, seats, idle int
 	var persistent, retry bool
 	var generation int64
-	e := h.db.QueryRowContext(ctx, `SELECT i.game,i.template,i.instance_key,i.version,i.desired,i.generation,
-  t.seats,t.idle_seconds,t.always_on,i.retry_at<=now()
-  FROM runtime_instances i JOIN runtime_templates t ON (t.game,t.name)=(i.game,i.template)
-  WHERE i.id=$1`, id).Scan(&g, &template, &key, &v, &desired, &generation, &seats, &idle, &persistent, &retry)
+	const fields = `SELECT i.game,i.template,i.instance_key,i.version,i.desired,i.generation,t.seats,t.idle_seconds,t.always_on,i.retry_at<=now()`
+	q := fields + `,''::text,''::text FROM runtime_instances i JOIN runtime_templates t ON (t.game,t.name,t.version)=(i.game,i.template,i.version) WHERE i.id=$1`
+	if scoped {
+		q = fields + `,i.environment,i.build_sha512 FROM scoped_runtime_instances i
+ JOIN scoped_runtime_templates t ON (t.game,t.environment,t.build_sha512,t.name,t.version)=(i.game,i.environment,i.build_sha512,i.template,i.version)
+ WHERE i.id=$1`
+	}
+	var lane serviceBuildKey
+	e := h.db.QueryRowContext(ctx, q, id).Scan(&g, &template, &key, &v, &desired, &generation, &seats, &idle, &persistent, &retry, &lane.Environment, &lane.SHA512)
 	if e != nil {
 		return nil, e
 	}
@@ -273,13 +285,28 @@ func (h *hub) ensureInstance(ctx context.Context, id int64) (*match, error) {
 		return nil, errInstanceQuota
 	}
 	var code []byte
-	if e = h.db.QueryRowContext(ctx, `SELECT wasm FROM match_modules WHERE game=$1 AND version=$2`, g, v).Scan(&code); e != nil {
+	if scoped {
+		lane.Game, lane.Version = g, v
+		var build serviceBuild
+		build, e = loadServiceBuild(ctx, h.db, lane)
+		code = build.WASM
+		if e == nil && len(code) == 0 {
+			e = errInstanceDenied
+		}
+	} else {
+		e = h.db.QueryRowContext(ctx, `SELECT wasm FROM match_modules WHERE game=$1 AND version=$2`, g, v).Scan(&code)
+	}
+	if e != nil {
 		return nil, e
 	}
 	vm, e := newVM(code)
 	if e == nil {
 		vm.persistent = true
-		vm.measure = func(cost time.Duration) { h.usage.record(g, 0, consumption{calls: 1, cpu: int64(cost)}) }
+		if scoped {
+			vm.measure = func(cost time.Duration) { h.runtimeUsage.record(lane, 0, consumption{calls: 1, cpu: int64(cost)}) }
+		} else {
+			vm.measure = func(cost time.Duration) { h.usage.record(g, 0, consumption{calls: 1, cpu: int64(cost)}) }
+		}
 		// The key is passed only to an explicitly exported hook; it is not
 		// a disk path, SQL fragment, deployment location, or part of save policy.
 		if !vm.module.Memory().Write(vm.ptr, []byte(key)) {
@@ -297,10 +324,12 @@ func (h *hub) ensureInstance(ctx context.Context, id int64) (*match, error) {
 			vm.close()
 		}
 		// Bound retry rate even when a client polls this immediately.
-		if _, writeErr := h.db.ExecContext(ctx, `UPDATE runtime_instances SET retry_at=now()+interval '30 seconds' WHERE id=$1`, id); writeErr == nil {
-			_ = recordInstance(ctx, h.db, id, "start-failed")
+		if _, writeErr := h.db.ExecContext(ctx, runtimeSQL(scoped, `UPDATE runtime_instances SET retry_at=now()+interval '30 seconds' WHERE id=$1`), id); writeErr == nil {
+			_ = recordInstance(ctx, h.db, id, "start-failed", scoped)
 		}
-		reportFailure(g, v, "instance", e)
+		if !scoped {
+			reportFailure(g, v, "instance", e)
+		}
 		return nil, errInstanceUnavailable
 	}
 	tx, e := h.db.BeginTx(ctx, nil)
@@ -309,8 +338,8 @@ func (h *hub) ensureInstance(ctx context.Context, id int64) (*match, error) {
 		return nil, e
 	}
 	defer tx.Rollback()
-	if e = tx.QueryRowContext(ctx, `UPDATE runtime_instances SET generation=generation+1 WHERE id=$1 AND desired='running' AND generation=$2 RETURNING generation`, id, generation).Scan(&generation); e == nil {
-		e = recordInstance(ctx, tx, id, "started")
+	if e = tx.QueryRowContext(ctx, runtimeSQL(scoped, `UPDATE runtime_instances SET generation=generation+1 WHERE id=$1 AND desired='running' AND generation=$2 RETURNING generation`), id, generation).Scan(&generation); e == nil {
+		e = recordInstance(ctx, tx, id, "started", scoped)
 	}
 	if e == nil {
 		e = tx.Commit()
@@ -319,7 +348,7 @@ func (h *hub) ensureInstance(ctx context.Context, id int64) (*match, error) {
 		vm.close()
 		return nil, e
 	}
-	r := &match{config: &sessionConfig{tag: template, mode: "wasm", capacity: seats}, instance: &liveInstance{
+	r := &match{serviceBuild: lane, config: &sessionConfig{tag: template, mode: "wasm", capacity: seats}, instance: &liveInstance{
 		id: id, generation: generation, persistent: persistent, idleAfter: time.Duration(idle) * time.Second, lastOccupied: time.Now(),
 		stop: make(chan struct{}, 1), done: make(chan struct{}),
 	}, sealed: true, room: lobbyView{Code: secret(6), Game: g, Version: v, Started: true}, machine: vm, queue: make(chan packet, 96)}
@@ -407,6 +436,13 @@ func (h *hub) approveInstanceSwitch(in request, out *result) error {
 	}
 	source.mu.Lock()
 	defer source.mu.Unlock()
+	var expected serviceBuildKey
+	if out.launch != nil {
+		expected = out.launch.Build
+	}
+	if source.serviceBuild != expected {
+		return errInstanceDenied
+	}
 	if source.closed || source.privateMatch != out.privateMatch {
 		return errInstanceUnavailable
 	}
@@ -463,6 +499,16 @@ func (h *hub) instanceRequest(ctx context.Context, in request, out *result) erro
 	if e != nil {
 		return e
 	}
+	return h.admitInstance(in, out, id, r)
+}
+func (h *hub) admitInstance(in request, out *result, id int64, r *match) error {
+	var expected serviceBuildKey
+	if out.launch != nil {
+		expected = out.launch.Build
+	}
+	if r.serviceBuild != expected {
+		return errInstanceDenied
+	}
 	if in.Action == "instanceTransfer" && strings.EqualFold(in.Code, r.room.Code) {
 		return errConflict
 	}
@@ -473,10 +519,12 @@ func (h *hub) instanceRequest(ctx context.Context, in request, out *result) erro
 		r.mu.Unlock()
 		return errInstanceUnavailable
 	}
-	if out.privateMatch {
-		r.privateMatch = true
-	} else {
-		r.publicMatch = true
+	if expected.Environment == "" {
+		if out.privateMatch {
+			r.privateMatch = true
+		} else {
+			r.publicMatch = true
+		}
 	}
 	if in.Action == "instancePrepare" {
 		r.mu.Unlock()
@@ -531,19 +579,21 @@ func (h *hub) instanceExit(r *match, cause error) {
 		return
 	}
 	defer tx.Rollback()
+	scoped := r.serviceBuild.Environment != ""
 	if event == "asleep" {
-		_, e = tx.ExecContext(ctx, `UPDATE runtime_instances SET desired='sleep' WHERE id=$1 AND generation=$2 AND desired='running'`, i.id, i.generation)
+		_, e = tx.ExecContext(ctx, runtimeSQL(scoped, `UPDATE runtime_instances SET desired='sleep' WHERE id=$1 AND generation=$2 AND desired='running'`), i.id, i.generation)
 	} else if event == "exited" {
-		_, e = tx.ExecContext(ctx, `UPDATE runtime_instances SET retry_at=now()+interval '20 seconds' WHERE id=$1 AND generation=$2 AND desired='running'`, i.id, i.generation)
+		_, e = tx.ExecContext(ctx, runtimeSQL(scoped, `UPDATE runtime_instances SET retry_at=now()+interval '20 seconds' WHERE id=$1 AND generation=$2 AND desired='running'`), i.id, i.generation)
 	}
 	if e == nil {
-		if e = recordInstance(ctx, tx, i.id, event); e == nil {
+		if e = recordInstance(ctx, tx, i.id, event, scoped); e == nil {
 			_ = tx.Commit()
 		}
 	}
 }
 
 type instanceAdminInput struct {
+	BuildSHA512 string        `json:"buildSHA512,omitempty"`
 	Environment string        `json:"environment,omitempty"`
 	Action      string        `json:"action"`
 	Spec        *instanceSpec `json:"spec,omitempty"`
@@ -591,38 +641,25 @@ func (h *hub) runtimeAdmin(w http.ResponseWriter, r *http.Request) {
 	read := in.Action == "list" || in.Action == "events"
 	out := map[string]any{}
 	var e error
-	// Management retains the existing Store policy and authority checks.
-	if scoped && !read && servicesRealmScope(in.Environment).Runtime != scopeAvailable {
-		http.Error(w, "runtime management unavailable in this environment", http.StatusConflict)
-		return
-	}
-	if read {
-		scope := scopeAvailable // no environment means the existing local API
-		if scoped {
-			scope, e = runtimeInventoryScope(ctx, h.db, in.Environment)
+	if scoped {
+		if !read {
+			h.creation.Lock()
+			defer h.creation.Unlock()
 		}
-		if e == nil && scope == scopeOther {
-			out = map[string]any{"environment": in.Environment, "deployment": consoleServicesDeployment(),
-				"available": false, "reason": scope, "workerReady": false,
-				"templates": []any{}, "instances": []any{}, "events": []any{}}
-		} else if e == nil {
-			if in.Action == "list" {
-				out, e = h.listInstances(ctx, game, in.Environment)
-			} else {
-				out, e = h.listInstanceEvents(ctx, game, in.ID, in.Environment)
-			}
-			if scoped && e == nil {
-				out["environment"], out["deployment"], out["available"] = in.Environment, consoleServicesDeployment(), true
-				out["shared"], out["readOnly"] = scope == scopeRuntimeShared, scope == scopeRuntimeShared
-			}
+		out, e = h.scopedRuntimeAdmin(ctx, game, in)
+		if e == nil {
+			out["environment"], out["available"], out["shared"], out["readOnly"] = in.Environment, true, false, false
+		}
+	} else if read {
+		if in.Action == "list" {
+			out, e = h.listInstances(ctx, game, "")
+		} else {
+			out, e = h.listInstanceEvents(ctx, game, in.ID, "")
 		}
 	} else {
 		h.creation.Lock()
 		out, e = h.changeRuntime(ctx, game, in)
 		h.creation.Unlock()
-		if scoped && e == nil {
-			out["environment"], out["deployment"], out["available"] = in.Environment, consoleServicesDeployment(), true
-		}
 	}
 	if e != nil {
 		switch {

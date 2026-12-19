@@ -1,5 +1,5 @@
 import {Dropdown} from './dropdown'
-import {serviceRealms,isServiceRealm,realmLabel,useServiceSignal,type Deployment,type ServiceRealm} from './service-environment'
+import {serviceRealms,isServiceRealm,realmLabel,useServiceSignal,type ServiceRealm} from './service-environment'
 import {ServicesMenu,ServiceDocs,type ServicePage} from './services-menu'
 import {RuntimeInstances} from './runtime-instances'
 import {MatchQueue,type QueueView} from './match-queue'
@@ -15,18 +15,18 @@ import './service-workbench.css'
 type Room={Mode:string;Kind?:'session';Tag?:string;Public?:boolean;Joinable?:boolean;Reserved?:number;Version:number;Started:boolean;Players:number;Capacity:number}
 type Policy={version:number;wasm:boolean;relay:boolean;capacity:number;player_create:boolean}
 type Release=Policy&{
-  stage:'production'|'development'|'unregistered';registered:boolean;published:boolean
+  build_sha512:string;stage:'production'|'development'|'testers'|'unregistered';registered:boolean;published:boolean
   wasm_registered:boolean;queue_eligible:boolean;rpc:boolean|null;kind:'sessions'|'unconfigured';registered_from?:'store'|'development';development_build_sha512?:string
 }
 type Collection={kind:string;collection:string;records:number;bytes:number}
-type ScopeAvailability='available'|'other-deployment'|'not-separated'
+type ScopeAvailability='available'|'not-separated'|'unavailable'
 type Scope={
   matchmaking:ScopeAvailability;runtime:ScopeAvailability;diagnostics:ScopeAvailability
-  achievements:'store'|'drafts'|'test-builds'|'other-deployment'
+  achievements:'store'|'drafts'|'test-builds'|'unavailable'
   achievementProgress:'not-separated';rpcProbe:boolean
 }
 type Usage={
-  Environment:Deployment;Realm:ServiceRealm;Minutes:number;AvgCCU:number;Peak:number;Ingress:number;Egress:number
+  Game:string;Realm:ServiceRealm;Minutes:number;AvgCCU:number;Peak:number;Ingress:number;Egress:number
   Calls:number;ComputeSeconds:number
   Rooms:Room[]|null;Errors:{At:string;Version:number;Kind:string;Reason?:string}[]|null
   Services:{
@@ -94,8 +94,8 @@ function Registration({services:s,probeGame}:{services:Usage['Services'];probeGa
           !v.wasm_registered?t('WASM module missing.','Немає модуля WASM.'):
           v.kind!=='sessions'?t('RPC requires a Sessions policy.','Для RPC потрібна політика сесій.'):
           v.rpc===false?t('Add the arc_rpc export.','Додай експорт arc_rpc.'):t('WASM module registered','Модуль WASM зареєстровано')
-        return <div key={v.version} className="svc-rpc-row svc-version">
-          <div><strong>v{version(v.version)}{v.published?' · Store':v.stage==='development'?' · Development':v.stage==='production'?' · Production':''}</strong><small>{note}</small></div>
+        return <div key={v.build_sha512||v.version} className="svc-rpc-row svc-version">
+          <div><strong>v{version(v.version)}{v.published?' · Store':v.stage==='development'?' · Development':v.stage==='testers'?' · Testers':v.stage==='production'?' · Production':''}</strong><small>{note}</small></div>
           <span className="svc-state" data-state={ready?'ready':undefined}>{state}</span>
           {probeGame&&canProbe&&<RuntimeProbe key={v.development_build_sha512} game={probeGame} build={v}/>}
         </div>
@@ -105,7 +105,7 @@ function Registration({services:s,probeGame}:{services:Usage['Services'];probeGa
   </>
 }
 
-function useUsage(game:string,period:string,realm:ServiceRealm,deployment:Deployment){
+function useUsage(game:string,period:string,realm:ServiceRealm){
   const [snapshot,set]=useState<{data:Usage;at:string;period:string;game:string}>()
   const last=snapshot?.game===game?snapshot:undefined
   const [failed,fail]=useState(false)
@@ -123,7 +123,7 @@ function useUsage(game:string,period:string,realm:ServiceRealm,deployment:Deploy
         if([401,403,404].includes(r.status)&&!disposed)set(undefined)
         if(!r.ok)throw Error()
         const data:Usage=(await r.json()).usage?.[0]
-        if(!data?.Services?.scope||data.Realm!==realm||data.Environment!==deployment||data.Services.usageMonth&&data.Services.usageMonth!==period){
+        if(!data?.Services?.scope||data.Game!==game||data.Realm!==realm||data.Services.usageMonth&&data.Services.usageMonth!==period){
           if(!disposed)set(undefined)
           throw Error()
         }
@@ -139,7 +139,7 @@ function useUsage(game:string,period:string,realm:ServiceRealm,deployment:Deploy
     const timer=setInterval(poll,30000)
     document.addEventListener('visibilitychange',poll)
     return ()=>{disposed=true;clearInterval(timer);ac.abort();document.removeEventListener('visibilitychange',poll)}
-  },[game,period,realm,deployment,revision])
+  },[game,period,realm,revision])
   return {last,loading,failed,retry:()=>refresh(n=>n+1)}
 }
 
@@ -195,54 +195,33 @@ function RuntimeErrors({errors}:{errors:Usage['Errors']}){
 
 export function Services({nick,game,owner}:{nick:string;game:string;owner:boolean}){
   const [page,select]=useState(location.hash.slice(1))
-  const [deployment,bindDeployment]=useState<Deployment>()
-  const [bootstrapFailed,failBootstrap]=useState(false)
-  const [bootstrapRevision,retryBootstrap]=useState(0)
   const [period,selectMonth]=useState(month)
   const [runtimeTab,setRuntimeTab]=useState<RuntimeView>('servers')
   const preference='arclet:services-environment:'+nick+':'+game
   const [picked,pick]=useState(()=>{
     try{const item=sessionStorage.getItem(preference);return isServiceRealm(item)?item:undefined}catch{return}
   })
-  const realms:readonly ServiceRealm[]=deployment==='Development'?['development']:serviceRealms
-  const realm=deployment==='Development'?'development':picked??'production'
+  const realm=picked??'production'
   const visiblePage:ServicePage=page==='runtime'||page==='awards'||owner&&(page==='cloud-data'||page==='cloud-storage')?page:'matches'
   const live=visiblePage==='matches'||visiblePage==='runtime'
-  useEffect(()=>{
-    const ac=new AbortController()
-    failBootstrap(false)
-    // Ask for the Store realm to identify the physical deployment. The
-    // backend returns an empty scope on the isolated Development host.
-    fetch('/api/v1/id/usage',{method:'POST',headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({game,environment:'production'}),signal:ac.signal}).then(async r=>{
-        if(!r.ok)throw Error()
-        const info=(await r.json()).usage?.[0]
-        if(info?.Realm!=='production'||(info.Environment!=='Development'&&info.Environment!=='Production'))throw Error()
-        if(!ac.signal.aborted)bindDeployment(info.Environment)
-      }).catch(()=>{if(!ac.signal.aborted)failBootstrap(true)})
-    return ()=>ac.abort()
-  },[game,bootstrapRevision])
   useEffect(()=>{
     const change=()=>select(location.hash.slice(1))
     window.addEventListener('hashchange',change)
     return ()=>window.removeEventListener('hashchange',change)
   },[])
   function choose(value:string){
-    if(!isServiceRealm(value)||!realms.includes(value))return
+    if(!isServiceRealm(value))return
     pick(value)
     try{sessionStorage.setItem(preference,value)}catch{/* Browsing may disable storage. */}
   }
   return <div className={'dev-panel services svc-workbench'+(live?' svc-operational':'')}>
     <header className="dev-heading"><h2>{t('Services','Сервіси')}</h2>
-      {deployment&&<Dropdown className="svc-realm" label={t('Services environment','Середовище сервісів')} value={realm}
-        disabled={realms.length===1} onChange={choose} options={realms.map(value=>({value,label:realmLabel(value)}))}/>}
+      <Dropdown className="svc-realm" label={t('Services environment','Середовище сервісів')} value={realm}
+        onChange={choose} options={serviceRealms.map(value=>({value,label:realmLabel(value)}))}/>
       <ServiceDocs page={visiblePage}/>
     </header>
     <div className="svc-layout">
-      {deployment?<ScopedServices key={nick+':'+game+':'+realm} page={visiblePage} nick={nick} game={game} owner={owner} realm={realm} deployment={deployment} period={period} selectMonth={selectMonth} runtimeTab={runtimeTab} setRuntimeTab={setRuntimeTab}/>:
-        <><ServicesMenu page={visiblePage} owner={owner} awardsPending={false}/>
-          <div className="svc-data">{bootstrapFailed?<p role="alert">{t('Could not verify available environments.','Не вдалося перевірити доступні середовища.')} <button type="button" className="dev-secondary" onClick={()=>retryBootstrap(n=>n+1)}>{t('Retry','Повторити')}</button></p>:
-            <p role="status">{t('Checking available environments…','Перевіряємо доступні середовища…')}</p>}</div></>}
+      <ScopedServices key={nick+':'+game+':'+realm} page={visiblePage} nick={nick} game={game} owner={owner} realm={realm} period={period} selectMonth={selectMonth} runtimeTab={runtimeTab} setRuntimeTab={setRuntimeTab}/>
     </div>
   </div>
 }
@@ -250,19 +229,18 @@ export function Services({nick,game,owner}:{nick:string;game:string;owner:boolea
 function ScopeUnavailable({status}:{status?:string}){
   return <section className="svc-section svc-empty">
     <h3>{t('Unavailable in this environment','Недоступно в цьому середовищі')}</h3>
-    <p>{status==='other-deployment'?t('This service for the selected environment runs on a different deployment.','Сервіс для вибраного середовища працює на іншому сервері.'):
-      status==='not-separated'?t('This service does not collect separate data for this environment yet.','Для цього середовища сервіс поки не збирає окремих даних.'):
+    <p>{status==='not-separated'?t('This service does not collect separate data for this environment yet.','Для цього середовища сервіс поки не збирає окремих даних.'):
       t('There is no scoped data available for this service.','Для цього сервісу немає даних, відокремлених за середовищем.')}</p>
   </section>
 }
 
 type RuntimeView='servers'|'templates'|'diagnostics'
-function ScopedServices({page,nick,game,owner,realm,deployment,period,selectMonth,runtimeTab,setRuntimeTab}:{
-  page:ServicePage;nick:string;game:string;owner:boolean;realm:ServiceRealm;deployment:Deployment;period:string;selectMonth:(month:string)=>void
+function ScopedServices({page,nick,game,owner,realm,period,selectMonth,runtimeTab,setRuntimeTab}:{
+  page:ServicePage;nick:string;game:string;owner:boolean;realm:ServiceRealm;period:string;selectMonth:(month:string)=>void
   runtimeTab:RuntimeView;setRuntimeTab:(view:RuntimeView)=>void
 }){
   const [revision,reflectRefresh]=useState(0)
-  const {last,loading,failed,retry}=useUsage(game,period,realm,deployment)
+  const {last,loading,failed,retry}=useUsage(game,period,realm)
   const refresh=()=>{retry();reflectRefresh(n=>n+1)}
   const runtimeView=owner?runtimeTab:'diagnostics'
   const u=last?.data,s=u?.Services,rooms=u?.Rooms||[],collections=s?.collections||[]
@@ -279,7 +257,7 @@ function ScopedServices({page,nick,game,owner,realm,deployment,period,selectMont
   const runtimeInventory=owner&&active==='runtime'&&runtimeView!=='diagnostics'
   return <>
       <ServicesMenu page={page} owner={owner} awardsPending={realm==='development'&&settings.changed.includes('awards')}/>
-      {cloud?<CloudData key={page} storage={storage} game={game} realm={realm} deployment={deployment}/>:active==='awards'&&owner&&scope&&
+      {cloud?<CloudData key={page} storage={storage} game={game} realm={realm}/>:active==='awards'&&owner&&scope&&
         ((realm==='development'&&scope.achievements==='drafts')||(realm==='production'&&scope.achievements==='store')||(realm==='testers'&&scope.achievements==='test-builds'))?
         <DeveloperAchievements game={game} realm={realm} settings={settings} testBuilds={Array.isArray(s?.testAchievementBuilds)?s.testAchievementBuilds:undefined} refreshUsage={retry}/>:<div className="svc-data">
       <header className="svc-live-header">
@@ -301,7 +279,7 @@ function ScopedServices({page,nick,game,owner,realm,deployment,period,selectMont
             <button type="button" className="dev-secondary" key={id} aria-pressed={runtimeView===id} onClick={()=>setRuntimeTab(id)}>{title}</button>)}
         </nav>}
         {owner&&runtimeView!=='diagnostics'&&
-          <RuntimeInstances key={game+':'+realm} game={game} realm={realm} deployment={deployment} releases={s?.releases||[]} view={runtimeView} selectView={setRuntimeTab} revision={revision}/>}
+          <RuntimeInstances key={game+':'+realm} game={game} realm={realm} releases={s?.releases||[]} view={runtimeView} selectView={setRuntimeTab} revision={revision}/>}
         {runtimeView==='diagnostics'&&s&&u&&(scope?.diagnostics==='available'?<>
           <div className="svc-toolbar svc-period"><strong>{t('Diagnostics','Діагностика')}</strong>
               <label className="svc-month">{t('Usage month (UTC)','Місяць обліку (UTC)')} <input type="month" min="2000-01" max={month()} value={period}
@@ -313,8 +291,8 @@ function ScopedServices({page,nick,game,owner,realm,deployment,period,selectMont
             <small className="svc-muted">{t('Monthly total of WASM session callbacks and RPC calls. It does not measure the queue.','Загалом за місяць: виклики WASM-сесій та RPC разом. Це не метрики черги.')}</small>
           </section>
           <section className="svc-section svc-readiness">
-            <Registration services={s} probeGame={owner&&scope?.rpcProbe&&realm==='development'&&deployment==='Development'?game:undefined}/>
-            <small className="svc-muted">{!scope?.rpcProbe?t('RPC probes require the Development deployment.','Пробний виклик RPC доступний лише на сервері Development.'):t('Probe a registered Development build with a verified RPC export.','Пробний виклик доступний для зареєстрованої Development-збірки з перевіреним експортом.')}</small>
+            <Registration services={s} probeGame={owner&&scope?.rpcProbe&&realm==='development'?game:undefined}/>
+            <small className="svc-muted">{!scope?.rpcProbe?t('RPC probes can check registered Development builds.','Пробний виклик RPC доступний для зареєстрованих Development-збірок проєкту.'):t('Probe a registered Development build with a verified RPC export.','Пробний виклик доступний для зареєстрованої Development-збірки з перевіреним експортом.')}</small>
             {owner&&!s.releases?.length&&<div className="svc-test"><a href="?view=builds#service-test-builds">{t('Open builds','Відкрити збірки')}</a></div>}
           </section>
           <details className="dev-help svc-disclosure" key={game+period} open={!!u.Errors?.length}><summary>{t('Recent errors','Останні помилки виконання')}</summary><RuntimeErrors errors={u.Errors}/></details>
@@ -332,7 +310,7 @@ function ScopedServices({page,nick,game,owner,realm,deployment,period,selectMont
         </>:<>
           <ScopeUnavailable status={scope?.diagnostics}/>
           <section className="svc-section svc-readiness">
-            <Registration services={s} probeGame={owner&&scope?.rpcProbe&&realm==='development'&&deployment==='Development'?game:undefined}/>
+            <Registration services={s} probeGame={owner&&scope?.rpcProbe&&realm==='development'?game:undefined}/>
           </section>
         </>)}
       </>}

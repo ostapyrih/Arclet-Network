@@ -160,6 +160,11 @@ func main() {
 		handler.Handle("GET "+productionDatabaseCanaryPath, canary)
 		handler.Handle("PUT "+productionDatabaseCanaryPath, canary)
 	}
+	if exactServiceLanesOnPrimary() {
+		handler.Handle("POST "+gameServicesPath,
+			gameServicesHTTP(db, serviceTestSigner(), matches.gameServicesDispatch(os.Getenv("MATCH_HOST"), 8788,
+				matches.scopedQueueRequest, matches.scopedInstanceRequest)))
+	}
 	handler.Handle("POST /api/v1/id/{op}", identity(db, matches, cloudRPC))
 	handler.HandleFunc("GET /api/v1/id/java-cover", javaCoverHTTP(db))
 	builds := developerBuilds(db, make(chan struct{}, 1))

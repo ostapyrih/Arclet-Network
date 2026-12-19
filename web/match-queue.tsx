@@ -1,4 +1,4 @@
-import {useServiceSignal,type ServiceRealm} from './service-environment'
+import {useServiceSignal,isBuildDigest,realmLabel,type ServiceRealm} from './service-environment'
 import {Dropdown} from './dropdown'
 import {useEffect,useState} from 'react'
 import {t,language} from './language'
@@ -6,16 +6,21 @@ import {MatchmakingAnalytics,Metric,wait,type AnalyticsWindow} from './matchmaki
 import './matchmaking-analytics.css'
 import {formatGameVersion} from './game-version'
 
-export type QueueView={version:number;enabled:boolean;waiting:number;matched_count:number;average_wait_ms:number|null}
-type Version={version:number;queue_eligible:boolean;published?:boolean;stage?:string}
-const buildLabel=(v:Version)=>formatGameVersion(v.version)+(v.published?' · Store':v.stage==='development'?' · Development':'')
+export type QueueView={version:number;build_sha512:string;enabled:boolean;waiting:number;matched_count:number;average_wait_ms:number|null}
+type Version={version:number;build_sha512:string;queue_eligible:boolean}
 
 export function MatchQueue({game,realm,versions,queues,refresh,owner,analyticsRevision}:{owner:boolean;game:string;realm:ServiceRealm;versions:Version[];queues:QueueView[];refresh:()=>void;analyticsRevision:number}){
   const [window,choose]=useState<AnalyticsWindow>('24h')
-  const [picked,pick]=useState<number>()
-  const eligible=versions.filter(v=>v.queue_eligible||queues.some(q=>q.version===v.version))
-  const v=eligible.find(v=>v.version===picked)||eligible[0]
-  const q=queues.find(q=>q.version===v?.version)
+  const [picked,pick]=useState<string>()
+  const eligible=versions.filter(v=>isBuildDigest(v.build_sha512)&&(v.queue_eligible||
+    queues.some(q=>q.build_sha512===v.build_sha512&&q.version===v.version)))
+  const v=eligible.find(v=>v.build_sha512===picked)||eligible[0]
+  const q=queues.find(q=>q.build_sha512===v?.build_sha512&&q.version===v?.version)
+  const buildLabel=(v:Version)=>{
+    const lane=realm==='production'?'Store':realmLabel(realm)
+    return formatGameVersion(v.version)+' · '+lane+
+      (eligible.some(other=>other.version===v.version&&other.build_sha512!==v.build_sha512)?' · '+v.build_sha512.slice(0,12):'')
+  }
   return <div className="svc-match-queue">
     {!v?<section className="svc-section svc-empty"><h3>{t('No eligible builds','Немає сумісних збірок')}</h3>
       <p>{t('Register a signed Sessions build with at least two seats and Relay or a registered WASM module.','Зареєструй підписану збірку Sessions принаймні на двох гравців із Relay або зареєстрованим WASM-модулем.')}</p>
@@ -23,10 +28,10 @@ export function MatchQueue({game,realm,versions,queues,refresh,owner,analyticsRe
       <div className="svc-queue-card">
         <div className="svc-match-controls svc-toolbar">
           <div className="svc-queue-build">{t('Build','Збірка')} {eligible.length>1?
-            <Dropdown label={t('Build','Збірка')} value={String(v.version)} onChange={value=>pick(Number(value))}
-              options={eligible.map(v=>({value:String(v.version),label:buildLabel(v)}))}/>:
+            <Dropdown label={t('Build','Збірка')} value={v.build_sha512} onChange={pick}
+              options={eligible.map(v=>({value:v.build_sha512,label:buildLabel(v)}))}/>:
             <span className="svc-build-pill">{buildLabel(v)}</span>}</div>
-          <QueueControl key={v.version} game={game} realm={realm} version={v.version} q={q} refresh={refresh} owner={owner}/>
+          <QueueControl key={v.build_sha512} game={game} realm={realm} version={v.version} digest={v.build_sha512} q={q} refresh={refresh} owner={owner}/>
         </div>
         <h3>{t('Queue statistics','Статистика черги')}</h3>
         <dl className="svc-match-current">
@@ -39,12 +44,12 @@ export function MatchQueue({game,realm,versions,queues,refresh,owner,analyticsRe
         </dl>
         {!q&&<p className="svc-match-notice">{t('No queue configured for this build yet.','Для цієї збірки чергу ще не налаштовано.')}</p>}
       </div>
-      <MatchmakingAnalytics game={game} realm={realm} version={v.version} window={window} choose={choose} revision={analyticsRevision}/>
+      <MatchmakingAnalytics game={game} realm={realm} version={v.version} digest={v.build_sha512} window={window} choose={choose} revision={analyticsRevision}/>
     </>}
   </div>
 }
 
-function QueueControl({game,realm,version,q,refresh,owner}:{owner:boolean;game:string;realm:ServiceRealm;version:number;q?:QueueView;refresh:()=>void}){
+function QueueControl({game,realm,version,digest,q,refresh,owner}:{owner:boolean;game:string;realm:ServiceRealm;version:number;digest:string;q?:QueueView;refresh:()=>void}){
   // Keep the new value visible until a fresh usage snapshot confirms it.
   const requestSignal=useServiceSignal()
   const [pending,setPending]=useState<boolean>()
@@ -60,7 +65,7 @@ function QueueControl({game,realm,version,q,refresh,owner}:{owner:boolean;game:s
     try{
       const response=await fetch('/api/v1/developer/matchmaking/'+encodeURIComponent(game),{
         method:'POST',headers:{'Content-Type':'application/json'},
-        body:JSON.stringify({version,enabled,environment:realm}),signal
+        body:JSON.stringify({version,buildSHA512:digest,enabled,environment:realm}),signal
       })
       if(!response.ok)throw Error()
       if(!signal.aborted)refresh()

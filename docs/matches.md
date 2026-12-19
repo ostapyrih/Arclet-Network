@@ -75,20 +75,18 @@ aggregate UDP payload bytes per room including both directions and tags.
 
 ## Persistent game state
 
-Arclet Worlds has been retired. Its old list/create/join operations return HTTP 410.
 For durable game state, a trusted game server or module reads and writes Cloud Database
 under the project's service rules. The server owns simulation and decides when to load
-each sector or room; Cloud Database does not launch a server. Stand-alone Worlds
-snapshots and built-in Sessions checkpoints have been removed. Cloud Database,
-Cloud Files and player Save Backups are unaffected.
+each sector or room; Cloud Database does not launch a server. Sessions are not a save
+system. Cloud Database, Cloud Files and player Save Backups are separate services.
 
 ## Universal sessions, game storage and Cloud
 
-Apply migrations 017–020 through deploy.sh. Run Development and Production
-as independent deployments with separate Postgres databases, credentials,
-catalog trust roots and usage series. Development traffic must stay on the
-disposable instance. The Studio development endpoint uses loopback HTTP
-8787 and UDP 8788. Production needs HTTPS and direct UDP connectivity.
+The local integration harness uses disposable credentials and Postgres.
+It is not a second production service. Live Matchmaking and managed Runtime
+split Development, Testers and Production by verified launch on one Network
+deployment. Ordinary Sessions and Cloud Data have their own contracts.
+Live Network needs HTTPS and direct UDP connectivity.
 
 The signed catalog sets sessions per game and release. A game can allow
 relay, WASM or both. player_create=false restricts creation to the project
@@ -151,18 +149,23 @@ merge and sync implementation, not a second copy in the firmware repository.
 
 ## Automatic matchmaking
 
-Enable the queue for a registered Sessions version in Developer Console.
+In Developer Console, select an environment at **Services**, choose the exact
+registered Sessions build, and enable its queue.
 New queues use the full signed Sessions capacity (`sessions.max_players`) and
 use WASM if the signed policy permits it and the module is registered, otherwise
 Relay if permitted. Switching off blocks new searches and tells players still
 waiting to stop on their next poll. A toggle does not change an existing queue’s
 transport or seats or interrupt assigned matches.
-Each deployment runs one hub in its home region; Production and Development
-queues do not share data. No ping-based selection, parties, ranked scoring,
-or dedicated game servers are provided by this endpoint.
+Development, Testers and Production use the same hub but never share queue
+rows, assignments or metrics. Even identical version numbers do not mix
+when the build digests differ. An upload registers the Development and Testers
+builds; only a verified device launch can enter the queue. Testers requires an
+active signed assignment. No geographic selection, parties or rankings are
+added by this service.
 
-The existing authenticated device path, POST /api/v1/id/lobby, accepts
-`queueJoin`, `queuePoll` and `queueCancel` with game and packed version.
+Games use the unchanged SDK calls. The trusted launcher supplies the installed
+build identity to the internal `POST /api/v1/id/game-services` path. It accepts
+`queueJoin`, `queuePoll` and `queueCancel`. Do not send an environment flag from game code.
 After `queueJoin`, save `queue.ticket`; send it in `code` when polling or
 cancelling. Poll every two seconds while searching. Abandoned searches expire
 after 45 seconds; a single search has a ten-minute maximum.
@@ -175,7 +178,7 @@ after 45 seconds; a single search has a ten-minute maximum.
 - `cancelled`, `disabled`, `expired`, `ended`: stop polling. A player may
   request a new search. Cancelling an already assigned ticket does not cancel
   the match; use ordinary session leave.
-- Use `sessionResume` after losing UDP, with the assigned room code.
+- The launcher renews the short scoped authorization while the game is active.
   Do not ask the client to report authoritative results: use a trusted game
   server/module and write results idempotently by match ID. Relay is not a
   trusted source for rewards or ranking.
@@ -183,8 +186,9 @@ after 45 seconds; a single search has a ten-minute maximum.
 Live queue statistics count current waiting, rosters assigned, and average
 wait to assignment. A roster assignment does not assert a completed game.
 
-Project owners can read the deployment's per-version analytics at
-`GET /api/v1/developer/matchmaking/{game}/analytics?version=<packed-int>&window=24h|7d`.
+Project owners can read exact-build analytics at
+`GET /api/v1/developer/matchmaking/{game}/analytics?environment=<lane>&version=<packed-int>&buildSHA512=<digest>&window=24h|7d`.
+Previous version-only counts are not retroactively assigned to a lane.
 The historical counts are **searches**, not rosters: `matched` means an
 assignment was committed, `cancelled` is an explicit cancellation of a waiting
 ticket, and `expired` is the ticket's normal deadline (even if cleanup ran
@@ -206,7 +210,8 @@ or `null` if none matched. Only anonymous hourly histograms are retained for
 eight days plus the current partial hour; no player, session, ticket, or room
 identifiers are stored in analytics.
 
-Games use `arc::Matchmaking` from `<arclet/matchmaking.h>` (SDK 0.1.8,
-Arclet OS 0.1.50 or newer) with `join`, `refresh` and `cancel`.
+Games use `arc::Matchmaking` from `<arclet/matchmaking.h>` with
+`join`, `refresh` and `cancel`. The console must run firmware with scoped
+launch support; installing an SDK alone does not add transport to older firmware.
 
 [Managed Runtime instances](runtime-instances.md) are separate from Sessions and automatic matchmaking.

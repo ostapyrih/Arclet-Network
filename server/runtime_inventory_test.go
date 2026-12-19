@@ -63,44 +63,25 @@ func verifyIsolatedRuntimeInventory(t *testing.T, db *sql.DB) {
 		}
 		return w.Body.Bytes()
 	}
-	for _, realm := range []string{realmDevelopment, realmTesters} {
-		var report result
-		must(json.Unmarshal(do("/api/v1/id/usage", owner, fmt.Sprintf(`{"game":"runtime-isolated","environment":%q}`, realm), 200), &report))
-		s := report.Usage[0].Services.Scope
-		if report.Usage[0].Realm != realm || s.Runtime != scopeRuntimeShared || s.Diagnostics != scopeShared || s.Matchmaking != scopeShared {
-			t.Fatalf("inventory and diagnostics are different scopes: %+v", s)
-		}
+	// Never infer a lane from the process name or a historical template version.
+	for _, realm := range []string{realmDevelopment, realmTesters, realmProduction} {
 		body := fmt.Sprintf(`{"action":"list","environment":%q}`, realm)
+		raw := do(runtime, owner, body, 200)
 		var view struct {
-			Deployment, Environment                  string
+			Environment                              string
 			Available, Shared, ReadOnly, WorkerReady bool
 			Instances                                []instanceRecord
 			Templates                                []instanceSpec
 		}
-		raw := do(runtime, owner, body, 200)
 		must(json.Unmarshal(raw, &view))
-		if !view.Available || !view.Shared || !view.ReadOnly || !view.WorkerReady ||
-			view.Environment != realm || view.Deployment != "Development" || len(view.Instances) != 1 || len(view.Templates) != 1 ||
-			view.Instances[0].ID != id || view.Instances[0].Key != "real-sector" || view.Instances[0].State != "ready" ||
-			view.Instances[0].Manageable == nil || *view.Instances[0].Manageable || view.Templates[0].Template != "hangar" ||
-			bytes.Contains(raw, []byte("foreign-sector")) {
-			t.Fatalf("expected real, same-project, shared worker inventory: %s", raw)
+		if !view.Available || view.Shared || view.ReadOnly || !view.WorkerReady || view.Environment != realm || len(view.Instances) != 0 || len(view.Templates) != 0 || bytes.Contains(raw, []byte("real-sector")) {
+			t.Fatalf("unproven Runtime row visible: %s", raw)
 		}
 		do(runtime, other, body, 404)
-		do("/api/v1/developer/runtime/runtime-other", owner, body, 404)
-		events := do(runtime, owner, fmt.Sprintf(`{"action":"events","id":%d,"environment":%q}`, id, realm), 200)
-		if !bytes.Contains(events, []byte(`"started"`)) || !bytes.Contains(events, []byte(`"readOnly":true`)) {
-			t.Fatalf("scoped worker events missing: %s", events)
+		for _, id := range []int64{id, otherID} {
+			do(runtime, owner, fmt.Sprintf(`{"action":"events","id":%d,"environment":%q}`, id, realm), 404)
+			do(runtime, owner, fmt.Sprintf(`{"action":"stop","id":%d,"environment":%q}`, id, realm), 404)
 		}
-		events = do(runtime, owner, fmt.Sprintf(`{"action":"events","id":%d,"environment":%q}`, otherID, realm), 200)
-		if !bytes.Contains(events, []byte(`"events":[]`)) || bytes.Contains(events, []byte("foreign-event")) {
-			t.Fatalf("foreign project events in scoped response: %s", events)
-		}
-		do(runtime, owner, fmt.Sprintf(`{"action":"stop","id":%d,"environment":%q}`, id, realm), 409)
-	}
-	raw := do(runtime, owner, `{"action":"list","environment":"production"}`, 200)
-	if !bytes.Contains(raw, []byte(`"available":false`)) || bytes.Contains(raw, []byte("real-sector")) {
-		t.Fatalf("test worker was relabeled Store: %s", raw)
 	}
 	var desired string
 	must(db.QueryRow("SELECT desired FROM runtime_instances WHERE id=$1", id).Scan(&desired))

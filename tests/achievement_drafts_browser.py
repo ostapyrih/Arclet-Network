@@ -48,7 +48,7 @@ with sync_playwright() as pw:
                 stats_reads.append(True)
                 req=r.request.post_data_json
                 realm=req.get('environment')
-                parent=dict(Environment='Production',Realm=realm,Services=dict(
+                parent=dict(Game=game,Environment='Production',Realm=realm,Services=dict(
                     achievements=None,releases=[],versions=[],usageMonth=req.get('code'),
                     scope=dict(achievements='drafts' if realm=='development' else 'store')))
                 return r.fulfill(json=dict(usage=[parent]))

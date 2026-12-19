@@ -210,39 +210,16 @@ func verifyServicesRealms(t *testing.T, db *sql.DB) {
 	}
 
 	runtime := "/api/v1/developer/runtime/garden"
-	inventory := do(http.MethodPost, runtime, auth, `{"action":"list","environment":"production"}`, 200)
-	checkRaw(inventory, "public-sector", "private-sector", "shadow-room", "no-module-room")
-	checkRaw(inventory, "catalog-sector")
-	var visible struct {
-		Templates []struct {
-			Template   string
-			Manageable bool
+	for _, realm := range []string{realmProduction, realmTesters, realmDevelopment} {
+		raw := do(http.MethodPost, runtime, auth, fmt.Sprintf(`{"action":"list","environment":%q}`, realm), 200)
+		checkRaw(raw, `"templates":[]`, "public-sector", "private-sector", "catalog-sector")
+		for _, id := range []int64{released, private, catalog} {
+			for _, action := range []string{"events", "stop", "retire"} {
+				do(http.MethodPost, runtime, auth, fmt.Sprintf(`{"action":%q,"id":%d,"environment":%q}`, action, id, realm), 404)
+			}
 		}
-		Instances []instanceRecord
+		do(http.MethodPost, runtime, auth, fmt.Sprintf(`{"action":"configure","environment":%q,"spec":{"template":"new-store","version":401,"seats":2,"limit":1,"idleSeconds":120}}`, realm), 409)
 	}
-	must(json.Unmarshal(inventory, &visible))
-	if len(visible.Templates) != 2 || visible.Templates[0].Template != "catalog-room" || visible.Templates[0].Manageable ||
-		visible.Templates[1].Template != "store-room" || !visible.Templates[1].Manageable || len(visible.Instances) != 2 {
-		t.Fatalf("scope lost live rows or claimed write authority: %s", inventory)
-	}
-	for _, i := range visible.Instances {
-		if i.Manageable == nil || *i.Manageable != (i.ID == released) || (i.ID == catalog && i.State != "ready") {
-			t.Fatalf("instance permission doesn't match the write gate: %s", inventory)
-		}
-	}
-	checkRaw(do(http.MethodPost, runtime, auth, fmt.Sprintf(`{"action":"events","id":%d,"environment":"production"}`, catalog), 200), "catalog-event")
-	do(http.MethodPost, runtime, auth, fmt.Sprintf(`{"action":"stop","id":%d,"environment":"production"}`, catalog), 404)
-	do(http.MethodPost, runtime, auth, `{"action":"start","template":"catalog-room","key":"next","environment":"production"}`, 404)
-	do(http.MethodPost, runtime, auth, `{"action":"configure","environment":"production","spec":{"template":"catalog-room","version":408,"seats":2,"limit":1,"idleSeconds":120}}`, 409)
-	checkRaw(do(http.MethodPost, runtime, auth, `{"action":"list","environment":"testers"}`, 200), `"available":false`, "public-sector", "private-sector")
-	checkRaw(do(http.MethodPost, runtime, auth, fmt.Sprintf(`{"action":"events","id":%d,"environment":"production"}`, private), 200),
-		`"events":[]`, "private-event")
-	checkRaw(do(http.MethodPost, runtime, auth, fmt.Sprintf(`{"action":"events","id":%d,"environment":"production"}`, released), 200), "store-event")
-	do(http.MethodPost, runtime, auth, fmt.Sprintf(`{"action":"retire","id":%d,"environment":"production"}`, private), 404)
-	do(http.MethodPost, runtime, auth, fmt.Sprintf(`{"action":"retire","id":%d,"environment":"testers"}`, released), 409)
-	do(http.MethodPost, runtime, auth, `{"action":"configure","environment":"production","spec":{"template":"private-room","version":401,"seats":2,"limit":1,"idleSeconds":120}}`, 409)
-	do(http.MethodPost, runtime, auth, `{"action":"configure","environment":"production","spec":{"template":"new-store","version":401,"seats":2,"limit":1,"idleSeconds":120}}`, 200)
-
 	drafts := "/api/v1/developer/achievement-drafts/garden"
 	pub := "/api/v1/developer/achievement-publication/garden"
 	checkRaw(do(http.MethodGet, drafts+"?environment=development", auth, "", 200), "draft_only", "test_only", "released")
@@ -264,9 +241,9 @@ func verifyServicesRealms(t *testing.T, db *sql.DB) {
 	do(http.MethodGet, pub+"?environment=production", auth, "", 409)
 	checkRaw(analytics(401, realmProduction, 200), `"available":false`, `"matched":4`)
 	checkRaw(analytics(402, realmDevelopment, 200), `"available":false`, `"matched":8`)
-	checkRaw(do(http.MethodPost, runtime, auth, `{"action":"list","environment":"production"}`, 200), `"available":false`, "public-sector")
+	checkRaw(do(http.MethodPost, runtime, auth, `{"action":"list","environment":"production"}`, 200), `"available":true`, "public-sector")
 	// Relabeling a primary DB via environment variable isn't isolation.
-	checkRaw(do(http.MethodPost, runtime, auth, `{"action":"list","environment":"development"}`, 200), `"available":false`, "public-sector", "private-sector", "catalog-sector")
+	checkRaw(do(http.MethodPost, runtime, auth, `{"action":"list","environment":"development"}`, 200), `"available":true`, "public-sector", "private-sector", "catalog-sector")
 	do(http.MethodPost, runtime, auth, `{"action":"configure","environment":"development","spec":{"template":"forged","version":402,"seats":2,"limit":1,"idleSeconds":120}}`, 409)
 	do(http.MethodPost, queue, auth, `{"version":402,"enabled":false,"environment":"development"}`, 409)
 	var n int

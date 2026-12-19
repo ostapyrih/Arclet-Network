@@ -70,7 +70,16 @@ func (h *hub) liveServices(g *gameUsage) {
 	h.mu.RLock()
 	var rooms []*match
 	for _, r := range h.rooms {
-		if r.room.Game == g.Game && (g.Realm == "" || g.storeVersions[r.room.Version]) {
+		if r.room.Game != g.Game {
+			continue
+		}
+		if r.serviceBuild.Environment != "" {
+			if r.serviceBuild.Environment == g.Realm || (g.Realm == "" && r.serviceBuild.Environment == realmProduction) {
+				rooms = append(rooms, r)
+			}
+			continue
+		}
+		if g.Realm == "" || g.Realm == realmProduction && g.storeVersions[r.room.Version] {
 			rooms = append(rooms, r)
 		}
 	}
