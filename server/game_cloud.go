@@ -32,8 +32,8 @@ const gameCloudSeconds = 120
 
 // compatibility is canonical data derived by the uploader from exact package
 // bytes. The exact build association is later rechecked, not client hints.
-const gameCloudFeature = "b.compatibility->>'sdk_version' IN ('" + currentGameSDK + "','" + cloudFilesSDK + "','" + runtimeGameSDK + "','" + sessionsGameSDK + "','" + frameGameSDK + "') AND (b.compatibility->'uses'->'features' ? 'cloud-database' OR b.compatibility->'requires'->'features' ? 'cloud-database')"
-const gameCloudFilesFeature = "b.compatibility->>'sdk_version' IN ('" + cloudFilesSDK + "','" + runtimeGameSDK + "','" + sessionsGameSDK + "','" + frameGameSDK + "') AND (b.compatibility->'uses'->'features' ? 'cloud-files' OR b.compatibility->'requires'->'features' ? 'cloud-files')"
+const gameCloudFeature = "b.compatibility->>'sdk_version' IN ('" + currentGameSDK + "','" + cloudFilesSDK + "','" + runtimeGameSDK + "','" + sessionsGameSDK + "','" + frameGameSDK + "','" + renderGameSDK + "') AND (b.compatibility->'uses'->'features' ? 'cloud-database' OR b.compatibility->'requires'->'features' ? 'cloud-database')"
+const gameCloudFilesFeature = "b.compatibility->>'sdk_version' IN ('" + cloudFilesSDK + "','" + runtimeGameSDK + "','" + sessionsGameSDK + "','" + frameGameSDK + "','" + renderGameSDK + "') AND (b.compatibility->'uses'->'features' ? 'cloud-files' OR b.compatibility->'requires'->'features' ? 'cloud-files')"
 
 func gameCloudKind(raw string) string {
 	if raw == "" {
