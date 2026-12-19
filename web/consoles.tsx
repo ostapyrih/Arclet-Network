@@ -3,7 +3,8 @@ import {formatGameVersion as version} from './game-version'
 import {AsyncState} from './async-state'
 import {useId,useState} from 'react'
 import {UnlinkConsoleDialog} from './unlink-console-dialog'
-import {Actions} from './actions'
+import {PencilIcon,UnlinkIcon} from './action-icons'
+import {ActionButton,Actions} from './actions'
 import {activeJob,consoleLabel,hasJob,labels,size,type Device,type Job} from './console-data'
 import {Dropdown} from './dropdown'
 import {JavaImport} from './java-import'
@@ -73,8 +74,8 @@ function ConsoleCard({device:d,nick,send,busy,onUnlinked}:{device:Device}&Pick<P
     {serial&&<ConsoleSerial key={serial} serial={serial}/>}
    </div></div>
    {d.owner&&draft===undefined&&<Actions label={t('Console actions','Дії консолі')}>
-    <button disabled={busy} onClick={()=>setDraft(consoleLabel(d))}>{t('Rename','Перейменувати')}</button>
-    <button className="danger" disabled={busy} onClick={e=>setUnlink(e.currentTarget.closest('details')?.querySelector('summary')??e.currentTarget)}>{t('Unlink console','Відв’язати консоль')}</button>
+    <ActionButton icon={<PencilIcon/>} disabled={busy} onSelect={()=>setDraft(consoleLabel(d))}>{t('Rename','Перейменувати')}</ActionButton>
+    <ActionButton icon={<UnlinkIcon/>} danger disabled={busy} onSelect={setUnlink}>{t('Unlink console','Відв’язати консоль')}</ActionButton>
    </Actions>}
   </div>
   {unlink&&<UnlinkConsoleDialog device={d} nick={nick} opener={unlink} dismiss={()=>setUnlink(null)} onUnlinked={onUnlinked}/>}

@@ -213,6 +213,13 @@ with sync_playwright() as pw:
         rename=button('Перейменувати')
         expect(remove).to_have_css('color','rgb(255, 181, 167)')
         expect(rename).to_have_css('color','rgb(242, 245, 248)')
+        for action in (rename,remove):
+            glyph=action.locator('.arc-action-icon svg')
+            expect(glyph).to_be_visible()
+            expect(glyph).to_have_attribute('aria-hidden','true')
+            expect(glyph).to_have_css('width','16px')
+            assert glyph.evaluate("svg=>svg.getBoundingClientRect().right<=svg.closest('button').lastElementChild.getBoundingClientRect().left")
+        assert rename.locator('svg path').get_attribute('d') != remove.locator('svg path').get_attribute('d')
         remove.hover()
         expect(remove).to_have_css('background-color','rgb(56, 37, 43)')
         p.keyboard.press('Tab')

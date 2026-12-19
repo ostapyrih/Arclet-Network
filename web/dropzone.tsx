@@ -1,3 +1,4 @@
+import {PencilIcon} from './action-icons'
 import {ByteLimit,utf8Bytes} from './utf8-limit'
 import {useId,useRef,useState} from 'react'
 import type {ReactNode} from 'react'
@@ -87,7 +88,7 @@ export function ListingFields({en,uk,locale,select,category,disabled,onDirty}:{e
         </span>:
           <button type="button" className="listing-pencil" disabled={disabled} aria-label={t('Edit: ','Редагувати: ')+label}
             onClick={()=>setOpen(old=>({...old,[`${locale}:${key}`]:true}))}>
-            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 19h8M5 19l4-1L19 8l-3-3L6 15zM14 7l3 3"/></svg>
+            <PencilIcon/>
           </button>}
       </div>
       {editing?key==='title'

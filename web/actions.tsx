@@ -1,8 +1,22 @@
-import {useEffect,useRef,type ReactNode} from 'react'
+import {createContext,useContext,useEffect,useRef,type ReactNode,type RefObject} from 'react'
+
+const ActionsTrigger=createContext<RefObject<HTMLElement|null>|null>(null)
+
+export function ActionButton({children,icon,disabled,danger,onSelect}:{
+ children:ReactNode;icon?:ReactNode;disabled?:boolean;danger?:boolean;onSelect:(trigger:HTMLElement|null)=>void
+}){
+ const trigger=useContext(ActionsTrigger)
+ return <button type="button" className={'arc-action'+(danger?' danger':'')} disabled={disabled}
+  onClick={()=>onSelect(trigger?.current??null)}>
+  {icon&&<span className="arc-action-icon" aria-hidden="true">{icon}</span>}
+  <span>{children}</span>
+ </button>
+}
 
 // Disclosure, not an ARIA menu: controls retain normal Tab/Shift+Tab behavior.
 export function Actions({label,trigger,children}:{label:string,trigger?:ReactNode,children:ReactNode}){
  const ref=useRef<HTMLDetailsElement>(null)
+ const summary=useRef<HTMLElement>(null)
  useEffect(()=>{
   const el=ref.current!
   const outside=(e:Event)=>{
@@ -23,14 +37,14 @@ export function Actions({label,trigger,children}:{label:string,trigger?:ReactNod
  },[])
  return <details className="arc-actions" ref={ref} onKeyDown={e=>{
   if(e.key==='Escape'&&e.currentTarget.open){
-   e.currentTarget.open=false;e.currentTarget.querySelector('summary')?.focus()
+   e.currentTarget.open=false;summary.current?.focus()
   }
  }}>
-  <summary aria-label={label}>{trigger??'⋯'}</summary>
+  <summary ref={summary} aria-label={label}>{trigger??'⋯'}</summary>
   <div className="arc-actions-popup" onClick={e=>{
    if((e.target as Element).closest('button:not(.arc-dropdown)')){
-    ref.current!.open=false;ref.current!.querySelector('summary')?.focus()
+    ref.current!.open=false;summary.current?.focus()
    }
-  }}>{children}</div>
+  }}><ActionsTrigger.Provider value={summary}>{children}</ActionsTrigger.Provider></div>
  </details>
 }

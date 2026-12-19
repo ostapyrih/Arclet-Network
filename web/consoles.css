@@ -18,6 +18,15 @@
 .arc-actions-popup{position:absolute;z-index:10;right:0;top:calc(100% + 6px);width:min(222px,78vw);padding:5px;border:1px solid var(--edge);background:var(--surface);border-radius:10px;box-shadow:0 10px 24px #0006;overflow-wrap:anywhere}
 .arc-actions-popup a,.arc-actions-popup strong,.arc-actions-popup button:not(.arc-dropdown){width:100%;display:block;text-align:left;background:none;color:var(--ink);text-decoration:none;padding:9px;border-radius:6px;font-size:14px}
 .arc-actions-popup strong{color:var(--muted)}
+.arc-actions-popup button.arc-action{display:flex;align-items:center;gap:8px;line-height:1.35}
+.arc-action-icon{display:flex;width:16px;height:16px;flex:none}
+.arc-action-icon svg{display:block;width:100%;height:100%}
+.arc-actions,.unlink-console{--danger:#ffb5a7;--danger-highlight:#38252b}
+.arc-actions-popup button.arc-action.danger,.consoles .unlink-console .b.danger{color:var(--danger)}
+.arc-actions-popup button.arc-action.danger:not(:disabled):is(:hover,:focus-visible),
+.consoles .unlink-console .b.danger:not(:disabled):is(:hover,:focus-visible){background:var(--danger-highlight);filter:none}
+:is(.arc-actions-popup button.arc-action,.consoles .unlink-console .b).danger:focus-visible{outline-color:var(--danger)}
+:is(.arc-actions-popup button.arc-action,.consoles .unlink-console .b).danger:disabled{cursor:default;filter:none}
 .arc-actions-popup .arc-dropdown{margin:4px 0;font-size:14px;padding-block:8px}
 .link-console .link{margin-top:12px}
 .consoles{font-size:15px;overflow-wrap:anywhere}
@@ -28,12 +37,6 @@
 .consoles .head h1{font-size:42px;letter-spacing:-.05em;line-height:1.04;margin:6px 0}
 .consoles .b{width:auto;border:1px solid var(--edge);background:var(--soft);border-radius:9px;color:var(--ink);font:inherit;font-weight:670;font-size:12px;padding:8px 11px;white-space:nowrap}
 .consoles .b.lime{background:var(--lime);color:#15200f;border-color:transparent}
-.consoles{--danger:#ffb5a7;--danger-highlight:#38252b}
-.consoles .arc-actions-popup button.danger,.consoles .unlink-console .b.danger{color:var(--danger)}
-.consoles .arc-actions-popup button.danger:not(:disabled):is(:hover,:focus-visible),
-.consoles .unlink-console .b.danger:not(:disabled):is(:hover,:focus-visible){background:var(--danger-highlight);filter:none}
-.consoles :is(.arc-actions-popup,.unlink-console) button.danger:focus-visible{outline-color:var(--danger)}
-.consoles :is(.arc-actions-popup,.unlink-console) button.danger:disabled{cursor:default;filter:none}
 .consoles .b.big{padding:10px 14px;font-size:13px}
 .consoles .grid{display:grid;grid-template-columns:246px minmax(0,1fr);gap:20px;align-items:start}
 .consoles .left{padding-top:2px}
