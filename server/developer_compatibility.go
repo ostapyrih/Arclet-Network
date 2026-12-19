@@ -113,7 +113,7 @@ func readBuildCompatibility(blob []byte, end int, manifest []byte, abi uint32) (
 	if minimum == 0 || minimum < floor {
 		return nil, buildCompatibilityError("Invalid minimum Arclet OS version or compatibility floor.")
 	}
-	if floor>>8 < supported.floor {
+	if floor < supported.floor {
 		return nil, buildCompatibilityError("Minimum Arclet OS compatibility floor is too low for the pinned SDK version.")
 	}
 	if manifest[abiInterfaceCountAt] > abiMaxInterfaces {

@@ -154,22 +154,18 @@ func verifyPrimaryGameCloud(t *testing.T, db *sql.DB) {
 
 	game, v := "test-game", 0x010203
 	fixture := os.Getenv("ARCLET_GAME_CLOUD_NATIVE_ARC")
-	sdkFixture, sdkPatch := sessionsGameSDK, uint16(9)
+	sdkFixture := currentGameSDK
 	if fixture != "" {
 		game, v = "database-demo", 0x000100
-		sdkFixture, sdkPatch = currentGameSDK, 6
 	}
 	exec("INSERT INTO developer_projects(game,owner_id,title) VALUES($1,1,'Cloud Test')", game)
 	native := func(version uint32) []byte {
 		return compatibilityFixture(true, func(b []byte) {
-			copy(b[76:108], make([]byte, 32))
-			copy(b[76:108], game)
-			le.PutUint32(b[36:], version)
-			le.PutUint32(b[56:], le.Uint32(b[56:])|1<<9)
-			le.PutUint16(b[332:], sdkPatch)
-			le.PutUint16(b[338:], 43)
-			le.PutUint16(b[344:], 43)
-			le.PutUint16(b[346:], 0)
+			id := fxManifest + abiIDAt
+			copy(b[id:id+28], make([]byte, 28))
+			copy(b[id:id+28], game)
+			le.PutUint32(b[fxManifest+8:], version)
+			le.PutUint32(b[fxPermits:], le.Uint32(b[fxPermits:])|2) // cloud-database
 		})
 	}
 	packageBytes := native(uint32(v))
@@ -184,7 +180,7 @@ func verifyPrimaryGameCloud(t *testing.T, db *sql.DB) {
 	inspected, e := inspectNewBuildUpload(game, packageBytes)
 	must(e)
 	if inspected.version != v || inspected.compatibility.SDKVersion != sdkFixture ||
-		inspected.compatibility.Floor != "0.1.43" || inspected.arches != "ESP32, ESP32-S3" && fixture != "" {
+		inspected.compatibility.Floor != "0.2.0" || inspected.arches != "ESP32, ESP32-S3" && fixture != "" {
 		t.Fatal("wrong package/SDK/floor at strict upload gate")
 	}
 	comp, e := json.Marshal(inspected.compatibility)
@@ -250,7 +246,7 @@ func verifyPrimaryGameCloud(t *testing.T, db *sql.DB) {
 		}
 		must(json.Unmarshal(w.Body.Bytes(), &receipt))
 		if receipt.SHA512 != digest || receipt.Compatibility == nil || receipt.Compatibility.SDKVersion != sdkFixture ||
-			receipt.Compatibility.Floor != "0.1.43" || receipt.Inspection == nil || receipt.Inspection.NativeABI != "0.1" {
+			receipt.Compatibility.Floor != "0.2.0" || receipt.Inspection == nil || receipt.Inspection.NativeABI != "1.0" {
 			t.Fatal("actual upload receipt did not confirm exact build")
 		}
 		var permit []byte
@@ -651,14 +647,11 @@ func verifyPrimaryGameCloud(t *testing.T, db *sql.DB) {
 		}
 		fileV := v + 3
 		filePkg := compatibilityFixture(true, func(b []byte) {
-			clear(b[76:108])
-			copy(b[76:108], game)
-			le.PutUint32(b[36:], uint32(fileV))
-			le.PutUint32(b[56:], le.Uint32(b[56:])|cloudFilesFeatureBit)
-			le.PutUint16(b[332:], 9)
-			le.PutUint16(b[338:], 48)
-			le.PutUint16(b[344:], 48)
-			le.PutUint16(b[346:], 0)
+			id := fxManifest + abiIDAt
+			clear(b[id : id+28])
+			copy(b[id:id+28], game)
+			le.PutUint32(b[fxManifest+8:], uint32(fileV))
+			le.PutUint32(b[fxPermits:], le.Uint32(b[fxPermits:])|4) // cloud-files
 		})
 		fileInfo, e := inspectNewBuildUpload(game, filePkg)
 		must(e)

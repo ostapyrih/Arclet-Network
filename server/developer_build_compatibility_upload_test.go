@@ -80,18 +80,18 @@ func TestDeveloperBuildUploadCompatibility(t *testing.T) {
 		return out
 	}
 	invalid := post(compatibilityFixture(false, nil)[:compatTestEnd], false)
-	if invalid.Code != 422 || !strings.Contains(invalid.Body.String(), "Missing build compatibility") || calls != 0 {
+	if invalid.Code != 422 || !strings.Contains(invalid.Body.String(), "signature envelope") || calls != 0 {
 		t.Fatalf("invalid upload reached storage or lacked actionable error: %d %q / %d calls", invalid.Code, invalid.Body, calls)
 	}
 	for _, useCLI := range []bool{false, true} {
-		contradictory := post(inspectedPackageFixture(0, nil, packageFeatureMatch|packageFeatureServer, 0, nil), useCLI)
-		if contradictory.Code != 422 || !strings.Contains(contradictory.Body.String(), "do not match its WASM segment") || calls != 0 {
+		contradictory := post(inspectedPackageFixture(0, serviceWASMFixture(true, false), 0, 0, nil), useCLI)
+		if contradictory.Code != 422 || !strings.Contains(contradictory.Body.String(), "needs a Sessions policy") || calls != 0 {
 			t.Fatalf("contradictory upload using CLI=%v reached storage: %d %q / %d calls", useCLI, contradictory.Code, contradictory.Body, calls)
 		}
 	}
 	for _, useCLI := range []bool{false, true} {
-		retired := post(compatibilityFixture(true, func(b []byte) { le.PutUint16(b[332:], 3) }), useCLI)
-		if retired.Code != 422 || !strings.Contains(retired.Body.String(), "require Arclet SDK 0.1.6") || calls != 0 {
+		retired := post(compatibilityFixture(true, func(b []byte) { le.PutUint16(b[4:], 0) }), useCLI)
+		if retired.Code != 422 || !strings.Contains(retired.Body.String(), "pre-release Arclet ABI") || calls != 0 {
 			t.Fatalf("retired build reached storage via CLI=%v: %d %q", useCLI, retired.Code, retired.Body)
 		}
 	}
@@ -106,14 +106,14 @@ func TestDeveloperBuildUploadCompatibility(t *testing.T) {
 		Compatibility *buildCompatibility `json:"compatibility"`
 		Inspection    *packageInspection  `json:"package_inspection"`
 	}
-	if err := json.Unmarshal(valid.Body.Bytes(), &body); err != nil || valid.Code != 200 || calls != 2 || body.Compatibility == nil || body.Compatibility.MinSystem != "0.1.37" || !buildHash.MatchString(body.SHA512) {
+	if err := json.Unmarshal(valid.Body.Bytes(), &body); err != nil || valid.Code != 200 || calls != 2 || body.Compatibility == nil || body.Compatibility.MinSystem != "0.2.1" || !buildHash.MatchString(body.SHA512) {
 		t.Fatalf("valid upload did not reach storage: %d %q / %d calls (%v)", valid.Code, valid.Body, calls, err)
 	}
-	if body.Inspection == nil || body.Inspection.NativeABI != "0.1" || body.Inspection.Signature != "embedded_key_verified" {
+	if body.Inspection == nil || body.Inspection.NativeABI != "1.0" || body.Inspection.Signature != "embedded_key_verified" {
 		t.Fatalf("upload omitted server inspection: %+v", body.Inspection)
 	}
 	var stored, inspected string
-	if err := db.QueryRow("SELECT compatibility->>'sdk_version',package_inspection->>'native_abi' FROM developer_builds WHERE project=$1 AND sha512=$2", game, body.SHA512).Scan(&stored, &inspected); err != nil || stored != currentGameSDK || inspected != "0.1" {
+	if err := db.QueryRow("SELECT compatibility->>'sdk_version',package_inspection->>'native_abi' FROM developer_builds WHERE project=$1 AND sha512=$2", game, body.SHA512).Scan(&stored, &inspected); err != nil || stored != currentGameSDK || inspected != "1.0" {
 		t.Fatalf("metadata not attached to its exact digest: %s %s %v", stored, inspected, err)
 	}
 	permit := func() ([]byte, time.Time, time.Time) {
@@ -183,7 +183,7 @@ func TestDeveloperBuildUploadCompatibility(t *testing.T) {
 		SHA512        string              `json:"sha512"`
 		Compatibility *buildCompatibility `json:"compatibility"`
 	}
-	if err := json.Unmarshal(call(reviewer, request{Action: "queue"}).Developer, &queue); err != nil || len(queue) != 1 || queue[0].SHA512 != body.SHA512 || queue[0].Compatibility == nil || queue[0].Compatibility.MinSystem != "0.1.37" {
+	if err := json.Unmarshal(call(reviewer, request{Action: "queue"}).Developer, &queue); err != nil || len(queue) != 1 || queue[0].SHA512 != body.SHA512 || queue[0].Compatibility == nil || queue[0].Compatibility.MinSystem != "0.2.1" {
 		t.Fatalf("review omitted immutable metadata: %+v (%v)", queue, err)
 	}
 	if err := json.Unmarshal(call(reviewer, request{Action: "publish", Job: queue[0].ID}).Developer, &body); err != nil || body.SHA512 != queue[0].SHA512 || body.Compatibility == nil || body.Compatibility.SDKVersion != currentGameSDK {
