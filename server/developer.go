@@ -459,10 +459,12 @@ type developerPackage struct {
 // package. This does not establish trust to run it on a release console.
 func inspectDeveloperPackage(game string, blob []byte) (developerPackage, error) {
 	var p developerPackage
-	const header, manifest, segment = 28, 256, 32
-	if len(blob) < header || string(blob[:4]) != "ACL0" ||
-		le.Uint16(blob[4:]) != 0 || int(le.Uint16(blob[6:])) != header {
+	const header, manifest, segment = 28, abiManifestBytes, 32
+	if len(blob) < header || string(blob[:4]) != "ACL0" || int(le.Uint16(blob[6:])) != header {
 		return p, errConflict
+	}
+	if le.Uint16(blob[4:]) != abiPackageFormat {
+		return p, preReleasePackage
 	}
 	offset, size := int(le.Uint32(blob[8:])), int(le.Uint32(blob[12:]))
 	table, count := int(le.Uint32(blob[16:])), int(le.Uint32(blob[20:]))
@@ -471,12 +473,12 @@ func inspectDeveloperPackage(game string, blob []byte) (developerPackage, error)
 		return p, errConflict
 	}
 	meta := blob[offset:table]
-	if string(meta[:4]) != "ARCM" || le.Uint16(meta[4:]) != 0 || le.Uint16(meta[6:]) != manifest ||
-		string(bytes.TrimRight(meta[48:76], "\x00")) != game || le.Uint32(meta[manifest-4:]) != 0 ||
-		le.Uint32(meta[8:]) > 0xffffff {
+	if string(meta[:4]) != "ARCM" || le.Uint16(meta[4:]) != abiPackageFormat || le.Uint16(meta[6:]) != manifest ||
+		string(bytes.TrimRight(meta[abiIDAt:abiIDAt+28], "\x00")) != game || le.Uint32(meta[12:]) != 0 ||
+		le.Uint32(meta[8:]) > 0xffffff || meta[abiInterfaceCountAt] > abiMaxInterfaces {
 		return p, errConflict
 	}
-	author := string(bytes.TrimRight(meta[156:188], "\x00"))
+	author := string(bytes.TrimRight(meta[abiAuthorAt:abiAuthorAt+32], "\x00"))
 	if game == "ardubreakout" && author != "Arduboy" || game == "arduventure" && author != "TEAM a.r.g." {
 		return p, errConflict
 	}
@@ -525,23 +527,19 @@ func inspectDeveloperPackage(game string, blob []byte) (developerPackage, error)
 		}
 	}
 	flags := le.Uint32(blob[24:])
-	sessions := le.Uint32(meta[24:])&256 != 0
-	if flags != 0 || sessions {
+	if flags != 0 {
 		capacity := byte(flags >> 8)
-		if !sessions || flags&0xffff00f8 != 0x53010000 || capacity < 1 || capacity > 32 || flags&6 == 0 || (flags&4 != 0) != seen[128] {
+		if !manifestLists(meta, abiInterfaceOnline) || flags&0xffff00f8 != 0x53010000 || capacity < 1 || capacity > 32 || flags&6 == 0 || (flags&4 != 0) != seen[128] {
 			return p, errConflict
 		}
 		p.policy = flags
 	}
-	trailer := blob[end:]
 	compat, err := readBuildCompatibility(blob, end, meta, abi)
 	if err != nil {
 		return p, err
 	}
 	p.compatibility = compat
-	if len(arches) == 0 || compat == nil && !(len(trailer) == 0 ||
-		len(trailer) == 72 && string(trailer[:4]) == "ARSG" ||
-		len(trailer) == 200 && string(trailer[:4]) == "ARCC" && string(trailer[128:132]) == "ARSG") {
+	if len(arches) == 0 {
 		return p, errConflict
 	}
 	p.arches = strings.Join(arches, ", ")

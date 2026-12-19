@@ -13,11 +13,7 @@ import (
 )
 
 const (
-	packageFeatureNet      = 1 << 1
-	packageFeatureMatch    = 1 << 5
-	packageFeatureServer   = 1 << 6
-	packageFeatureWorld    = 1 << 7
-	packageFeatureSessions = 1 << 8
+	packagePermitNet = 1 << 0 // ArcManifest.permissions ARC_PERMIT_NET (ABI 1.0)
 )
 
 type inspectedTarget struct {
@@ -101,7 +97,7 @@ func inspectDeclaredHosts(field []byte, uses uint32) ([]string, error) {
 	if n == 0 {
 		return hosts, nil
 	}
-	if uses&packageFeatureNet == 0 {
+	if uses&packagePermitNet == 0 {
 		return nil, buildCompatibilityError("Package declares network hosts without the Wi-Fi capability.")
 	}
 	for _, host := range strings.Split(string(field[:n]), ",") {
@@ -116,16 +112,9 @@ func inspectDeclaredHosts(field []byte, uses uint32) ([]string, error) {
 // inspectNewBuildUpload calls this only after checking the base container,
 // manifest, segment bounds, signed compatibility record and trailer.
 func inspectUploadedPackage(ctx context.Context, blob []byte, p developerPackage) (*packageInspection, error) {
-	const manifest, table, segment = 28, 284, 32
-	report := &packageInspection{Schema: 1, Format: "ACL0", FormatVersion: le.Uint16(blob[4:]), Signature: "envelope_only"}
-	switch blob[manifest+12] {
-	case 1:
-		report.APIMode = "native"
-	case 2:
-		report.APIMode = "arduboy"
-	default:
-		return nil, buildCompatibilityError("Unknown game API mode.")
-	}
+	const manifest, table, segment = 28, 28 + abiManifestBytes, 32
+	report := &packageInspection{Schema: 1, Format: "ACL0", FormatVersion: le.Uint16(blob[4:]), Signature: "envelope_only",
+		APIMode: "native"}
 	count := int(le.Uint32(blob[20:]))
 	end := table + count*segment
 	for i := 0; i < count; i++ {
@@ -178,26 +167,23 @@ func inspectUploadedPackage(ctx context.Context, blob []byte, p developerPackage
 		}
 		report.Targets = append(report.Targets, target)
 	}
-	if len(blob)-(end+compatibilityBytes) == 200 {
+	if len(blob)-end == 200 {
 		report.Signature = "embedded_key_verified"
 	}
-	uses := le.Uint32(blob[manifest+28:])
-	if uses&packageFeatureWorld != 0 {
-		return nil, buildCompatibilityError("Arclet Worlds is retired. Remove world from game.json and rebuild for Sessions and Cloud Database.")
+	meta := blob[manifest : manifest+abiManifestBytes]
+	permits := le.Uint32(meta[abiPermissionsAt:])
+	if report.WASM != nil && (p.policy == 0 || p.policy&4 == 0) {
+		return nil, buildCompatibilityError("Package WASM segment needs a Sessions policy with a WASM server.")
 	}
-	server := uses&packageFeatureServer != 0
-	if server != (report.WASM != nil) || (server || p.policy != 0) && uses&packageFeatureMatch == 0 {
-		return nil, buildCompatibilityError("Package multiplayer capabilities do not match its WASM segment or session policy.")
-	}
-	if (uses&packageFeatureSessions != 0) != (p.policy != 0) {
-		return nil, buildCompatibilityError("Package Sessions capabilities do not match its server policy.")
+	if p.policy != 0 && !manifestLists(meta, abiInterfaceOnline) {
+		return nil, buildCompatibilityError("Package Sessions policy needs the online interface in its manifest.")
 	}
 	if p.policy != 0 {
 		report.Sessions = &inspectedSessions{Capacity: uint8(p.policy >> 8), PlayerCreate: p.policy&1 != 0,
 			Relay: p.policy&2 != 0, WASM: p.policy&4 != 0}
 	}
 	var err error
-	report.DeclaredHosts, err = inspectDeclaredHosts(blob[manifest+188:manifest+252], uses)
+	report.DeclaredHosts, err = inspectDeclaredHosts(meta[abiHostsAt:abiHostsAt+64], permits)
 	if err != nil {
 		return nil, err
 	}

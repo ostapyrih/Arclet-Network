@@ -3,7 +3,6 @@ package main
 import (
 	"bytes"
 	"crypto/ed25519"
-	"crypto/sha256"
 	"os"
 	"path/filepath"
 	"strings"
@@ -49,7 +48,8 @@ func serviceWASMFixture(rpc, world bool) []byte {
 	return b
 }
 
-func inspectedPackageFixture(layout byte, wasm []byte, uses, policy uint32, alter func([]byte)) []byte {
+// permits is ArcManifest.permissions; a policy also lists the online interface.
+func inspectedPackageFixture(layout byte, wasm []byte, permits, policy uint32, alter func([]byte)) []byte {
 	base := compatibilityFixture(false, nil)
 	count := 1
 	if wasm != nil {
@@ -63,23 +63,25 @@ func inspectedPackageFixture(layout byte, wasm []byte, uses, policy uint32, alte
 		le.PutUint32(native[12:], 4)
 		le.PutUint32(native[16:], 32)
 	}
-	b := make([]byte, 284+32*count)
-	copy(b, base[:284])
+	b := make([]byte, fxTable+32*count)
+	copy(b, base[:fxTable])
 	le.PutUint32(b[20:], uint32(count))
 	le.PutUint32(b[24:], policy)
-	le.PutUint32(b[52:], uses&(packageFeatureWorld|packageFeatureSessions))
-	le.PutUint32(b[56:], uses)
-	b[284], b[287] = 2, layout
-	le.PutUint16(b[290:], 1)
-	le.PutUint32(b[292:], uint32(len(b)))
-	le.PutUint32(b[296:], 4)
-	le.PutUint32(b[300:], uint32(len(native)-4))
+	le.PutUint32(b[fxPermits:], permits)
+	if policy != 0 {
+		addInterface(b, abiInterfaceOnline, true)
+	}
+	b[fxTable], b[fxTable+3] = 2, layout
+	le.PutUint16(b[fxTable+4:], 1)
+	le.PutUint32(b[fxTable+8:], uint32(len(b)))
+	le.PutUint32(b[fxTable+12:], 4)
+	le.PutUint32(b[fxTable+16:], uint32(len(native)-4))
 	b = append(b, native...)
 	if wasm != nil {
-		b[316] = 128
-		le.PutUint16(b[322:], 1)
-		le.PutUint32(b[324:], uint32(len(b)))
-		le.PutUint32(b[328:], uint32(len(wasm)))
+		w := fxTable + 32
+		b[w] = 128
+		le.PutUint32(b[w+8:], uint32(len(b)))
+		le.PutUint32(b[w+12:], uint32(len(wasm)))
 		b = append(b, wasm...)
 	}
 	for len(b)%4 != 0 {
@@ -88,10 +90,6 @@ func inspectedPackageFixture(layout byte, wasm []byte, uses, policy uint32, alte
 	if alter != nil {
 		alter(b)
 	}
-	end := len(b)
-	b = append(b, base[compatTestEnd:compatTestEnd+compatibilityBytes]...)
-	sum := sha256.Sum256(b[:end+28])
-	copy(b[end+28:], sum[:])
 	key := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{27}, 32))
 	pub := key.Public().(ed25519.PublicKey)
 	sig := ed25519.Sign(key, b)
@@ -102,16 +100,15 @@ func inspectedPackageFixture(layout byte, wasm []byte, uses, policy uint32, alte
 
 func TestServerPackageInspection(t *testing.T) {
 	wasm := serviceWASMFixture(true, false)
-	mask := uint32(packageFeatureMatch | packageFeatureServer | packageFeatureSessions | packageFeatureNet)
 	policy := uint32(0x53010807)
-	pkg, err := inspectNewBuildUpload("test-game", inspectedPackageFixture(3, wasm, mask, policy, func(b []byte) {
-		copy(b[28+188:], "example.test,assets.example.test")
+	pkg, err := inspectNewBuildUpload("test-game", inspectedPackageFixture(3, wasm, packagePermitNet, policy, func(b []byte) {
+		copy(b[fxHosts:], "example.test,assets.example.test")
 	}))
 	if err != nil {
 		t.Fatal(err)
 	}
 	r := pkg.inspection
-	if r == nil || r.Format != "ACL0" || r.NativeABI != "0.1" || r.Signature != "envelope_only" ||
+	if r == nil || r.Format != "ACL0" || r.Signature != "envelope_only" ||
 		len(r.Targets) != 1 || r.Targets[0].Architecture != "esp32s3" || r.Targets[0].Layout != "streamed_resources" ||
 		r.Targets[0].ResourceBytes != 4 || r.WASM == nil || !r.WASM.RPCExport ||
 		r.Sessions == nil || r.Sessions.Capacity != 8 || len(r.DeclaredHosts) != 2 {
@@ -121,21 +118,19 @@ func TestServerPackageInspection(t *testing.T) {
 		name, want string
 		blob       []byte
 	}{
-		{"API mode", "Unknown game API mode", inspectedPackageFixture(0, nil, 0, 0,
-			func(b []byte) { b[40] = 0 })},
 		{"XIP header", "missing its XIP2 header", inspectedPackageFixture(1, nil, 0, 0,
-			func(b []byte) { copy(b[320:], "ABCD") })},
+			func(b []byte) { copy(b[fxTable+32+4:], "ABCD") })},
 		{"resource bounds", "Invalid native flash/resource bounds", inspectedPackageFixture(1, nil, 0, 0,
-			func(b []byte) { le.PutUint32(b[328:], 17) })},
+			func(b []byte) { le.PutUint32(b[fxTable+32+12:], 17) })},
 		{"segment flags", "Unknown native segment resource mode", inspectedPackageFixture(2, nil, 0, 0, nil)},
-		{"claims server without module", "do not match its WASM segment", inspectedPackageFixture(0, nil, packageFeatureMatch|packageFeatureServer, 0, nil)},
-		{"omits server claim", "do not match its WASM segment", inspectedPackageFixture(0, serviceWASMFixture(false, false), packageFeatureMatch, 0, nil)},
-		{"retired checkpoint policy", "Invalid game package", inspectedPackageFixture(0, serviceWASMFixture(true, true), mask, policy|8, nil)},
-		{"WASM interface absent", "missing the required memory", inspectedPackageFixture(0, []byte{0, 'a', 's', 'm', 1, 0, 0, 0}, packageFeatureMatch|packageFeatureServer, 0, nil)},
+		{"WASM without a server policy", "needs a Sessions policy with a WASM server",
+			inspectedPackageFixture(0, serviceWASMFixture(true, false), 0, 0, nil)},
+		{"retired checkpoint policy", "Invalid game package", inspectedPackageFixture(0, serviceWASMFixture(true, true), 0, policy|8, nil)},
+		{"WASM interface absent", "missing the required memory", inspectedPackageFixture(0, []byte{0, 'a', 's', 'm', 1, 0, 0, 0}, 0, policy, nil)},
 		{"declared hosts without Wi-Fi", "without the Wi-Fi capability", inspectedPackageFixture(0, nil, 0, 0,
-			func(b []byte) { copy(b[28+188:], "example.test") })},
-		{"URL is not a host", "not URLs or wildcards", inspectedPackageFixture(0, nil, packageFeatureNet, 0,
-			func(b []byte) { copy(b[28+188:], "https://example.test") })},
+			func(b []byte) { copy(b[fxHosts:], "example.test") })},
+		{"URL is not a host", "not URLs or wildcards", inspectedPackageFixture(0, nil, packagePermitNet, 0,
+			func(b []byte) { copy(b[fxHosts:], "https://example.test") })},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			_, err := inspectNewBuildUpload("test-game", c.blob)
@@ -143,17 +138,6 @@ func TestServerPackageInspection(t *testing.T) {
 				t.Fatalf("got %v, want %q", err, c.want)
 			}
 		})
-	}
-}
-
-func TestOptionalAxesCanonicalForStoreReview(t *testing.T) {
-	for _, due := range []struct{ req, use, optional uint8 }{
-		{0, 0, 0}, {2, 2, 0}, {4, 4, 0}, {2, 4, 4}, {0, 2, 2},
-	} {
-		p, err := inspectNewBuildUpload("test-game", compatibilityFixture(true, func(b []byte) { b[42], b[43] = due.req, due.use }))
-		if err != nil || p.compatibility.Requires.Axes != due.req || p.compatibility.Uses.Axes != due.optional {
-			t.Fatalf("required=%d used=%d: %+v %v", due.req, due.use, p.compatibility, err)
-		}
 	}
 }
 
