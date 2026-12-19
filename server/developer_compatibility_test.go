@@ -275,3 +275,33 @@ func TestFrameAPISDKNeedsABI02AndOS0152(t *testing.T) {
 		t.Fatalf("SDK 0.1.9 with ABI 0.2: %v", err)
 	}
 }
+
+func TestRender3DSDKNeedsABI03AndOS0154(t *testing.T) {
+	build := func(patch, abiMinor, floor uint16, features uint32, modes byte) []byte {
+		return compatibilityFixture(true, func(b []byte) {
+			le.PutUint16(b[290:], abiMinor)
+			le.PutUint16(b[332:], patch)
+			le.PutUint16(b[338:], floor)
+			le.PutUint16(b[344:], floor)
+			le.PutUint16(b[346:], 0)
+			if features != 0 {
+				manifest := b[28:]
+				manifest[13] = modes
+				le.PutUint32(manifest[24:], features)
+				le.PutUint32(manifest[28:], features)
+			}
+		})
+	}
+	if p, err := inspectNewBuildUpload("test-game", build(11, 3, 54, 0, 0)); err != nil || p.compatibility == nil || p.compatibility.SDKVersion != renderGameSDK {
+		t.Fatalf("SDK 0.1.11, ABI 0.3: %v; %+v", err, p)
+	}
+	if _, err := inspectNewBuildUpload("test-game", build(11, 3, 53, 0, 0)); err == nil || !strings.Contains(err.Error(), "floor is too low") {
+		t.Fatalf("SDK 0.1.11 below OS 0.1.54: %v", err)
+	}
+	if _, err := inspectNewBuildUpload("test-game", build(11, 2, 54, 0, 0)); err == nil || !strings.Contains(err.Error(), "ABI does not match") {
+		t.Fatalf("SDK 0.1.11 with ABI 0.2: %v", err)
+	}
+	if _, err := inspectNewBuildUpload("test-game", build(10, 2, 52, render3DFeatureBit, 2)); err == nil || !strings.Contains(err.Error(), "3D requires") {
+		t.Fatalf("3D from SDK 0.1.10: %v", err)
+	}
+}
