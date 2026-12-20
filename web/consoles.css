@@ -10,7 +10,7 @@
 .arc-header .site-nav a[aria-current]{background:#263429;color:#d9f6b6;font-weight:680}
 .arc-actions{position:relative;flex:none}
 .arc-actions summary{list-style:none;border:1px solid var(--edge);background:var(--soft);border-radius:9px;color:#b6c3d1;font-size:17px;padding:2px 9px}
-.arc-actions summary::-webkit-details-marker,.consoles .tools::-webkit-details-marker{display:none}
+.arc-actions summary::-webkit-details-marker,.consoles :is(.tools,.console-settings-heading)::-webkit-details-marker{display:none}
 .arc-actions summary:hover,.arc-actions[open] summary,.arc-actions-popup a:hover,.arc-actions-popup button:not(.arc-dropdown):hover,.arc-actions-popup [aria-current]{background:#263429;color:var(--lime)}
 .arc-header .arc-actions{margin-left:auto}
 .arc-header .arc-actions summary{background:var(--surface);display:flex;align-items:center;gap:8px;padding:5px 8px;font-size:13px;font-weight:650;color:var(--ink)}
@@ -86,8 +86,8 @@
 .consoles .game .gameIcon{overflow:hidden;background:#293a3e;color:#a6e5e9;font:700 11px ui-monospace,monospace}
 .consoles .game:nth-child(3) .gameIcon{background:#3a334c;color:#ddd0fc}
 .consoles .game:nth-child(4) .gameIcon{background:#433533;color:#ffd9a8}
-.consoles .tools{display:flex;align-items:center;justify-content:space-between}
-.consoles .tools b{font-size:13px}
+.consoles :is(.tools,.console-settings-heading){display:flex;align-items:center;justify-content:space-between}
+.consoles :is(.tools,.console-settings-heading) b{font-size:13px}
 .consoles .mobilePicker{display:none}
 .consoles .offline{font-size:12px;color:var(--muted);font-weight:600}
 .consoles .queueRow,.consoles .actions{flex-wrap:wrap}
@@ -97,8 +97,11 @@
 .consoles .stats small{display:block}
 .consoles .stats div{display:flex;flex-direction:column;justify-content:space-between}
 .consoles .libraryTop{flex-wrap:wrap;margin-bottom:8px}
-.consoles .tools{list-style:none;gap:8px}
-.consoles .tools .gdesc{display:block;font-weight:400}
+.consoles :is(.tools,.console-settings-heading){list-style:none;gap:8px}
+.consoles :is(.tools,.console-settings-heading) .gdesc{display:block;font-weight:400}
+.consoles .settings-chevron{font-size:20px;line-height:1;color:var(--muted)}
+.consoles .console-preferences[open] .settings-chevron{transform:rotate(90deg);color:var(--lime)}
+.consoles .storage-setting{margin-top:16px;padding:16px 0 0;background:none;border:0;border-top:1px solid var(--edge);border-radius:0}
 .consoles details[open]>.tools .b{color:var(--lime)}
 .consoles .rename{margin-top:16px}
 .consoles .rename button{margin-right:8px}
