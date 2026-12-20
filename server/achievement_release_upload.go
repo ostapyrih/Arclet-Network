@@ -41,10 +41,10 @@ func readAchievementBuildHeader(r io.Reader, length int64) (sidecar []byte, rema
 	return sidecar, length, err
 }
 
-func readAchievementBuild(r io.Reader, length int64) (sidecar, build []byte, err error) {
+func readAchievementBuild(r io.Reader, length, packageLimit int64) (sidecar, build []byte, err error) {
 	sidecar, length, err = readAchievementBuildHeader(r, length)
 	if err == nil {
-		build, err = readBuild(r, length, githubFileLimit)
+		build, err = readBuild(r, length, packageLimit)
 	}
 	return
 }
@@ -69,10 +69,6 @@ func validateReleaseDeclaration(raw []byte, game, hash string, version int) ([]b
 }
 
 func recordDeveloperBuild(ctx context.Context, db *sql.DB, uid int64, insert []any, declarations []byte, private ...serviceBuild) error {
-	return recordDeveloperBuildPayload(ctx, db, uid, insert, declarations, nil, private...)
-}
-
-func recordDeveloperBuildPayload(ctx context.Context, db *sql.DB, uid int64, insert []any, declarations []byte, save func(*sql.Tx) error, private ...serviceBuild) error {
 	game, hash := insert[0], insert[1]
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
@@ -94,11 +90,7 @@ func recordDeveloperBuildPayload(ctx context.Context, db *sql.DB, uid int64, ins
 	if err != nil {
 		return err
 	}
-	if save != nil && n == 1 {
-		if err := save(tx); err != nil {
-			return err
-		}
-	}
+
 	if declarations != nil {
 		if n == 1 {
 			_, err = tx.ExecContext(ctx, "INSERT INTO developer_build_achievement_declarations VALUES($1,$2,$3::jsonb)", game, hash, string(declarations))

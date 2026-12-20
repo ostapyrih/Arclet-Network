@@ -13,12 +13,39 @@ import (
 	"net/http"
 	"os"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 )
 
-// GitHub's maximum size for a regular file in the build repository.
+// GitHub Contents' maximum file size, not an Arclet product upload constant.
 const githubFileLimit = 100 << 20
+
+// Independent, memory/parser safety ceiling for a complete native package.
+// A provider can raise its limit to this tested capacity without UI changes.
+const nativeBuildParserMaxBytes = 128 << 20
+
+// Only this capability describes today's upload backend to a caller. File
+// locations remain provider-specific rather than being part of the HTTP API.
+type nativeBuildStorage interface {
+	nativeUploadMaxBytes() int64
+	buildStorageReady() bool
+	putNativeBuild(context.Context, string, string, []byte) error
+	fetchNativeBuild(context.Context, string, string, int64) ([]byte, error)
+}
+
+func effectiveNativeUploadLimit(store nativeBuildStorage) int64 {
+	if store == nil || !store.buildStorageReady() {
+		return 0
+	}
+	return max(0, min(store.nativeUploadMaxBytes(), nativeBuildParserMaxBytes))
+}
+
+func activeNativeBuildStorage() nativeBuildStorage { return privateBuildStore() }
+
+// Read-only compatibility: provenance, not package size, identifies data
+// retained from the retired PostgreSQL upload path. Alias b belongs to builds.
+const legacyBuildArchive = `EXISTS(SELECT FROM developer_large_build_chunks legacy WHERE legacy.project=b.project AND legacy.sha512=b.sha512)`
 
 var githubRepo = regexp.MustCompile(`^[a-zA-Z0-9-]+/[a-zA-Z0-9_.-]+$`)
 
@@ -174,11 +201,17 @@ func inspectNewBuildUploadContext(ctx context.Context, game string, blob []byte)
 	return pkg, err
 }
 
-func developerBuilds(db *sql.DB, slots chan struct{}) http.Handler {
-	return developerBuildsWithStore(db, slots, privateBuildStore())
+func (g githubBuilds) nativeUploadMaxBytes() int64 { return githubFileLimit }
+func (g githubBuilds) buildStorageReady() bool     { return g.client != nil }
+func (g githubBuilds) putNativeBuild(ctx context.Context, game, hash string, blob []byte) error {
+	return g.put(ctx, "/contents/builds/"+game+"/"+hash+".arc", blob)
+}
+func (g githubBuilds) fetchNativeBuild(ctx context.Context, game, hash string, n int64) ([]byte, error) {
+	return g.fetch(ctx, "/contents/builds/"+game+"/"+hash+".arc", n)
 }
 
-func developerBuildsWithStore(db *sql.DB, slots chan struct{}, store githubBuilds) http.Handler {
+func developerBuildsWithStore(db *sql.DB, slots chan struct{}, store nativeBuildStorage) http.Handler {
+	limit := effectiveNativeUploadLimit(store)
 	largeSlot := make(chan struct{}, 1)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var uid int64
@@ -235,29 +268,30 @@ func developerBuildsWithStore(db *sql.DB, slots chan struct{}, store githubBuild
 			return
 		}
 		var size int64
+		var legacy bool
 		if !upload {
 			var owns bool
-			err := db.QueryRowContext(ctx, `SELECT b.bytes,p.owner_id=$3 FROM developer_builds b
- JOIN developer_projects p ON p.game=b.project WHERE b.project=$1 AND b.sha512=$2`, game, hash, uid).Scan(&size, &owns)
+			err = db.QueryRowContext(ctx, `SELECT b.bytes,p.owner_id=$3,`+legacyBuildArchive+` FROM developer_builds b
+ JOIN developer_projects p ON p.game=b.project WHERE b.project=$1 AND b.sha512=$2`, game, hash, uid).Scan(&size, &owns, &legacy)
 			if err != nil {
 				http.Error(w, "unavailable", http.StatusServiceUnavailable)
 				return
 			}
-			if size > githubFileLimit && !owns {
+			if legacy && !owns {
 				http.NotFound(w, r)
 				return
 			}
 		}
-		limit := largeBuildUploadLimit()
-		maybeLarge := upload && limit > githubFileLimit && (r.ContentLength < 0 || r.ContentLength > githubFileLimit)
-		if store.client == nil && !maybeLarge && (upload || size <= githubFileLimit) {
-			http.Error(w, "private GitHub build storage is not configured", http.StatusServiceUnavailable)
+		if !legacy && (!store.buildStorageReady() || upload && limit <= 0) {
+			http.Error(w, "private build storage is not configured", http.StatusServiceUnavailable)
 			return
 		}
+		if upload {
+			w.Header().Set("X-Arclet-Native-Upload-Bytes", strconv.FormatInt(limit, 10))
+		}
 		budget := slots
-		longTransfer := maybeLarge || !upload && size > githubFileLimit
-		if longTransfer {
-			budget = largeSlot // do not block legacy builds behind a slow preview transfer
+		if legacy {
+			budget = largeSlot
 		}
 		select {
 		case budget <- struct{}{}:
@@ -266,19 +300,22 @@ func developerBuildsWithStore(db *sql.DB, slots chan struct{}, store githubBuild
 			http.Error(w, "build storage busy; retry shortly", http.StatusTooManyRequests)
 			return
 		}
-		if longTransfer {
-			var cancel context.CancelFunc
-			ctx, cancel = extendLargeBuildDeadline(w, r)
+		if legacy {
+			ctx, cancel := extendLargeBuildDeadline(w, r)
 			defer cancel()
+			serveLargeBuild(ctx, w, r, db, uid, game, hash, size)
+			return
 		}
 
 		if !upload {
-			if size > githubFileLimit {
-				serveLargeBuild(ctx, w, r, db, uid, game, hash, size)
+			// Use the original bounded package length for existing downloads,
+			// not a new provider's current write capability.
+			if size <= 0 || size > nativeBuildParserMaxBytes {
+				http.Error(w, "build unavailable", http.StatusBadGateway)
 				return
 			}
-			blob, err := store.fetch(ctx, "/contents/builds/"+game+"/"+hash+".arc", githubFileLimit)
-			if err != nil || fmt.Sprintf("%x", sha512.Sum512(blob)) != hash {
+			blob, err := store.fetchNativeBuild(ctx, game, hash, size)
+			if err != nil || int64(len(blob)) != size || fmt.Sprintf("%x", sha512.Sum512(blob)) != hash {
 				http.Error(w, "build unavailable", http.StatusBadGateway)
 				return
 			}
@@ -288,30 +325,14 @@ func developerBuildsWithStore(db *sql.DB, slots chan struct{}, store githubBuild
 			return
 		}
 		var blob, sidecar []byte
-		var stage *os.File
-		if maybeLarge {
-			length := r.ContentLength
-			if achievementUpload {
-				sidecar, length, err = readAchievementBuildHeader(r.Body, length)
-			}
-			if err == nil {
-				var clean func()
-				stage, size, hash, clean, err = stageBuild(r.Body, length, limit)
-				defer clean()
-			}
-			if err == nil {
-				var unmap func()
-				blob, unmap, err = mapStagedBuild(stage, size)
-				defer unmap()
-			}
-		} else if achievementUpload {
-			sidecar, blob, err = readAchievementBuild(r.Body, r.ContentLength)
+		if achievementUpload {
+			sidecar, blob, err = readAchievementBuild(r.Body, r.ContentLength, limit)
 		} else {
-			blob, err = readBuild(r.Body, r.ContentLength, githubFileLimit)
+			blob, err = readBuild(r.Body, r.ContentLength, limit)
 		}
 		var tooLarge *http.MaxBytesError
 		if errors.As(err, &tooLarge) {
-			http.Error(w, fmt.Sprintf("Native .arc uploads accept packages up to %d MiB", limit>>20), http.StatusRequestEntityTooLarge)
+			http.Error(w, fmt.Sprintf("Native .arc uploads accept packages up to %.6g MiB (%d bytes)", float64(limit)/(1<<20), limit), http.StatusRequestEntityTooLarge)
 			return
 		}
 		if err != nil {
@@ -324,15 +345,6 @@ func developerBuildsWithStore(db *sql.DB, slots chan struct{}, store githubBuild
 			return
 		}
 		size = int64(len(blob))
-		large := size > githubFileLimit
-		if large && (!allowedLargeBuild(pkg, size) || pkg.policy != 0) {
-			http.Error(w, "Private large builds require file-backed resources and cannot use Sessions yet", http.StatusUnprocessableEntity)
-			return
-		}
-		if !large && store.client == nil {
-			http.Error(w, "private GitHub build storage is not configured", http.StatusServiceUnavailable)
-			return
-		}
 
 		compatibility, err := json.Marshal(pkg.compatibility)
 		if err != nil {
@@ -344,9 +356,7 @@ func developerBuildsWithStore(db *sql.DB, slots chan struct{}, store githubBuild
 			http.Error(w, "could not encode package inspection", http.StatusInternalServerError)
 			return
 		}
-		if stage == nil {
-			hash = fmt.Sprintf("%x", sha512.Sum512(blob))
-		}
+		hash = fmt.Sprintf("%x", sha512.Sum512(blob))
 		private, err := compileUploadServiceBuilds(game, hash, pkg, blob)
 		if err != nil {
 			http.Error(w, "Invalid multiplayer server module in build", http.StatusUnprocessableEntity)
@@ -361,41 +371,22 @@ func developerBuildsWithStore(db *sql.DB, slots chan struct{}, store githubBuild
 			}
 		}
 		update := []any{game, hash, pkg.version, size, pkg.arches, pkg.policy, string(compatibility), string(inspection), nil, nil, nil}
-		if large {
-			// A browser download only: never issue a permit or a Testers/Store
-			// release for an artifact their transport cannot currently fetch.
-			err = recordDeveloperBuildPayload(ctx, db, uid, update, declarations, func(tx *sql.Tx) error {
-				if err := saveLargeBuild(ctx, tx, uid, game, hash, size, stage); err != nil {
-					return err
-				}
-				return largeBuildAccountStillActive(ctx, tx, r, uid)
-			})
-		} else {
-			testSeed, seedErr := testSigningSeed()
-			if seedErr != nil {
-				http.Error(w, "test signing unavailable", http.StatusServiceUnavailable)
-				return
-			}
-			if err := store.put(ctx, "/contents/builds/"+game+"/"+hash+".arc", blob); err != nil {
-				http.Error(w, "GitHub could not store the build; retry shortly", http.StatusBadGateway)
-				return
-			}
-			permit, signedAt, expiresAt, signErr := issueTestPermit(testSeed, game, hash, time.Now())
-			if signErr != nil {
-				http.Error(w, "test signing unavailable", http.StatusServiceUnavailable)
-				return
-			}
-			update[8], update[9], update[10] = permit, signedAt, expiresAt
-			err = recordDeveloperBuild(ctx, db, uid, update, declarations, private...)
-		}
-		if errors.Is(err, errLargeBuildSession) {
-			http.Error(w, "sign in to Arclet ID", http.StatusUnauthorized)
+		testSeed, seedErr := testSigningSeed()
+		if seedErr != nil {
+			http.Error(w, "test signing unavailable", http.StatusServiceUnavailable)
 			return
 		}
-		if errors.Is(err, errLargeBuildQuota) {
-			http.Error(w, err.Error(), http.StatusInsufficientStorage)
+		if err := store.putNativeBuild(ctx, game, hash, blob); err != nil {
+			http.Error(w, "Could not store the private build; retry shortly", http.StatusBadGateway)
 			return
 		}
+		permit, signedAt, expiresAt, signErr := issueTestPermit(testSeed, game, hash, time.Now())
+		if signErr != nil {
+			http.Error(w, "test signing unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		update[8], update[9], update[10] = permit, signedAt, expiresAt
+		err = recordDeveloperBuild(ctx, db, uid, update, declarations, private...)
 		if errors.Is(err, errAchievementConflict) {
 			http.Error(w, err.Error(), http.StatusConflict)
 			return

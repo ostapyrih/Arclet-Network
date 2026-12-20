@@ -38,6 +38,7 @@ type request struct {
 	Environment                                string `json:"environment,omitempty"` // optional Developer Console view, never an auth realm
 	ServiceBuild                               string `json:"buildSHA512,omitempty"`
 	serviceOp                                  string
+	nativeUploadLimit                          int64
 	Play                                       *playReport
 	Period                                     int
 	Limit                                      int
@@ -443,6 +444,11 @@ func identity(db *sql.DB, matches *hub, cloudRPC ...func(context.Context, reques
 }
 
 func identityWithStoreDispatcher(db *sql.DB, matches *hub, publish storeDispatcher, cloudRPC ...func(context.Context, request) (result, error)) http.Handler {
+	return identityWithBuildStorage(db, matches, publish, activeNativeBuildStorage(), cloudRPC...)
+}
+
+func identityWithBuildStorage(db *sql.DB, matches *hub, publish storeDispatcher, store nativeBuildStorage, cloudRPC ...func(context.Context, request) (result, error)) http.Handler {
+	nativeLimit := effectiveNativeUploadLimit(store)
 	matchHost := os.Getenv("MATCH_HOST")
 	var budget, joins, calls limiter
 	workers := make(chan struct{}, 4)
@@ -554,6 +560,7 @@ func identityWithStoreDispatcher(db *sql.DB, matches *hub, publish storeDispatch
 			return
 		}
 		in.serviceOp = serviceOp
+		in.nativeUploadLimit = nativeLimit
 		in.java = r.URL.Query().Get("java") == "1"
 		in.placement = r.URL.Query().Get("placement") == "1"
 		in.gamePrefs = r.URL.Query().Get("gameprefs") == "1"

@@ -13,6 +13,7 @@ from websockets.sync.client import connect
 
 BASE = os.environ["ARCLET_TEST_URL"]
 DOWNLOAD_HASH = os.environ["ARCLET_TEST_SHA512"]
+LIMIT = os.environ["ARCLET_TEST_LIMIT_MIB"]
 PICKER = "input[type=file][accept='.arc']"
 
 
@@ -77,22 +78,21 @@ with tempfile.TemporaryDirectory(prefix="arclet-build-browser-") as work:
                     value=os.environ["ARCLET_TEST_COOKIE"])])
                 cdp("Browser.setDownloadBehavior", behavior="allow", downloadPath=str(downloads))
                 cdp("Page.navigate", url=BASE + "/developer/games/test-game/?view=builds")
-                wait_until(lambda: text("One .arc package built with the pinned SDK, up to 128 MiB"),
-                           "authenticated owner negotiated 128 MiB cap")
+                wait_until(lambda: text(f"One .arc package built with the pinned SDK, up to {LIMIT} MiB"),
+                           "authenticated owner negotiated provider cap")
                 pick(os.environ["ARCLET_TEST_TOO_LARGE"])
-                wait_until(lambda: text("Choose one .arc file up to 128 MiB."), "oversize local validation")
+                wait_until(lambda: text(f"Choose one .arc file up to {LIMIT} MiB."), "oversize local validation")
                 wait_until(lambda: js(f"!document.querySelector({json.dumps(PICKER)}).disabled"), "picker ready")
                 pick(os.environ["ARCLET_TEST_ARC"])
-                wait_until(lambda: text("Owner-only archive"), "private exact-size browser upload", timeout=120)
                 item = "#build-" + DOWNLOAD_HASH
-                assert js(f"!!document.querySelector({json.dumps(item)})"), "wrong digest in browser build entry"
-                assert not js(f"[...document.querySelectorAll('{item} button')].some(b=>b.textContent.includes('Submit for review'))")
+                wait_until(lambda: js(f"!!document.querySelector({json.dumps(item)})"), "private exact-size browser upload", timeout=120)
+                assert not text("Owner-only archive"), "normal provider upload was misclassified by its size"
                 js(f"document.querySelector('{item} summary').click(); document.querySelector('{item} a[href*=\"/builds/\"]').click()")
                 target_file = downloads / "test-game.arc"
                 wait_until(target_file.exists, "exact browser download", timeout=120)
                 with target_file.open("rb") as f:
                     assert hashlib.file_digest(f, "sha512").hexdigest() == DOWNLOAD_HASH
-                print("ok real browser picked private 128 MiB .arc, rejected 128 MiB + 1, and downloaded exact SHA-512")
+                print(f"ok real browser took provider limit {LIMIT} MiB, rejected +1, and downloaded exact SHA-512")
         finally:
             proc.terminate()
             try:

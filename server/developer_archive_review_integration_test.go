@@ -32,7 +32,7 @@ func TestArchiveStoreFromOwnerToSignedV2Publication(t *testing.T) {
 	ctx := t.Context()
 	const game = "test-game"
 	const commit = "dddddddddddddddddddddddddddddddddddddddd"
-	for k, v := range map[string]string{"ARCLET_ENV": "production", "ARCLET_PRIVATE_LARGE_BUILDS": "1", "ARCLET_STORE_LARGE_PUBLISH": "0",
+	for k, v := range map[string]string{"ARCLET_ENV": "production", "ARCLET_STORE_LARGE_PUBLISH": "0",
 		"ARCLET_STORE_SOURCE_FETCH": "1", "ARCLET_STORE_SOURCE_REPOSITORY_ID": sourceFixtureRepo, "ARCLET_STORE_SOURCE_WORKFLOW_SHA": "",
 		"ARCLET_STORE_SOURCE_REUSABLE_SHA": commit, "ARCLET_STORE_V2_RECONCILE": "1", "DEVELOPER_STORE_TOKEN": "fixture"} {
 		t.Setenv(k, v)
@@ -62,11 +62,7 @@ func TestArchiveStoreFromOwnerToSignedV2Publication(t *testing.T) {
 	dir := t.TempDir()
 	filename := filepath.Join(dir, "archive.arc")
 	wantHash := largeARCFixture(t, filename, largeBuildLimit)
-	sourceFile, err := os.Open(filename)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer sourceFile.Close()
+	seedHistoricalArchive(t, db, game, filename, wantHash)
 
 	var dispatches atomic.Int32
 	runID, _ := parseStoreSourceID(sourceFixtureRun)
@@ -161,10 +157,7 @@ func TestArchiveStoreFromOwnerToSignedV2Publication(t *testing.T) {
 		}
 		return expect(send("POST", "/api/v1/id/developer", cookie, "", "application/json", bytes.NewReader(raw), int64(len(raw))), status)
 	}
-	upload := expect(send("POST", "/api/v1/developer/builds/"+game, ownerCookie, "", "application/octet-stream", sourceFile, largeBuildLimit), 200)
-	if !bytes.Contains(upload, []byte(wantHash)) {
-		t.Fatal("archive upload returned wrong source SHA")
-	}
+
 	submit := map[string]any{"action": "submit", "game": game, "code": wantHash}
 	browserOn := os.Getenv("ARCLET_ARCHIVE_RELEASE_BROWSER") == "1" && os.Getenv("CHROMIUM") != ""
 	browse := func(mode, cookie string) {
@@ -306,5 +299,5 @@ func TestArchiveStoreFromOwnerToSignedV2Publication(t *testing.T) {
 		t.Fatal(err)
 	}
 	status("published")
-	t.Log("owner upload and submit -> authorized reviewer -> stub dispatch carrying only database size -> immutable reusable OIDC -> real 128 MiB final digest -> verified v2 published")
+	t.Log("retained legacy archive and owner submit -> authorized reviewer -> stub dispatch carrying only database size -> immutable reusable OIDC -> real 128 MiB final digest -> verified v2 published")
 }
