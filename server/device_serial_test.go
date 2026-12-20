@@ -116,6 +116,29 @@ func TestPrivateDeviceSerial(t *testing.T) {
 		}
 	}
 
+	// The exact emulator target can only mark a linked console via its owner.
+	checkEmulator := func(token string, want bool) {
+		t.Helper()
+		out := call("devices", request{Token: token})
+		var devices []struct {
+			Emulator *bool `json:"emulator"`
+		}
+		if err := json.Unmarshal(out.Devices, &devices); err != nil || len(devices) != 1 {
+			t.Fatalf("bad device list (%v): %s", err, out.Devices)
+		}
+		got := devices[0].Emulator
+		if (want && (got == nil || !*got)) || (!want && got != nil) {
+			t.Fatalf("unexpected emulator metadata: %s", out.Devices)
+		}
+	}
+	checkEmulator(webOwner, false)
+	call("sync", request{Device: installation, Token: guestToken, Slot: 1, Board: "studio-s3", Games: map[string]int64{}})
+	call("sync", request{Device: installation, Token: ownerToken, Slot: 0, Board: "kodeck", Games: map[string]int64{}})
+	checkEmulator(webOwner, false)
+	call("sync", request{Device: installation, Token: ownerToken, Slot: 0, Board: "studio-s3", Games: map[string]int64{}})
+	checkEmulator(webOwner, true)
+	checkEmulator(webGuest, true)
+
 	t.Setenv("ARCLET_DEVICE_SERIAL_KEY", "")
 	if sync(installation, ownerToken, 0, "home", serialTestMAC).NeedsFactorySerial {
 		t.Fatal("disabled deployment requested a factory MAC")
