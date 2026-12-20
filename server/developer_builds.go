@@ -179,6 +179,7 @@ func developerBuilds(db *sql.DB, slots chan struct{}) http.Handler {
 }
 
 func developerBuildsWithStore(db *sql.DB, slots chan struct{}, store githubBuilds) http.Handler {
+	largeSlot := make(chan struct{}, 1)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var uid int64
 		if r.Method == http.MethodPost && r.Header.Get("Authorization") != "" {
@@ -233,18 +234,49 @@ func developerBuildsWithStore(db *sql.DB, slots chan struct{}, store githubBuild
 			http.NotFound(w, r)
 			return
 		}
-		if store.client == nil {
+		var size int64
+		if !upload {
+			var owns bool
+			err := db.QueryRowContext(ctx, `SELECT b.bytes,p.owner_id=$3 FROM developer_builds b
+ JOIN developer_projects p ON p.game=b.project WHERE b.project=$1 AND b.sha512=$2`, game, hash, uid).Scan(&size, &owns)
+			if err != nil {
+				http.Error(w, "unavailable", http.StatusServiceUnavailable)
+				return
+			}
+			if size > githubFileLimit && !owns {
+				http.NotFound(w, r)
+				return
+			}
+		}
+		limit := largeBuildUploadLimit()
+		maybeLarge := upload && limit > githubFileLimit && (r.ContentLength < 0 || r.ContentLength > githubFileLimit)
+		if store.client == nil && !maybeLarge && (upload || size <= githubFileLimit) {
 			http.Error(w, "private GitHub build storage is not configured", http.StatusServiceUnavailable)
 			return
 		}
+		budget := slots
+		longTransfer := maybeLarge || !upload && size > githubFileLimit
+		if longTransfer {
+			budget = largeSlot // do not block legacy builds behind a slow preview transfer
+		}
 		select {
-		case slots <- struct{}{}:
-			defer func() { <-slots }()
+		case budget <- struct{}{}:
+			defer func() { <-budget }()
 		default:
 			http.Error(w, "build storage busy; retry shortly", http.StatusTooManyRequests)
 			return
 		}
+		if longTransfer {
+			var cancel context.CancelFunc
+			ctx, cancel = extendLargeBuildDeadline(w, r)
+			defer cancel()
+		}
+
 		if !upload {
+			if size > githubFileLimit {
+				serveLargeBuild(ctx, w, r, db, uid, game, hash, size)
+				return
+			}
 			blob, err := store.fetch(ctx, "/contents/builds/"+game+"/"+hash+".arc", githubFileLimit)
 			if err != nil || fmt.Sprintf("%x", sha512.Sum512(blob)) != hash {
 				http.Error(w, "build unavailable", http.StatusBadGateway)
@@ -256,14 +288,30 @@ func developerBuildsWithStore(db *sql.DB, slots chan struct{}, store githubBuild
 			return
 		}
 		var blob, sidecar []byte
-		if achievementUpload {
+		var stage *os.File
+		if maybeLarge {
+			length := r.ContentLength
+			if achievementUpload {
+				sidecar, length, err = readAchievementBuildHeader(r.Body, length)
+			}
+			if err == nil {
+				var clean func()
+				stage, size, hash, clean, err = stageBuild(r.Body, length, limit)
+				defer clean()
+			}
+			if err == nil {
+				var unmap func()
+				blob, unmap, err = mapStagedBuild(stage, size)
+				defer unmap()
+			}
+		} else if achievementUpload {
 			sidecar, blob, err = readAchievementBuild(r.Body, r.ContentLength)
 		} else {
 			blob, err = readBuild(r.Body, r.ContentLength, githubFileLimit)
 		}
 		var tooLarge *http.MaxBytesError
 		if errors.As(err, &tooLarge) {
-			http.Error(w, "GitHub accepts files up to 100 MiB", http.StatusRequestEntityTooLarge)
+			http.Error(w, fmt.Sprintf("Native .arc uploads accept packages up to %d MiB", limit>>20), http.StatusRequestEntityTooLarge)
 			return
 		}
 		if err != nil {
@@ -275,6 +323,17 @@ func developerBuildsWithStore(db *sql.DB, slots chan struct{}, store githubBuild
 			http.Error(w, err.Error(), http.StatusUnprocessableEntity)
 			return
 		}
+		size = int64(len(blob))
+		large := size > githubFileLimit
+		if large && (!allowedLargeBuild(pkg, size) || pkg.policy != 0) {
+			http.Error(w, "Private large builds require file-backed resources and cannot use Sessions yet", http.StatusUnprocessableEntity)
+			return
+		}
+		if !large && store.client == nil {
+			http.Error(w, "private GitHub build storage is not configured", http.StatusServiceUnavailable)
+			return
+		}
+
 		compatibility, err := json.Marshal(pkg.compatibility)
 		if err != nil {
 			http.Error(w, "could not encode build compatibility", http.StatusInternalServerError)
@@ -285,7 +344,9 @@ func developerBuildsWithStore(db *sql.DB, slots chan struct{}, store githubBuild
 			http.Error(w, "could not encode package inspection", http.StatusInternalServerError)
 			return
 		}
-		hash = fmt.Sprintf("%x", sha512.Sum512(blob))
+		if stage == nil {
+			hash = fmt.Sprintf("%x", sha512.Sum512(blob))
+		}
 		private, err := compileUploadServiceBuilds(game, hash, pkg, blob)
 		if err != nil {
 			http.Error(w, "Invalid multiplayer server module in build", http.StatusUnprocessableEntity)
@@ -299,21 +360,42 @@ func developerBuildsWithStore(db *sql.DB, slots chan struct{}, store githubBuild
 				return
 			}
 		}
-		testSeed, err := testSigningSeed()
-		if err != nil {
-			http.Error(w, "test signing unavailable", http.StatusServiceUnavailable)
+		update := []any{game, hash, pkg.version, size, pkg.arches, pkg.policy, string(compatibility), string(inspection), nil, nil, nil}
+		if large {
+			// A browser download only: never issue a permit or a Testers/Store
+			// release for an artifact their transport cannot currently fetch.
+			err = recordDeveloperBuildPayload(ctx, db, uid, update, declarations, func(tx *sql.Tx) error {
+				if err := saveLargeBuild(ctx, tx, uid, game, hash, size, stage); err != nil {
+					return err
+				}
+				return largeBuildAccountStillActive(ctx, tx, r, uid)
+			})
+		} else {
+			testSeed, seedErr := testSigningSeed()
+			if seedErr != nil {
+				http.Error(w, "test signing unavailable", http.StatusServiceUnavailable)
+				return
+			}
+			if err := store.put(ctx, "/contents/builds/"+game+"/"+hash+".arc", blob); err != nil {
+				http.Error(w, "GitHub could not store the build; retry shortly", http.StatusBadGateway)
+				return
+			}
+			permit, signedAt, expiresAt, signErr := issueTestPermit(testSeed, game, hash, time.Now())
+			if signErr != nil {
+				http.Error(w, "test signing unavailable", http.StatusServiceUnavailable)
+				return
+			}
+			update[8], update[9], update[10] = permit, signedAt, expiresAt
+			err = recordDeveloperBuild(ctx, db, uid, update, declarations, private...)
+		}
+		if errors.Is(err, errLargeBuildSession) {
+			http.Error(w, "sign in to Arclet ID", http.StatusUnauthorized)
 			return
 		}
-		if err := store.put(ctx, "/contents/builds/"+game+"/"+hash+".arc", blob); err != nil {
-			http.Error(w, "GitHub could not store the build; retry shortly", http.StatusBadGateway)
+		if errors.Is(err, errLargeBuildQuota) {
+			http.Error(w, err.Error(), http.StatusInsufficientStorage)
 			return
 		}
-		permit, signedAt, expiresAt, err := issueTestPermit(testSeed, game, hash, time.Now())
-		if err != nil {
-			http.Error(w, "test signing unavailable", http.StatusServiceUnavailable)
-			return
-		}
-		err = recordDeveloperBuild(ctx, db, uid, []any{game, hash, pkg.version, len(blob), pkg.arches, pkg.policy, string(compatibility), string(inspection), permit, signedAt, expiresAt}, declarations, private...)
 		if errors.Is(err, errAchievementConflict) {
 			http.Error(w, err.Error(), http.StatusConflict)
 			return

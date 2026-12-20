@@ -20,6 +20,11 @@ const docs={
 }
 let reads=[],edits={}
 global.fetch=async (url,options)=>{
+ if(url==='/api/v1/store/native-v2/index.json'){
+  assert.equal(options.credentials,'omit')
+  assert.equal(options.redirect,'error')
+  return new Response(null,{status:204})
+ }
  assert.ok(url.startsWith(root))
  assert.equal(options.credentials,'omit')
  assert.equal(options.redirect,'error')

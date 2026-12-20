@@ -1,0 +1,142 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"strings"
+	"sync/atomic"
+	"testing"
+)
+
+func TestNativeV2ReconcilesOnlyExactApprovedDispatch(t *testing.T) {
+	if os.Getenv("ARCLET_ISOLATED_NATIVE_V2") != "1" {
+		t.Skip("requires temporary loopback PostgreSQL")
+	}
+	db := isolatedLoopbackBuildDB(t)
+	ctx := context.Background()
+	var owner, reviewer, review int64
+	for nick, dest := range map[string]*int64{"V2FixtureOwner": &owner, "V2FixtureReviewer": &reviewer} {
+		if err := db.QueryRow("INSERT INTO accounts(nick,salt,password_hash,recovery_hash) VALUES($1,'','','') RETURNING id", nick).Scan(dest); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if _, err := db.Exec(q, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec("INSERT INTO developer_reviewers(account_id) VALUES($1)", reviewer)
+	exec("INSERT INTO developer_projects(game,owner_id,title) VALUES($1,$2,'Big Native Game')", nativeFixtureID, owner)
+	exec("INSERT INTO developer_builds(project,sha512,version,bytes,architectures) VALUES($1,$2,520,$3,'ESP32-S3')", nativeFixtureID, nativeFixtureSource, nativeV2MaxBytes)
+	if err := db.QueryRow(`INSERT INTO developer_submissions(project,sha512,title,description,title_en,description_en,assets,
+ status,reviewer_id,dispatch_at,workflow_run) VALUES($1,$2,'Big Native Game','','','','{}','approved',$3,now(),123)
+ RETURNING id`, nativeFixtureID, nativeFixtureSource, reviewer).Scan(&review); err != nil {
+		t.Fatal(err)
+	}
+	fixture := newNativeV2Fixture(t, review, 0)
+	detail := "v2/" + nativeFixtureRevision + "/games/" + nativeFixtureID + ".json"
+	status := func(id int64, want string) {
+		t.Helper()
+		var value string
+		if err := db.QueryRow("SELECT status FROM developer_submissions WHERE id=$1", id).Scan(&value); err != nil || value != want {
+			t.Fatalf("status %d got %q want %q (%v)", id, value, want, err)
+		}
+	}
+	reconcile := func(f nativeV2Fixture) {
+		t.Helper()
+		if err := syncDeveloperReleases(ctx, db, f.root, f.get, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Signature or revision mismatch must never mutate review state or select v1.
+	corrupt := func(ctx context.Context, p string, limit int) ([]byte, error) {
+		if !strings.HasPrefix(p, "v2/") {
+			t.Error("v2 downgrade after failure")
+		}
+		if p == detail+".sig" {
+			return make([]byte, 200), nil
+		}
+		return fixture.get(ctx, p, limit)
+	}
+	if err := syncDeveloperReleases(ctx, db, fixture.root, corrupt, true); err == nil {
+		t.Fatal("corrupt detail accepted")
+	}
+	status(review, "approved")
+	// The served archive hash is not the uploaded source hash. A catalog
+	// correctly signed with the wrong source must not mark this review.
+	raw := fixture.objects[detail]
+	fixture.objects[detail] = []byte(strings.Replace(string(raw), nativeFixtureSource, nativeFixtureServed, 1))
+	reconcile(fixture)
+	status(review, "approved")
+	fixture.objects[detail] = raw
+	exec("UPDATE developer_builds SET version=521 WHERE project=$1", nativeFixtureID)
+	reconcile(fixture)
+	status(review, "approved")
+	exec("UPDATE developer_builds SET version=520 WHERE project=$1", nativeFixtureID)
+	exec("UPDATE developer_submissions SET workflow_failed=true WHERE id=$1", review)
+	reconcile(fixture)
+	status(review, "approved")
+	exec("UPDATE developer_submissions SET workflow_failed=false,workflow_run=NULL WHERE id=$1", review)
+	reconcile(fixture)
+	status(review, "approved")
+	exec("UPDATE developer_submissions SET workflow_run=123 WHERE id=$1", review)
+	reconcile(fixture)
+	status(review, "published")
+	var listing int64
+	if err := db.QueryRow(`INSERT INTO developer_submissions(project,listing_only,title,description,title_en,description_en,assets,
+ status,reviewer_id,dispatch_at,workflow_run) VALUES($1,true,'Big Native Game','','','','{}','approved',$2,now(),124)
+ RETURNING id`, nativeFixtureID, reviewer).Scan(&listing); err != nil {
+		t.Fatal(err)
+	}
+	reconcile(newNativeV2Fixture(t, review, listing))
+	status(listing, "published")
+	t.Log("verified v2 marks only matched live build and listing approvals; bad signatures, source hash, version and dispatch do not mutate")
+}
+
+func TestNativeV2BrowsingThroughStore(t *testing.T) {
+	chromium := os.Getenv("CHROMIUM")
+	if chromium == "" || os.Getenv("ARCLET_NATIVE_V2_BROWSER") != "1" {
+		t.Skip("requires compiled web bundle and Chromium")
+	}
+	fixture := newNativeV2Fixture(t, 0, 0)
+	var badIndex, badDetail atomic.Bool
+	var enqueued atomic.Int32
+	reader := nativeV2Reader{root: fixture.root, get: func(ctx context.Context, key string, limit int) ([]byte, error) {
+		if (badIndex.Load() && key == nativeV2IndexPath+".sig") ||
+			(badDetail.Load() && strings.Contains(key, "/games/") && strings.HasSuffix(key, ".sig")) {
+			return make([]byte, 200), nil
+		}
+		return fixture.get(ctx, key, limit)
+	}}
+	mux := http.NewServeMux()
+	mux.Handle("GET "+nativeV2Route+"{document...}", nativeV2HTTP(reader, true))
+	mux.HandleFunc("GET /store/", func(w http.ResponseWriter, r *http.Request) { http.ServeFile(w, r, "../web/index.html") })
+	mux.Handle("GET /id/", http.StripPrefix("/id/", http.FileServer(http.Dir("../web/dist"))))
+	mux.HandleFunc("POST /api/v1/id/me", func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, `{"nick":"FixtureUser"}`) })
+	mux.HandleFunc("POST /api/v1/id/devices", func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `{"devices":[{"number":1,"name":"Fixture Console","owner":true,"online":true,"firmware":"0.2.7","canPlace":true,"games":{},"queue":[],"storage":{"sd":{"state":"mounted","total":1073741824,"free":1073741824}}}]}`)
+	})
+	mux.HandleFunc("POST /api/v1/id/enqueue", func(w http.ResponseWriter, r *http.Request) { enqueued.Add(1); fmt.Fprint(w, "{}") })
+	mux.HandleFunc("POST /test/change", func(w http.ResponseWriter, r *http.Request) {
+		badIndex.Store(r.URL.Query().Get("index") == "bad")
+		badDetail.Store(r.URL.Query().Get("detail") == "bad")
+		w.WriteHeader(204)
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	browser := exec.Command("python3", "../tests/store_native_v2_browser.py")
+	browser.Env = append(os.Environ(), "ARCLET_TEST_V2_URL="+srv.URL)
+	if b, err := browser.CombinedOutput(); err != nil {
+		t.Fatalf("real Store page fixture: %v\n%s", err, b)
+	} else {
+		t.Log(string(b))
+	}
+	if n := enqueued.Load(); n != 0 {
+		t.Fatalf("read-only preview sent %d install jobs", n)
+	}
+}

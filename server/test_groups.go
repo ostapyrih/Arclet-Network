@@ -120,8 +120,8 @@ func editTestGroup(ctx context.Context, tx *sql.Tx, uid int64, in request, out *
 		}
 		var shared bool
 		err := tx.QueryRowContext(ctx, `UPDATE developer_builds b SET test_shared=true
- WHERE b.project=$1 AND b.sha512=$2 AND NOT (`+storeReleasedBuild+`) AND (`+testPermitLive+`)
- RETURNING test_shared`, in.Game, in.Code).Scan(&shared)
+ WHERE b.project=$1 AND b.sha512=$2 AND b.bytes<=$3 AND NOT (`+storeReleasedBuild+`) AND (`+testPermitLive+`)
+ RETURNING test_shared`, in.Game, in.Code, githubFileLimit).Scan(&shared)
 		if err == sql.ErrNoRows {
 			return errTestBuildSigning
 		}

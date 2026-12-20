@@ -1,6 +1,6 @@
 import {useEffect,useState,useSyncExternalStore} from 'react'
 import type {CatalogGame} from './store-catalog-data'
-import {readStoreCatalog,readStoreGame,type CatalogEdition} from './store-catalog-read'
+import {readStoreCatalog,readStoreGame,NativeCatalogUnavailable,type CatalogEdition,type CatalogProtocol} from './store-catalog-read'
 
 export {parseCatalog,type CatalogGame} from './store-catalog-data'
 
@@ -22,9 +22,9 @@ export function refreshStoreCatalog(force=true){
    const edition=await readStoreCatalog()
    freshUntil=Date.now()+30_000
    publish({...edition,status:'ready'})
-  }catch{
+  }catch(error){
    freshUntil=0
-   publish({...snapshot,status:'error'})
+   publish(error instanceof NativeCatalogUnavailable?{status:'error'}:{...snapshot,status:'error'})
   }finally{pending=undefined}
  })
  return pending
@@ -46,19 +46,19 @@ export function useStoreCatalog(enabled=true,revision=0){
 
 // The list, developer console and profile need only summaries. Fetch the
 // complete listing for the game being shown, never one request per card.
-export function useStoreGame(revision:string|undefined,summary:CatalogGame|undefined){
+export function useStoreGame(revision:string|undefined,summary:CatalogGame|undefined,protocol:CatalogProtocol=1){
  const [attempt,retry]=useState(0)
- const [result,set]=useState<{revision:string;summary:CatalogGame;attempt:number;game?:CatalogGame}>()
+ const [result,set]=useState<{revision:string;summary:CatalogGame;attempt:number;protocol:CatalogProtocol;game?:CatalogGame}>()
  useEffect(()=>{
   if(!revision||!summary)return
   const controller=new AbortController()
-  readStoreGame(revision,summary,controller.signal).then(game=>{
-   if(!controller.signal.aborted)set({revision,summary,attempt,game})
+  readStoreGame(revision,summary,controller.signal,protocol).then(game=>{
+   if(!controller.signal.aborted)set({revision,summary,attempt,protocol,game})
   }).catch(()=>{
-   if(!controller.signal.aborted)set({revision,summary,attempt})
+   if(!controller.signal.aborted)set({revision,summary,attempt,protocol})
   })
   return ()=>controller.abort()
- },[revision,summary,attempt])
- const selected=result?.revision===revision&&result?.summary===summary&&result?.attempt===attempt?result:undefined
+ },[revision,summary,attempt,protocol])
+ const selected=result?.revision===revision&&result?.summary===summary&&result?.attempt===attempt&&result?.protocol===protocol?result:undefined
  return {game:selected?.game,failed:!!selected&&!selected.game,retry:()=>retry(n=>n+1)}
 }

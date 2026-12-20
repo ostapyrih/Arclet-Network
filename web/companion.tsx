@@ -40,7 +40,11 @@ function installOperation(d:Device,g:Game){
  if(!(g.id in d.games))return 'install'
  if(hasGameUpdate(d.games[g.id],g.versionCode))return 'update'
 }
-function ProductDetails({game:g}:{game:Game}){
+function downloadSize(g:Game,modern=false){
+ const mib=1024*1024
+ return modern&&g.size>=mib?`${+(g.size/mib).toFixed(2)} MiB`:size(g.size)
+}
+function ProductDetails({game:g,modern=false}:{game:Game;modern?:boolean}){
  const screenshots=g.screenshots
  const facts=[
   [t('Author','Автор'),g.author],
@@ -48,7 +52,7 @@ function ProductDetails({game:g}:{game:Game}){
   [t('Genre','Жанр'),category(g)],
   [t('Version','Версія'),g.version],
   [t('System version','Версія системи'),g.systemVersion?systemVersionLabel(g.systemVersion):undefined],
-  [t('Download size','Розмір файлу'),size(g.size)],
+  [t('Download size','Розмір файлу'),downloadSize(g,modern)],
   [t('Game ID','ID гри'),g.id],
   ...(g.compatibility?capabilityFacts(g.compatibility):[[t('Capabilities','Можливості'),capabilities(g)]]),
   [t('License','Ліцензія'),g.license],
@@ -116,7 +120,8 @@ export function Companion({nick,shop,link}:CompanionProps){
  const detailID=storeFragmentID(hash)
  const summary=detailID?catalog.games?.get(detailID):undefined
  const featured=games.find(g=>g.genre==='rpg')??games[0]
- const complete=useStoreGame(catalog.revision,shop?(summary??(!query&&!genre?featured:undefined)):undefined)
+ const readOnlyCatalog=catalog.protocol===2
+ const complete=useStoreGame(catalog.revision,shop?(summary??(!query&&!genre?featured:undefined)):undefined,catalog.protocol)
  if(!shop)return <Consoles nick={nick} devices={devices} selected={d} busy={busy} link={link}
   onUnlinked={number=>{
    ++serial.current
@@ -131,7 +136,7 @@ export function Companion({nick,shop,link}:CompanionProps){
    [g.name.uk,g.name.en,g.author,g.publisher,g.id].join(' ').toLowerCase().includes(query.trim().toLowerCase()))
  async function queueInstall(g:Game,destination:Device,choice=targets[destination.number]??''){
   const operation=installOperation(destination,g)
-  if(busy||!operation||hasJob(destination,g.id))return
+  if(readOnlyCatalog||!catalog.games||busy||!operation||hasJob(destination,g.id))return
   const placement=operation==='install'?resolveTarget(destination,choice):undefined
   const unsupported=targetSupportError(destination,placement)
   if(operation==='install'&&(unsupported||(requiresTarget(destination)&&!placement)))return
@@ -150,6 +155,7 @@ export function Companion({nick,shop,link}:CompanionProps){
   }
  }
  async function startInstall(g:Game,trigger:HTMLButtonElement){
+  if(readOnlyCatalog||!catalog.games)return
   installOpener.current=trigger
   setFeedback(undefined);setTargets({})
   if(devices&&devices.length>1){
@@ -170,6 +176,7 @@ export function Companion({nick,shop,link}:CompanionProps){
   }
  }
  function install(g:Game){
+  if(readOnlyCatalog)return <small>{t('Catalog preview only. Installation is not available here.','Це попередній перегляд каталогу. Встановлення тут недоступне.')}</small>
   if(!nick)return <a className="cta" href={storeInstallSignInPath(g.id)}>{t('Sign in to install','Увійти, щоб встановити')}</a>
   if(devices?.length===0)return <a className="cta" href="/id/">{t('Link a console','Прив’язати консоль')}</a>
   const choices=devices?.filter(device=>installOperation(device,g))
@@ -201,7 +208,7 @@ export function Companion({nick,shop,link}:CompanionProps){
   </div>
  }
  return <div className="shop">
-   <ModalFrame open={!!target} opener={installOpener.current} className="install-dialog" labelledBy="install-title" onDismiss={()=>setTarget(undefined)}>
+   <ModalFrame open={!!target&&!readOnlyCatalog&&!!catalog.games} opener={installOpener.current} className="install-dialog" labelledBy="install-title" onDismiss={()=>setTarget(undefined)}>
     {close=>target&&<>
      <h2 id="install-title">{t('Choose a console','Виберіть консоль')}</h2>
      <p>{localized(target.name)}</p>
@@ -225,7 +232,7 @@ export function Companion({nick,shop,link}:CompanionProps){
    </ModalFrame>
   {!catalog.games&&catalog.status==='loading'?<p>{t('Loading the catalog…','Завантажуємо каталог…')}</p>:!catalog.games&&catalog.status==='error'?<p role="alert">{t('The catalog is unavailable.','Каталог недоступний.')} <button type="button" className="link" onClick={()=>void refreshStoreCatalog()}>{t('Try again','Спробувати знову')}</button></p>:
    summary?<><a className="back" href="#">← {t('All games','Усі ігри')}</a>
-    {complete.game?<>{banner(complete.game,true)}<ProductDetails game={complete.game}/></>:
+    {complete.game?<>{banner(complete.game,true)}<ProductDetails game={complete.game} modern={readOnlyCatalog}/></>:
      complete.failed?<p role="alert">{t('Could not load this listing.','Не вдалося завантажити сторінку гри.')} <button type="button" className="link" onClick={()=>{void refreshStoreCatalog();complete.retry()}}>{t('Try again','Спробувати знову')}</button></p>:
      <p role="status">{t('Loading the game…','Завантажуємо сторінку гри…')}</p>}</>:
    <>
@@ -244,7 +251,7 @@ export function Companion({nick,shop,link}:CompanionProps){
         {gameCover(g)}
        <h3>{localized(g.name)}</h3>
       </a>
-      <p>{category(g)} · {size(g.size)}</p>
+      <p>{category(g)} · {downloadSize(g,readOnlyCatalog)}</p>
       {install(g)}
      </article>)}</div>
    </>}

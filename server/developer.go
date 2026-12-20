@@ -172,7 +172,8 @@ func developerProject(ctx context.Context, tx *sql.Tx, uid int64, in request, ou
 		 'listing_has_changes',owner_id=$2 AND (`+listingHasChanges+`),
 		 'listing_changes',CASE WHEN owner_id=$2 AND (baseline.id IS NOT NULL OR $3::integer>0) THEN diff.changes END,'legacy_version',$3::integer,
 		 'cover_removed',owner_id=$2 AND 'cover'=ANY(p.listing_removed_assets) AND NOT (p.assets ? 'cover'),
-		 'listing_revision',p.services_revision,'icon_removed',owner_id=$2 AND 'icon'=ANY(p.listing_removed_assets),
+		 'listing_revision',p.services_revision,'native_upload_bytes',CASE WHEN p.owner_id=$2 THEN $6::integer ELSE 0 END,
+		 'archive_store_review',p.owner_id=$2 AND $7::boolean,'icon_removed',owner_id=$2 AND 'icon'=ANY(p.listing_removed_assets),
 		 'test_group',CASE WHEN owner_id=$2 THEN `+testerGroupView+` END,
 		 'testers',CASE WHEN owner_id=$2 THEN COALESCE((SELECT json_agg(a.nick ORDER BY a.nick)
 		   FROM developer_testers t JOIN accounts a ON a.id=t.account_id WHERE t.project=p.game),'[]') ELSE '[]' END,
@@ -189,7 +190,7 @@ func developerProject(ctx context.Context, tx *sql.Tx, uid int64, in request, ou
 		    WHERE s.project=$1) s),'[]') ELSE '[]' END)
 		 FROM developer_projects p `+listingBaselineJoin+` CROSS JOIN (SELECT $4::jsonb AS legacy) initial `+listingDiffJoin+`
 		 WHERE game=$1 AND (owner_id=$2 OR
-		   EXISTS(SELECT FROM developer_testers WHERE project=p.game AND account_id=$2))`, in.Game, uid, legacyVersion(in.Game), legacyListingBaseline(in.Game), testGroupLimit).Scan(&data)
+		   EXISTS(SELECT FROM developer_testers WHERE project=p.game AND account_id=$2))`, in.Game, uid, legacyVersion(in.Game), legacyListingBaseline(in.Game), testGroupLimit, largeBuildUploadLimit(), storeLargePublishingReady()).Scan(&data)
 	case "create":
 		if legacyGame(in.Game) || in.Game == "pixel-yard" {
 			return errConflict
@@ -305,16 +306,22 @@ func developerProject(ctx context.Context, tx *sql.Tx, uid int64, in request, ou
 		if err := tx.QueryRowContext(ctx, `SELECT true FROM developer_projects WHERE game=$1 AND owner_id=$2 FOR UPDATE`, in.Game, uid).Scan(&owned); err != nil {
 			return err
 		}
+		archive, archiveErr := archiveReviewBuild(ctx, tx, in.Game, in.Code)
+		if archiveErr != nil {
+			return archiveErr
+		}
+		sourceBytes, finalBytes := archive.parameters()
 		var id int64
-		err = tx.QueryRowContext(ctx, `INSERT INTO developer_submissions(project,sha512,title,description,title_en,description_en,assets,genre)
-		 SELECT p.game,b.sha512,p.title,p.description,p.title_en,p.description_en,p.assets,p.genre
+		err = tx.QueryRowContext(ctx, `INSERT INTO developer_submissions(project,sha512,title,description,title_en,description_en,assets,genre,archive_source_bytes,archive_final_bytes)
+		 SELECT p.game,b.sha512,p.title,p.description,p.title_en,p.description_en,p.assets,p.genre,$6::bigint,$7::bigint
 		  FROM developer_projects p JOIN developer_builds b ON b.project=p.game
 		 WHERE p.game=$1 AND p.owner_id=$2 AND b.sha512=$3 AND b.version>$4 AND p.genre IS NOT NULL
+		  AND (b.bytes<=$5 AND $6::bigint IS NULL OR b.bytes=$6::bigint)
 		  AND (SELECT count(DISTINCT value) FROM jsonb_each_text(p.assets)
 		       WHERE key ~ '^screen[1-6]$')>=2 AND NOT EXISTS(
 		  SELECT FROM developer_submissions s JOIN developer_builds old ON old.project=s.project AND old.sha512=s.sha512
 		  WHERE s.project=p.game AND s.status='published' AND old.version>=b.version) RETURNING id`,
-			in.Game, uid, in.Code, legacyVersion(in.Game)).Scan(&id)
+			in.Game, uid, in.Code, legacyVersion(in.Game), githubFileLimit, sourceBytes, finalBytes).Scan(&id)
 		if err == sql.ErrNoRows {
 			return errConflict
 		}
@@ -374,6 +381,11 @@ func developerProject(ctx context.Context, tx *sql.Tx, uid int64, in request, ou
 		 WHERE s.id=$1 AND NOT s.listing_only AND s.status IN ('review','approved')`, in.Job); err != nil {
 			return err
 		}
+		archive, archiveErr := archiveReviewForApproval(ctx, tx, in.Job)
+		if archiveErr != nil {
+			return archiveErr
+		}
+		out.storeArchiveBytes = archive.source
 		if err := checkAchievementReview(ctx, tx, in.Job); err != nil {
 			return err
 		}
@@ -384,8 +396,8 @@ func developerProject(ctx context.Context, tx *sql.Tx, uid int64, in request, ou
 		 RETURNING json_strip_nulls(json_build_object('id',id,'game',project,'sha512',sha512,'title',title,'description',description,'genre',genre,
 		  'title_en',title_en,'description_en',description_en,'assets',assets,
 		  'compatibility',(SELECT b.compatibility FROM developer_builds b WHERE b.project=developer_submissions.project AND b.sha512=developer_submissions.sha512),'publisher',
-		  (SELECT a.nick FROM developer_projects p JOIN accounts a ON a.id=p.owner_id WHERE p.game=developer_submissions.project)))`,
-			in.Job, uid).Scan(&data)
+		  (SELECT a.nick FROM developer_projects p JOIN accounts a ON a.id=p.owner_id WHERE p.game=developer_submissions.project))),dispatch_at`,
+			in.Job, uid).Scan(&data, &out.storeDispatchAt)
 		if err == sql.ErrNoRows {
 			return errConflict
 		}
@@ -406,7 +418,8 @@ func developerProject(ctx context.Context, tx *sql.Tx, uid int64, in request, ou
 		 AND NOT EXISTS(SELECT FROM developer_submissions open WHERE open.project=s.project AND open.id<>s.id
 		  AND (open.status='review' OR open.status='approved' AND (NOT open.listing_only OR open.dispatch_at IS NOT NULL)))
 		 RETURNING json_strip_nulls(json_build_object('kind','listing','id',s.id,'game',s.project,'title',s.title,'description',s.description,'genre',s.genre,
-		  'title_en',s.title_en,'description_en',s.description_en,'assets',s.assets,'removed_assets',s.removed_assets))`, in.Job).Scan(&data)
+		  'title_en',s.title_en,'description_en',s.description_en,'assets',s.assets,'removed_assets',s.removed_assets)),s.dispatch_at`,
+			in.Job).Scan(&data, &out.storeDispatchAt)
 		if err == sql.ErrNoRows {
 			return errConflict
 		}

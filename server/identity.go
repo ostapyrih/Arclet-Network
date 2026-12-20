@@ -79,6 +79,9 @@ type request struct {
 	gamePrefs       bool
 }
 type result struct {
+	storeDispatchAt   time.Time
+	storeArchiveBytes int64
+
 	launch         *serviceLaunch
 	Instance       *playerInstance `json:"instance,omitempty"`
 	instanceOwner  bool
@@ -433,7 +436,13 @@ func writeWebSessionCookie(w http.ResponseWriter, token string, age int) {
 	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: token, Secure: true, HttpOnly: true, Path: "/", SameSite: http.SameSiteStrictMode, MaxAge: age})
 }
 
+type storeDispatcher func(context.Context, json.RawMessage, int64) (int64, error)
+
 func identity(db *sql.DB, matches *hub, cloudRPC ...func(context.Context, request) (result, error)) http.Handler {
+	return identityWithStoreDispatcher(db, matches, dispatchStore, cloudRPC...)
+}
+
+func identityWithStoreDispatcher(db *sql.DB, matches *hub, publish storeDispatcher, cloudRPC ...func(context.Context, request) (result, error)) http.Handler {
 	matchHost := os.Getenv("MATCH_HOST")
 	var budget, joins, calls limiter
 	workers := make(chan struct{}, 4)
@@ -630,6 +639,10 @@ func identity(db *sql.DB, matches *hub, cloudRPC ...func(context.Context, reques
 				fail(http.StatusGone, errWorldRetired.Error())
 			case errors.Is(err, errLobbyRetired):
 				fail(http.StatusGone, errLobbyRetired.Error())
+			case errors.Is(err, errArchiveStoreInvalid), errors.Is(err, errArchiveStoreOversize):
+				fail(422, err.Error())
+			case errors.Is(err, errArchiveStoreUnavailable):
+				fail(503, err.Error())
 			case errors.Is(err, errPublishUnavailable):
 				fail(503, "GitHub Store publishing is not configured")
 			case errors.Is(err, errDenied) || errors.Is(err, sql.ErrNoRows):
@@ -652,7 +665,15 @@ func identity(db *sql.DB, matches *hub, cloudRPC ...func(context.Context, reques
 			matches.usage.record(in.Game, 0, out.cost)
 		}
 		if op == "developer" && (in.Action == "publish" || in.Action == "publishListing") {
-			run, err := dispatchStore(r.Context(), out.Developer)
+			if out.storeDispatchAt.IsZero() {
+				fail(503, "Release dispatch unavailable")
+				return
+			}
+			if out.storeArchiveBytes != 0 && !storeLargePublishingReady() {
+				fail(503, errArchiveStoreUnavailable.Error())
+				return
+			}
+			run, err := publish(r.Context(), out.Developer, out.storeArchiveBytes)
 			if err != nil {
 				log.Print(err)
 				fail(502, "GitHub did not confirm the release request. Check the workflow, then retry.")
@@ -660,8 +681,7 @@ func identity(db *sql.DB, matches *hub, cloudRPC ...func(context.Context, reques
 			}
 			ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 5*time.Second)
 			defer cancel()
-			if _, err := db.ExecContext(ctx, `UPDATE developer_submissions SET workflow_run=$2
-			 WHERE id=$1 AND status='approved'`, in.Job, run); err != nil {
+			if err := recordStoreWorkflowRun(ctx, db, in.Job, run, out.storeDispatchAt); err != nil {
 				fail(503, "GitHub started the workflow but the run could not be recorded")
 				return
 			}

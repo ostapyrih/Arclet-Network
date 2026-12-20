@@ -6,7 +6,7 @@ type Target = {
 }
 export type PackageInspection = {
  schema:number;format:string;format_version:number;native_abi:string;package_api_mode:string
- targets:Target[];declared_network_hosts:string[]
+ targets:Target[];declared_network_hosts:string[];signature_verification?:string
  wasm?:{version:number;bytes:number;rpc_export:boolean}
  sessions_policy?:{max_players:number;player_create:boolean;relay:boolean;wasm:boolean}
 }
