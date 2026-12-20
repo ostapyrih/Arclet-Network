@@ -14,6 +14,8 @@ import (
 )
 
 const (
+	// These bounds describe the retired database format, not a future provider.
+	legacyBuildFloor   = 100 << 20 // Exclusive.
 	largeBuildLimit    = 128 << 20
 	largeBuildChunk    = 256 << 10
 	largeBuildTransfer = 8 * time.Minute
@@ -108,7 +110,7 @@ func largeBuildAccountStillActive(ctx context.Context, db buildAccessQuery, r *h
 // body (including the status). Chunk/order/size errors fail closed.
 func verifiedLargeBuild(ctx context.Context, db *sql.DB, game, hash string, length int64) (*os.File, func(), error) {
 	noOp := func() {}
-	if length <= githubFileLimit || length > largeBuildLimit {
+	if length <= legacyBuildFloor || length > largeBuildLimit {
 		return nil, noOp, errLargeBuildCorrupt
 	}
 	f, err := os.CreateTemp("", "arclet-build-out-*")
@@ -122,41 +124,54 @@ func verifiedLargeBuild(ctx context.Context, db *sql.DB, game, hash string, leng
 			clean()
 		}
 	}()
-	rows, err := db.QueryContext(ctx, `SELECT part,data FROM developer_large_build_chunks
- WHERE project=$1 AND sha512=$2 ORDER BY part`, game, hash)
-	if err != nil {
+	if err := checkLegacyBuildChunks(ctx, db, game, hash, length, f); err != nil {
 		return nil, noOp, err
-	}
-	defer rows.Close()
-	h := sha512.New()
-	dest := io.MultiWriter(f, h)
-	remaining, part := length, 0
-	for rows.Next() {
-		var got int
-		var b []byte
-		if err := rows.Scan(&got, &b); err != nil {
-			return nil, noOp, err
-		}
-		if remaining <= 0 || got != part || int64(len(b)) != min(remaining, largeBuildChunk) {
-			return nil, noOp, errLargeBuildCorrupt
-		}
-		if _, err := dest.Write(b); err != nil {
-			return nil, noOp, err
-		}
-		remaining -= int64(len(b))
-		part++
-	}
-	if err := rows.Err(); err != nil {
-		return nil, noOp, err
-	}
-	if remaining != 0 || hex.EncodeToString(h.Sum(nil)) != hash {
-		return nil, noOp, errLargeBuildCorrupt
 	}
 	if _, err := f.Seek(0, io.SeekStart); err != nil {
 		return nil, noOp, err
 	}
 	retain = true
 	return f, clean, nil
+}
+
+type buildChunkQuery interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}
+
+// The owner download and offline audit use exactly the same per-part and
+// whole-package verification. The audit discards the verified byte stream.
+func checkLegacyBuildChunks(ctx context.Context, db buildChunkQuery, game, hash string, length int64, output io.Writer) error {
+	rows, err := db.QueryContext(ctx, `SELECT part,data FROM developer_large_build_chunks
+ WHERE project=$1 AND sha512=$2 ORDER BY part`, game, hash)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	h := sha512.New()
+	dest := io.MultiWriter(output, h)
+	remaining, part := length, 0
+	for rows.Next() {
+		var got int
+		var b []byte
+		if err := rows.Scan(&got, &b); err != nil {
+			return err
+		}
+		if remaining <= 0 || got != part || int64(len(b)) != min(remaining, largeBuildChunk) {
+			return errLargeBuildCorrupt
+		}
+		if _, err := dest.Write(b); err != nil {
+			return err
+		}
+		remaining -= int64(len(b))
+		part++
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if remaining != 0 || hex.EncodeToString(h.Sum(nil)) != hash {
+		return errLargeBuildCorrupt
+	}
+	return nil
 }
 
 func serveLargeBuild(ctx context.Context, w http.ResponseWriter, r *http.Request, db *sql.DB, owner int64, game, hash string, length int64) {

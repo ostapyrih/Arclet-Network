@@ -102,6 +102,16 @@ func main() {
 	db.SetMaxOpenConns(12)
 	db.SetMaxIdleConns(3)
 	if len(os.Args) > 1 {
+		if os.Args[1] == "legacy-builds-inventory" {
+			ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+			defer stop()
+			ctx, cancel := context.WithTimeout(ctx, largeBuildTransfer)
+			defer cancel()
+			if err = legacyBuildInventoryCommand(ctx, db, os.Stdout, os.Stderr, os.Args[2:]); err != nil {
+				log.Fatal(err)
+			}
+			return
+		}
 		if os.Args[1] != "migrate" {
 			log.Fatal("unknown command")
 		}
