@@ -32,8 +32,8 @@ const gameCloudSeconds = 120
 
 // compatibility is canonical data derived by the uploader from exact package
 // bytes. The exact build association is later rechecked, not client hints.
-const gameCloudFeature = "b.compatibility->>'sdk_version' = '" + currentGameSDK + "' AND b.compatibility->'permissions' ? 'cloud-database'"
-const gameCloudFilesFeature = "b.compatibility->>'sdk_version' = '" + currentGameSDK + "' AND b.compatibility->'permissions' ? 'cloud-files'"
+const gameCloudFeature = "b.compatibility->>'sdk_version' IN ('0.2.0','0.2.1') AND b.compatibility->'permissions' ? 'cloud-database'"
+const gameCloudFilesFeature = "b.compatibility->>'sdk_version' IN ('0.2.0','0.2.1') AND b.compatibility->'permissions' ? 'cloud-files'"
 
 func gameCloudKind(raw string) string {
 	if raw == "" {
@@ -308,7 +308,7 @@ func (cfg gameCloudConfig) launch(w http.ResponseWriter, r *http.Request) {
 	a := gameCloudLease{kind: gameCloudKind(in.Kind), game: in.Game, version: *in.Version, public: in.SHA512, private: in.SHA512,
 		session: digest(bearer), device: digest(in.Device), slot: *in.Slot, realm: "testers"}
 	if in.Developer {
-		// This is an intent, not an authority: bind it to the paired project owner
+		// This is an intent, not an authority: bind it to the paired owner or granted Development player
 		// and exact inspected private upload before granting any access.
 		a.realm = "development"
 	} else if *in.Job == 0 {
@@ -410,9 +410,19 @@ func (cfg gameCloudConfig) gameCloudPublication(ctx context.Context, tx *sql.Tx,
 		feature = gameCloudFilesFeature
 	}
 	if a.realm == "development" && !a.job.Valid && !a.review.Valid && a.public == a.private {
-		var ok bool
-		return tx.QueryRowContext(ctx, `SELECT true FROM public.developer_builds b JOIN public.developer_projects p ON p.game=b.project
- WHERE p.owner_id=$4 AND b.project=$1 AND b.version=$2 AND b.sha512=$3 AND `+feature+lock, a.game, a.version, a.private, a.uid).Scan(&ok)
+		var owner int64
+		err := tx.QueryRowContext(ctx, `SELECT p.owner_id FROM public.developer_builds b JOIN public.developer_projects p ON p.game=b.project
+ WHERE b.project=$1 AND b.version=$2 AND b.sha512=$3 AND `+feature+lock, a.game, a.version, a.private).Scan(&owner)
+		if err != nil || owner == a.uid {
+			return err
+		}
+		if a.kind != "database" {
+			return errDenied
+		}
+		// Recheck on issuance and every use, locking the grant through mutations.
+		var granted bool
+		return tx.QueryRowContext(ctx, `SELECT true FROM public.developer_database_players
+ WHERE project=$1 AND account_id=$2 AND granted_by=$3`+lock, a.game, a.uid, owner).Scan(&granted)
 	}
 	if a.realm == "production" && !a.job.Valid && a.review.Valid {
 		var ok bool

@@ -68,10 +68,11 @@ func (e buildCompatibilityError) Error() string {
 const currentGameSDK = "0.2.0"
 
 var supportedBuildSDK = map[string]struct{ floor uint32 }{
+	"0.2.1":        {2 << 8}, // Same ABI and OS floor, updated host tools.
 	currentGameSDK: {2 << 8}, // Arclet OS 0.2.0
 }
 
-const currentGameSDKRequired buildCompatibilityError = "New uploads and build releases require Arclet SDK " + currentGameSDK + "."
+const currentGameSDKRequired buildCompatibilityError = "New uploads and build releases require Arclet SDK 0.2.0 or 0.2.1."
 const preReleasePackage buildCompatibilityError = "This package was built for a pre-release Arclet ABI (before 1.0)."
 const missingCompatibility buildCompatibilityError = "Missing build compatibility metadata (minimum OS, SDK version, and capabilities)."
 

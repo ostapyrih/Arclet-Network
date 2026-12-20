@@ -83,6 +83,9 @@ func (cfg gameCloudConfig) ownerHTTP(w http.ResponseWriter, r *http.Request) {
 	in.cli = cli
 	valid := false
 	switch in.Action {
+	case "grant-player", "revoke-player":
+		valid = in.Environment == "development" && in.Kind == "database" && nickRE.MatchString(in.Name) &&
+			len(in.Rules) == 0 && in.Shared == nil && in.RulesRevision == nil
 	case "status", "enable", "disable":
 		valid = in.Name == "" && len(in.Rules) == 0 && in.Shared == nil && in.RulesRevision == nil
 	case "create":
@@ -113,6 +116,10 @@ func (cfg gameCloudConfig) ownerHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	switch {
 	case e == nil:
+		if in.Action == "grant-player" || in.Action == "revoke-player" {
+			gameCloudJSON(w, 200, map[string]string{"game": game, "environment": in.Environment, "kind": in.Kind, "action": in.Action})
+			return
+		}
 		gameCloudJSON(w, 200, out)
 	case errors.Is(e, errConflict):
 		gameCloudError(w, 409, "conflict")
@@ -141,6 +148,27 @@ func gameCloudOwnerRun(ctx context.Context, tx *sql.Tx, session []byte, in gameC
 	if e := tx.QueryRowContext(ctx, auth,
 		out.Game, session).Scan(&owner); e != nil {
 		return e
+	}
+	if in.Action == "grant-player" || in.Action == "revoke-player" {
+		if in.Environment != "development" || kind != "database" || !nickRE.MatchString(in.Name) {
+			return errDenied
+		}
+		var uid int64
+		if err := tx.QueryRowContext(ctx, `SELECT id FROM public.accounts WHERE lower(nick)=lower($1) AND id<>$2 FOR SHARE`, in.Name, owner).Scan(&uid); err != nil {
+			return err
+		}
+		if in.Action == "grant-player" {
+			_, err := tx.ExecContext(ctx, `INSERT INTO public.developer_database_players(project,account_id,granted_by)
+ VALUES($1,$2,$3) ON CONFLICT(project,account_id) DO UPDATE SET granted_by=excluded.granted_by`, out.Game, uid, owner)
+			return err
+		}
+		// Invalidate existing credentials even if the player is re-added immediately.
+		if _, err := tx.ExecContext(ctx, `DELETE FROM public.developer_database_players WHERE project=$1 AND account_id=$2`, out.Game, uid); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `DELETE FROM arclet_game_cloud.game_leases l USING public.sessions s
+ WHERE l.session=s.digest AND s.account_id=$1 AND l.game=$2 AND l.environment='development' AND l.kind='database'`, uid, out.Game)
+		return err
 	}
 	if in.Action != "status" && in.Action != "validate-rules" {
 		if _, e := tx.ExecContext(ctx, `INSERT INTO arclet_game_cloud.game_access(environment,game)
