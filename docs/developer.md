@@ -565,3 +565,30 @@ registered run, source, version and final package size published. Disabling
 large publishing does not remove existing private archives. Direct reviewer
 downloads, Testers and v2 web console installation remain unavailable for
 large archives; signing does not confer any console storage capability.
+
+### Legacy native build migration inventory
+
+The old archive accepted only files **strictly larger than 100 MiB**, while
+the current private GitHub Contents provider accepts **at most 100 MiB**.
+A valid legacy file cannot be copied to the current provider intact. Keep the
+verified owner download and historical review/permit data in place; do not
+drop the archive table, trim files or change a SHA to work around the provider.
+
+After the updated Network image is deployed, operators can run the
+read-only migration preflight from the Compose deployment:
+```sh
+docker compose exec -T api /arclet legacy-builds-inventory
+# Repeat with the next_cursor from the preceding JSON page, if present:
+docker compose exec -T api /arclet legacy-builds-inventory --limit 5 --after '<next_cursor>'
+```
+
+The command verifies the exact byte count, ordered parts and SHA-512 using the
+same check as private downloads. A valid oversized archive is reported as
+`verified_over_provider_limit`, not corruption. Missing, damaged and invalid
+historical records are reported separately for investigation. The command
+reads only PostgreSQL, never calls GitHub, and changes no storage, ownership,
+reviews or releases. It writes no files and prints only internal identifiers,
+sizes and status; keep the output private. If interrupted, rerun the previous
+page. It is not a linked-table backup, and there is no apply mode on the
+current provider. A future provider that can fit the originals will need a
+separate verified copy and cutover before any cleanup.
