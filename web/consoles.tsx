@@ -218,12 +218,18 @@ export function Consoles({devices,selected:d,link,select,error,refreshError,nick
      <ConsoleCard device={d} nick={nick} busy={busy} send={send} onUnlinked={onUnlinked}/>
      <Queue device={d} nick={nick} busy={busy} send={send}/>
      <Library device={d} busy={busy} send={send}/>
-     <details className="card">
+     <details className="card console-preferences">
+      <summary className="console-settings-heading">
+       <span><b>{t('Console settings','Налаштування консолі')}</b><span className="gdesc">{t('Preferences shared with this console','Налаштування, спільні з цією консоллю')}</span></span>
+       <span className="settings-chevron" aria-hidden="true">›</span>
+      </summary>
+      <GameStorageSetting device={d} busy={busy} save={(policy,revision)=>void send('storage-preference',{action:'set',storage_target:policy,storage_revision:revision})}/>
+     </details>
+     <details className="card console-import">
       <summary className="tools">
        <span><b>{t('Console tools','Інструменти консолі')}</b><span className="gdesc">{t('Add a game from a JAR or J2P file','Додати гру з файла JAR або J2P')}</span></span>
        <span className="b">{labels.import}</span>
       </summary>
-      <GameStorageSetting device={d} busy={busy} save={(policy,revision)=>void send('storage-preference',{action:'set',storage_target:policy,storage_revision:revision})}/>
       <ImportGame device={d} refresh={refresh}/>
      </details>
     </div>

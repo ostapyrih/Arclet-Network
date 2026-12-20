@@ -61,7 +61,7 @@ export function GameStorageSetting({device,busy,save}:{
  device:Device,busy:boolean,save:(policy:GameStoragePolicy,revision:number)=>void
 }){
  const state=device.gameStorage
- return <section className="card">
+ return <section className="storage-setting">
   <h2>{t('Games storage default','Типове сховище ігор')}</h2>
   {!state?<p className="sub">{t('Waiting for this console to report its setting.','Очікуємо це налаштування від консолі.')}</p>:<>
    <p>{t('Confirmed on console: ','Підтверджено на консолі: ')}<strong>{policyLabel(state.policy)}</strong>.</p>

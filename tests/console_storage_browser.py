@@ -105,9 +105,20 @@ with sync_playwright() as pw, local_site() as (url,report,requests):
     preview('mobile-uk')
     for width in [320,360,375,390,730,731,850,1240]:
         check_grid(width,2 if width<=730 else 4)
-    page.locator('.tools').click()
-    expect(page.get_by_text('Типове сховище ігор',exact=True).first).to_be_visible()
-    expect(page.get_by_text('Очікуємо, поки консоль застосує:',exact=False)).to_be_visible()
+    settings=page.locator('.console-preferences')
+    importing=page.locator('.console-import')
+    expect(settings.locator('.storage-setting')).to_be_hidden()
+    expect(importing.locator('.storage-setting')).to_have_count(0)
+    importing.locator('summary').click()
+    expect(importing.get_by_role('heading',name='Імпортувати гру')).to_be_visible()
+    expect(importing.locator('.storage-setting')).to_have_count(0)
+    expect(settings.locator('.storage-setting')).to_be_hidden()
+    importing.locator('summary').click()
+    settings.locator('summary').press('Enter')
+    expect(settings.get_by_role('heading',name='Типове сховище ігор')).to_be_visible()
+    expect(settings.get_by_text('Очікуємо, поки консоль застосує:',exact=False)).to_be_visible()
+    expect(importing.locator('form')).to_be_hidden()
+    expect(importing.locator('.storage-setting')).to_have_count(0)
     assert all(not path.endswith('/storage-preference') for path in requests), requests
 
     for internal,sd,expected_internal,expected_sd in [
