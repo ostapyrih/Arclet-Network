@@ -13,7 +13,7 @@ import {useEffect,useState,useRef} from 'react'
 import {localized,t} from './language'
 import {refreshStoreCatalog,useStoreCatalog,useStoreGame,type CatalogGame as Game} from './store-catalog'
 import {type Device,labels,consoleLabel,size,hasJob} from './console-data'
-import {InstallPlacement,resolveTarget,requiresTarget,targetSupportError,targetLabel,legacyTargetLabel,type InstallTarget} from './install-placement'
+import {InstallPlacementDialog,asksInstallTarget,resolveTarget,requiresTarget,targetSupportError,targetLabel,legacyTargetLabel,placementChanged,type InstallTarget} from './install-placement'
 export {consoleLabel} from './console-data'
 function gameCover(g:Game){
  const src=g.cover
@@ -76,7 +76,7 @@ export function Companion({nick,shop,link}:CompanionProps){
  const [error,setError]=useState('')
  const [busy,setBusy]=useState(false)
  const [target,setTarget]=useState<Game>()
- const [targets,setTargets]=useState<Record<number,InstallTarget|''>>({})
+ const [storage,setStorage]=useState<{game:Game,number:number}>()
  const [feedback,setFeedback]=useState<{game:string,text:string,error?:boolean}>()
  const installOpener=useRef<HTMLButtonElement>(null)
  const serial=useRef(0)
@@ -95,7 +95,7 @@ export function Companion({nick,shop,link}:CompanionProps){
  }
  useEffect(()=>{
   if(!shop)return
-  const onHash=()=>{setHash(location.hash);window.scrollTo(0,0)}
+  const onHash=()=>{setHash(location.hash);setTarget(undefined);setStorage(undefined);window.scrollTo(0,0)}
   window.addEventListener('hashchange',onHash)
   return ()=>window.removeEventListener('hashchange',onHash)
  },[shop])
@@ -129,13 +129,10 @@ export function Companion({nick,shop,link}:CompanionProps){
 
  const visible=games.filter(g=>(!genre||catalogGenre(g)===genre)&&
    [g.name.uk,g.name.en,g.author,g.publisher,g.id].join(' ').toLowerCase().includes(query.trim().toLowerCase()))
- async function queueInstall(g:Game,destination:Device,choice=targets[destination.number]??''){
-  const operation=installOperation(destination,g)
-  if(busy||!operation||hasJob(destination,g.id))return
-  const placement=operation==='install'?resolveTarget(destination,choice):undefined
-  const unsupported=targetSupportError(destination,placement)
-  if(operation==='install'&&(unsupported||(requiresTarget(destination)&&!placement)))return
-  setTarget(undefined)
+ const storageDevice=storage&&devices?.find(device=>device.number===storage.number)
+ const nameChanged=t('The console or game status changed. Press Install again.','Стан гри або консолі змінився. Натисни «Встановити» ще раз.')
+ async function queueInstall(g:Game,destination:Device,operation:'install'|'update',placement?:InstallTarget){
+  setTarget(undefined);setStorage(undefined)
   setFeedback(undefined)
   setBusy(true)
   try{
@@ -149,25 +146,51 @@ export function Companion({nick,shop,link}:CompanionProps){
    setBusy(false)
   }
  }
- async function startInstall(g:Game,trigger:HTMLButtonElement){
-  installOpener.current=trigger
-  setFeedback(undefined);setTargets({})
-  if(devices&&devices.length>1){
-   setTarget(g)
+ function chooseConsole(g:Game,device:Device){
+  const operation=installOperation(device,g)
+  if(busy||!operation||hasJob(device,g.id))return
+  if(operation==='update')return void queueInstall(g,device,operation)
+  if(asksInstallTarget(device)){
+   setTarget(undefined)
+   setStorage({game:g,number:device.number})
    return
   }
+  const placement=resolveTarget(device)
+  const issue=targetSupportError(device,placement)
+  if(issue){
+   setTarget(undefined)
+   setFeedback({game:g.id,error:true,text:issue})
+   return
+  }
+  void queueInstall(g,device,operation,placement)
+ }
+ function confirmStorage(placement:InstallTarget){
+  if(!storage||busy)return
+  const {game}=storage
+  if(!storageDevice||installOperation(storageDevice,game)!=='install'||hasJob(storageDevice,game.id)){
+   setStorage(undefined)
+   setFeedback({game:game.id,error:true,text:nameChanged})
+   return
+  }
+  const issue=!asksInstallTarget(storageDevice)?placementChanged():targetSupportError(storageDevice,placement)
+  if(issue){
+   setStorage(undefined)
+   setFeedback({game:game.id,error:true,text:issue})
+   return
+  }
+  void queueInstall(game,storageDevice,'install',placement)
+ }
+ async function startInstall(g:Game,trigger:HTMLButtonElement){
+  if(busy)return
+  installOpener.current=trigger
+  setFeedback(undefined)
   setBusy(true)
   let available:Device[]
   try{available=await refresh()}
   catch{setFeedback({game:g.id,error:true,text:t('Could not refresh the console list. Try again.','Не вдалося оновити список консолей. Спробуйте знову.')});return}
   finally{setBusy(false)}
   if(available.length>1)setTarget(g)
-  else if(available.length===1){
-   const device=available[0]
-   const placement=resolveTarget(device,'')
-   if(installOperation(device,g)==='install'&&requiresTarget(device)&&(!placement||!!targetSupportError(device,placement)))setTarget(g)
-   else await queueInstall(g,device,'')
-  }
+  else if(available.length===1)chooseConsole(g,available[0])
  }
  function install(g:Game){
   if(!nick)return <a className="cta" href={storeInstallSignInPath(g.id)}>{t('Sign in to install','Увійти, щоб встановити')}</a>
@@ -201,28 +224,27 @@ export function Companion({nick,shop,link}:CompanionProps){
   </div>
  }
  return <div className="shop">
-   <ModalFrame open={!!target} opener={installOpener.current} className="install-dialog" labelledBy="install-title" onDismiss={()=>setTarget(undefined)}>
-    {close=>target&&<>
+   {target&&<ModalFrame open opener={installOpener.current} className="install-dialog" labelledBy="install-title" onDismiss={()=>setTarget(undefined)}>
+    {close=><>
      <h2 id="install-title">{t('Choose a console','Виберіть консоль')}</h2>
      <p>{localized(target.name)}</p>
      <ul>{devices?.map(device=>{
       const operation=installOperation(device,target)
       const active=hasJob(device,target.id)
-      const placement=operation==='install'?resolveTarget(device,targets[device.number]??''):undefined
-      const stopped=operation==='install'&&(!!targetSupportError(device,placement)||(requiresTarget(device)&&!placement))
       return <li key={device.number}>
        <div><strong>{consoleName(device)}</strong><small>{consoleStatus(device)}</small>
-        {operation==='install'&&<InstallPlacement device={device} target={placement} busy={busy||active} bytes={target.size}
-         change={value=>setTargets(prev=>({...prev,[device.number]:value}))}/>}
         {operation==='update'&&<p>{t('Updates use the existing storage.','Оновлення лишається в поточному сховищі.')}</p>}</div>
-        <button disabled={busy||active||!operation||stopped} aria-label={`${active?labels.queued:operation?labels[operation]:t('Installed','Встановлено')} · ${consoleLabel(device)}`} onClick={()=>queueInstall(target,device)}>
+        <button disabled={busy||active||!operation} aria-label={`${active?labels.queued:operation?labels[operation]:t('Installed','Встановлено')} · ${consoleLabel(device)}`} onClick={()=>chooseConsole(target,device)}>
          {active?labels.queued:operation?(device.owner?'':t('Request · ','Запит · '))+labels[operation]:`${t('Installed','Встановлено')} ✓`}
        </button>
       </li>
      })}</ul>
      <button type="button" className="link" data-dialog-focus onClick={close}>{t('Cancel','Скасувати')}</button>
     </>}
-   </ModalFrame>
+   </ModalFrame>}
+   {storage&&storageDevice&&<InstallPlacementDialog device={storageDevice} opener={installOpener.current} game={localized(storage.game.name)}
+    bytes={storage.game.size} confirmLabel={storageDevice.owner?labels.install:t('Request installation','Запит на встановлення')}
+    onDismiss={()=>setStorage(undefined)} onConfirm={confirmStorage}/>}
   {!catalog.games&&catalog.status==='loading'?<p>{t('Loading the catalog…','Завантажуємо каталог…')}</p>:!catalog.games&&catalog.status==='error'?<p role="alert">{t('The catalog is unavailable.','Каталог недоступний.')} <button type="button" className="link" onClick={()=>void refreshStoreCatalog()}>{t('Try again','Спробувати знову')}</button></p>:
    summary?<><a className="back" href="#">← {t('All games','Усі ігри')}</a>
     {complete.game?<>{banner(complete.game,true)}<ProductDetails game={complete.game}/></>:

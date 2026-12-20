@@ -1,20 +1,20 @@
 import {Dropzone} from './dropzone'
 import {Dropdown} from './dropdown'
-import {useRef,useState,type FormEvent} from 'react'
+import {useLayoutEffect,useRef,useState,type FormEvent} from 'react'
 import {t} from './language'
 import {inspectImportSource,javaInputLimit} from './import-game-formats'
 import {encodedIcon,importGameCover,importGameIcon,JavaArtwork,JavaIconPreview,mediaAccept,type ImportedCover} from './java-import-art'
 import './java-import-media.css'
-import {size,type Device} from './console-data'
-import {InstallPlacement,resolveTarget,requiresTarget,targetSupportError,targetFree,spaceError,type InstallTarget} from './install-placement'
+import {labels,size,type Device} from './console-data'
+import {InstallPlacementDialog,asksInstallTarget,resolveTarget,installPlacementError,placementChanged,spaceError,type InstallTarget} from './install-placement'
 
 type DetectedImport=NonNullable<Awaited<ReturnType<typeof inspectImportSource>>>
 export function ImportGame({device,refresh}:{device:Device,refresh:()=>Promise<void>}){
  const {number,owner}=device
- const [targetChoice,chooseTarget]=useState<InstallTarget|''>('')
- const [preparedBytes,setPreparedBytes]=useState<number>()
- const target=resolveTarget(device,targetChoice)
- const unsupported=targetSupportError(device,target)
+ const [prepared,setPrepared]=useState<Blob>()
+ const installButton=useRef<HTMLButtonElement>(null)
+ const currentDevice=useRef(device)
+ useLayoutEffect(()=>{currentDevice.current=device},[device])
  const [selected,setSelected]=useState<DetectedImport>()
  const file=selected?.file
  const [screen,setScreen]=useState('')
@@ -34,7 +34,7 @@ export function ImportGame({device,refresh}:{device:Device,refresh:()=>Promise<v
  function pick(files:File[]){
   const [picked]=files
   const serial=++selection.current
-  setSelected(undefined);setPreparedBytes(undefined);setScreen('');setFailed(false)
+  setSelected(undefined);setScreen('');setFailed(false)
   setAutomatic(undefined);setCustom(undefined);setCover(undefined);inspect(false);setPreparing(false);setArtError('')
   if(files.length!==1||!picked){
    setFailed(true);setMessage(t('Choose one game file.','Вибери один файл гри.'));return
@@ -84,51 +84,67 @@ export function ImportGame({device,refresh}:{device:Device,refresh:()=>Promise<v
   })()
  }
  const jar=selected?.source.kind==='jar'
- async function upload(event:FormEvent<HTMLFormElement>){
+ const installLabel=owner?labels.install:t('Request installation','Запит на встановлення')
+ async function prepare(event:FormEvent<HTMLFormElement>){
   event.preventDefault()
-  if(!selected||pending||unsupported||(requiresTarget(device)&&!target))return
+  if(!selected||pending||prepared)return
   setBusy(true);setFailed(false)
   try{
    if(selected.file.size>javaInputLimit)throw Error(t('The file is larger than 16 MiB.','Файл більший за 16 МіБ.'))
    setMessage(t('Preparing the game in your browser…','Готуємо гру в браузері…'))
    const payload=await selected.source.prepare(selected.file,screen)
    if(payload.size>selected.source.packageLimit)throw Error(t('The package is larger than 4 MiB.','Пакет більший за 4 МіБ.'))
-   setPreparedBytes(payload.size)
-   // Capacity on the console can change while a job waits. Send the exact
-   // payload size to the server by sending the payload, not a claimed number.
-   const free=target?targetFree(device,target):undefined
-   if(free!==undefined&&free<payload.size)throw Error(spaceError(payload.size-free,target))
-   setMessage(t('Uploading the package: ','Завантажуємо пакет: ')+size(payload.size)+'…')
-   let body:Blob|FormData=payload
-   if(owner&&(icon||cover)){
-    const parts=new FormData()
-    parts.append('package',payload,'game.'+selected.source.extension)
-    if(icon)parts.append('icon',new Blob([new Uint8Array(icon)],{type:'application/octet-stream'}),'icon.rgb332')
-    if(cover)parts.append('cover',cover.file,'cover.jpg')
-    body=parts
-   }
-   const response=await fetch('/api/v1/id/import?console='+number+(target?'&storage_target='+encodeURIComponent(target):''),{
-    method:'POST',headers:body instanceof FormData?undefined:{'Content-Type':'application/octet-stream'},body
-   })
-   if(response.status===507){
-    const result=await response.json().catch(()=>({})) as {error?:string}
-    const need=/^need:(\d+)/.exec(result.error??'')
-    throw Error(need?spaceError(Number(need[1]),target):t('Not enough space on the console.','На консолі недостатньо місця.'))
-   }
-   if(!response.ok)throw Error(response.status===409?t('Check the package and make sure this game is not already queued.','Перевірте пакет і переконайтеся, що цієї гри ще немає в черзі.'):
-    response.status===422&&target?t('Check the package and whether the console firmware supports the selected storage.','Перевір пакет і чи підтримує прошивка вибране сховище.'):
-    response.status===401?t('Check your session and access to the console.','Перевірте свій сеанс і доступ до консолі.'):t('Could not upload the package.','Не вдалося завантажити пакет.'))
-   setSelected(undefined);setPreparedBytes(undefined);chooseTarget('')
-   setScreen('');setAutomatic(undefined);setCustom(undefined);setCover(undefined);setArtError('')
-   setMessage(owner?t('Queued. Open the home screen on your console.','Додано до черги. Відкрийте головний екран на консолі.'):t('Request sent to the console owner.','Запит надіслано власнику консолі.'))
-   await refresh()
+   const latest=currentDevice.current
+   if(asksInstallTarget(latest)){
+    setMessage('');setPrepared(payload)
+   }else await upload(payload,resolveTarget(latest))
+  }catch(e){setFailed(true);setMessage(e instanceof Error?e.message:t('Import failed','Не вдалося імпортувати гру'))}
+  finally{setBusy(false)}
+ }
+ async function upload(payload:Blob,target:InstallTarget|undefined){
+  if(!selected)return
+  const issue=installPlacementError(currentDevice.current,target,payload.size)
+  if(issue)throw Error(issue)
+  setMessage(t('Uploading the package: ','Завантажуємо пакет: ')+size(payload.size)+'…')
+  let body:Blob|FormData=payload
+  if(owner&&(icon||cover)){
+   const parts=new FormData()
+   parts.append('package',payload,'game.'+selected.source.extension)
+   if(icon)parts.append('icon',new Blob([new Uint8Array(icon)],{type:'application/octet-stream'}),'icon.rgb332')
+   if(cover)parts.append('cover',cover.file,'cover.jpg')
+   body=parts
+  }
+  const response=await fetch('/api/v1/id/import?console='+number+(target?'&storage_target='+encodeURIComponent(target):''),{
+   method:'POST',headers:body instanceof FormData?undefined:{'Content-Type':'application/octet-stream'},body
+  })
+  if(response.status===507){
+   const result=await response.json().catch(()=>({})) as {error?:string}
+   const need=/^need:(\d+)/.exec(result.error??'')
+   throw Error(need?spaceError(Number(need[1]),target):t('Not enough space on the console.','На консолі недостатньо місця.'))
+  }
+  if(!response.ok)throw Error(response.status===409?t('Check the package and make sure this game is not already queued.','Перевірте пакет і переконайтеся, що цієї гри ще немає в черзі.'):
+   response.status===422&&target?t('Check the package and whether the console firmware supports the selected storage.','Перевір пакет і чи підтримує прошивка вибране сховище.'):
+   response.status===401?t('Check your session and access to the console.','Перевірте свій сеанс і доступ до консолі.'):t('Could not upload the package.','Не вдалося завантажити пакет.'))
+  setSelected(undefined)
+  setScreen('');setAutomatic(undefined);setCustom(undefined);setCover(undefined);setArtError('')
+  setMessage(owner?t('Queued. Open the home screen on your console.','Додано до черги. Відкрийте головний екран на консолі.'):t('Request sent to the console owner.','Запит надіслано власнику консолі.'))
+  await refresh()
+ }
+ async function confirm(target:InstallTarget){
+  if(!prepared||busy)return
+  setPrepared(undefined)
+  setBusy(true);setFailed(false)
+  try{
+   if(!asksInstallTarget(currentDevice.current))throw Error(placementChanged())
+   await upload(prepared,target)
   }catch(e){setFailed(true);setMessage(e instanceof Error?e.message:t('Import failed','Не вдалося імпортувати гру'))}
   finally{setBusy(false)}
  }
  const hint=selected
   ?`${Math.ceil(selected.file.size/1024).toLocaleString()} KiB · ${selected.source.label}`
   :t('JAR or J2P · up to 16 MiB','JAR або J2P · до 16 МіБ')
- return <form className="game-upload" onSubmit={upload}>
+ return <>
+ <form className="game-upload" onSubmit={prepare}>
   <h2>{t('Import Game','Імпортувати гру')}</h2>
   <p>{t('Supported now: Java ME. JAR files are prepared in your browser. Private packages are kept until installation or for up to 24 hours.','Зараз підтримується Java ME. Файли JAR готуються у браузері. Приватні пакети зберігаються до встановлення або до 24 годин.')}</p>
   <Dropzone className={'account-drop'+(file?' has-file':'')} title={file?.name??t('Drop a game here','Перетягніть гру сюди')}
@@ -168,9 +184,10 @@ export function ImportGame({device,refresh}:{device:Device,refresh:()=>Promise<v
    </div>
    {artError&&<p role="alert">{artError}</p>}
   </div>}
-  {selected&&<InstallPlacement device={device} target={target} change={chooseTarget} busy={pending}
-   bytes={preparedBytes??(jar?undefined:file?.size)} exact/>}
-  <button disabled={!file||pending||!!unsupported||(requiresTarget(device)&&!target)}>{owner?t('Add game','Додати гру'):t('Request installation','Запит на встановлення')}</button>
+  <button type="submit" ref={installButton} disabled={!file||pending}>{installLabel}</button>
   <p className="file-upload-state" role={failed?'alert':'status'}>{message}</p>
  </form>
+ {prepared&&<InstallPlacementDialog device={device} opener={installButton.current} game={gameName} bytes={prepared.size} exact
+  confirmLabel={installLabel} onDismiss={()=>setPrepared(undefined)} onConfirm={target=>void confirm(target)}/>}
+ </>
 }

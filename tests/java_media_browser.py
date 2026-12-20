@@ -105,7 +105,7 @@ with sync_playwright() as pw:
     expect(form.get_by_role('heading',name='Import Game')).to_be_visible()
     file_picker.set_input_files(dict(name='Racer.jar',mimeType='application/java-archive',buffer=b'not a game'))
     expect(form.get_by_role('alert')).to_contain_text('Unsupported game format')
-    expect(form.get_by_role('button',name='Add game')).to_be_disabled()
+    expect(form.get_by_role('button',name='Install')).to_be_disabled()
     file_picker.set_input_files(dict(name='Archive.jar',mimeType='application/java-archive',buffer=archive('Manifest-Version: 1.0\r\n\r\n')))
     expect(form.get_by_role('alert')).to_contain_text('Unsupported game format')
     assert not imports
@@ -144,7 +144,7 @@ with sync_playwright() as pw:
     expect(media.get_by_text('From the game manifest.')).to_be_visible()
     form.locator('input[type=file]').nth(2).set_input_files(dict(name='gameplay.png',mimeType='image/png',buffer=red))
     expect(media.locator('canvas')).to_be_visible()
-    page.get_by_role('button',name='Add game',exact=True).click()
+    page.get_by_role('button',name='Install',exact=True).click()
     expect(form.get_by_role('status')).to_contain_text('Queued.')
     expected=bytes([3]*8+[0]*8)*16
     assert imports[-1]['package']==b'fixture J2P' and imports[-1]['icon']==expected
@@ -157,13 +157,13 @@ with sync_playwright() as pw:
     expect(media.locator('.java-icon-previews .game-icon')).to_have_count(0)
     form.locator('input[type=file]').nth(1).set_input_files(dict(name='oversized.png',mimeType='image/png',buffer=oversize))
     expect(media.get_by_role('alert')).to_contain_text('Choose a valid PNG or JPEG')
-    page.get_by_role('button',name='Add game',exact=True).click()
+    page.get_by_role('button',name='Install',exact=True).click()
     expect(form.get_by_role('status')).to_contain_text('Queued.')
     assert imports[-1]==b'fixture J2P'
 
     file_picker.set_input_files(dict(name='from-package.jar',mimeType='application/octet-stream',buffer=package))
     expect(media.locator('.java-artwork strong')).to_have_text('Packaged Racer')
-    page.get_by_role('button',name='Add game',exact=True).click()
+    page.get_by_role('button',name='Install',exact=True).click()
     expect(form.get_by_role('status')).to_contain_text('Queued.')
     assert imports[-1]==package
 
