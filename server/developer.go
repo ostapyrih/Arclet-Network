@@ -173,12 +173,12 @@ func developerProject(ctx context.Context, tx *sql.Tx, uid int64, in request, ou
 		 'listing_changes',CASE WHEN owner_id=$2 AND (baseline.id IS NOT NULL OR $3::integer>0) THEN diff.changes END,'legacy_version',$3::integer,
 		 'cover_removed',owner_id=$2 AND 'cover'=ANY(p.listing_removed_assets) AND NOT (p.assets ? 'cover'),
 		 'listing_revision',p.services_revision,'native_upload_bytes',CASE WHEN p.owner_id=$2 THEN $6::integer ELSE 0 END,
-		 'archive_store_review',p.owner_id=$2 AND $7::boolean,'icon_removed',owner_id=$2 AND 'icon'=ANY(p.listing_removed_assets),
+		 'icon_removed',owner_id=$2 AND 'icon'=ANY(p.listing_removed_assets),
 		 'test_group',CASE WHEN owner_id=$2 THEN `+testerGroupView+` END,
 		 'testers',CASE WHEN owner_id=$2 THEN COALESCE((SELECT json_agg(a.nick ORDER BY a.nick)
 		   FROM developer_testers t JOIN accounts a ON a.id=t.account_id WHERE t.project=p.game),'[]') ELSE '[]' END,
 		 'builds',COALESCE((SELECT json_agg(b ORDER BY b.created_at DESC) FROM
-		   (SELECT b.sha512,b.version,b.bytes,b.architectures,b.policy,b.created_at,b.original_release,b.compatibility,b.package_inspection,b.test_shared,(`+legacyBuildArchive+`) AS legacy_database_archive,
+		   (SELECT b.sha512,b.version,b.bytes,b.architectures,b.policy,b.created_at,b.original_release,b.compatibility,b.package_inspection,b.test_shared,
 		      CASE WHEN NOT (`+storeReleasedBuild+`) THEN to_char(b.test_expires_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS"Z"') END AS test_expires_at,
 		      CASE WHEN NOT (`+storeReleasedBuild+`) THEN NOT (`+testPermitLive+`) END AS test_expired,
 		      (`+storeReleasedBuild+`) AS published
@@ -190,7 +190,7 @@ func developerProject(ctx context.Context, tx *sql.Tx, uid int64, in request, ou
 		    WHERE s.project=$1) s),'[]') ELSE '[]' END)
 		 FROM developer_projects p `+listingBaselineJoin+` CROSS JOIN (SELECT $4::jsonb AS legacy) initial `+listingDiffJoin+`
 		 WHERE game=$1 AND (owner_id=$2 OR
-		   EXISTS(SELECT FROM developer_testers WHERE project=p.game AND account_id=$2))`, in.Game, uid, legacyVersion(in.Game), legacyListingBaseline(in.Game), testGroupLimit, in.nativeUploadLimit, storeLargePublishingReady()).Scan(&data)
+		   EXISTS(SELECT FROM developer_testers WHERE project=p.game AND account_id=$2))`, in.Game, uid, legacyVersion(in.Game), legacyListingBaseline(in.Game), testGroupLimit, in.nativeUploadLimit).Scan(&data)
 	case "create":
 		if legacyGame(in.Game) || in.Game == "pixel-yard" {
 			return errConflict
@@ -306,22 +306,17 @@ func developerProject(ctx context.Context, tx *sql.Tx, uid int64, in request, ou
 		if err := tx.QueryRowContext(ctx, `SELECT true FROM developer_projects WHERE game=$1 AND owner_id=$2 FOR UPDATE`, in.Game, uid).Scan(&owned); err != nil {
 			return err
 		}
-		archive, archiveErr := archiveReviewBuild(ctx, tx, in.Game, in.Code)
-		if archiveErr != nil {
-			return archiveErr
-		}
-		sourceBytes, finalBytes := archive.parameters()
 		var id int64
-		err = tx.QueryRowContext(ctx, `INSERT INTO developer_submissions(project,sha512,title,description,title_en,description_en,assets,genre,archive_source_bytes,archive_final_bytes)
-		 SELECT p.game,b.sha512,p.title,p.description,p.title_en,p.description_en,p.assets,p.genre,$6::bigint,$7::bigint
+		err = tx.QueryRowContext(ctx, `INSERT INTO developer_submissions(project,sha512,title,description,title_en,description_en,assets,genre)
+		 SELECT p.game,b.sha512,p.title,p.description,p.title_en,p.description_en,p.assets,p.genre
 		  FROM developer_projects p JOIN developer_builds b ON b.project=p.game
 		 WHERE p.game=$1 AND p.owner_id=$2 AND b.sha512=$3 AND b.version>$4 AND p.genre IS NOT NULL
-		  AND (b.bytes<=$5 AND $6::bigint IS NULL OR b.bytes=$6::bigint)
+		  AND b.bytes<=$5
 		  AND (SELECT count(DISTINCT value) FROM jsonb_each_text(p.assets)
 		       WHERE key ~ '^screen[1-6]$')>=2 AND NOT EXISTS(
 		  SELECT FROM developer_submissions s JOIN developer_builds old ON old.project=s.project AND old.sha512=s.sha512
 		  WHERE s.project=p.game AND s.status='published' AND old.version>=b.version) RETURNING id`,
-			in.Game, uid, in.Code, legacyVersion(in.Game), githubFileLimit, sourceBytes, finalBytes).Scan(&id)
+			in.Game, uid, in.Code, legacyVersion(in.Game), githubFileLimit).Scan(&id)
 		if err == sql.ErrNoRows {
 			return errConflict
 		}
@@ -363,7 +358,7 @@ func developerProject(ctx context.Context, tx *sql.Tx, uid int64, in request, ou
 		}
 		err = tx.QueryRowContext(ctx, `SELECT COALESCE(json_agg(s ORDER BY s.id),'[]') FROM
 		 (SELECT s.id,s.project,s.sha512,s.listing_only,s.title,s.description,s.title_en,s.description_en,s.assets,s.status,s.dispatch_at,s.workflow_run,s.workflow_failed,s.removed_assets,s.genre,
-		  b.version,b.bytes,b.architectures,b.policy,b.compatibility,b.package_inspection,(`+legacyBuildArchive+`) AS legacy_database_archive,a.nick
+		  b.version,b.bytes,b.architectures,b.policy,b.compatibility,b.package_inspection,a.nick
 		  FROM developer_submissions s JOIN developer_projects p ON p.game=s.project
 		  LEFT JOIN developer_builds b ON b.project=s.project AND b.sha512=s.sha512
 		  JOIN accounts a ON a.id=p.owner_id WHERE s.status='review' OR (s.status='approved' AND
@@ -381,11 +376,17 @@ func developerProject(ctx context.Context, tx *sql.Tx, uid int64, in request, ou
 		 WHERE s.id=$1 AND NOT s.listing_only AND s.status IN ('review','approved')`, in.Job); err != nil {
 			return err
 		}
-		archive, archiveErr := archiveReviewForApproval(ctx, tx, in.Job)
-		if archiveErr != nil {
-			return archiveErr
+		// A historical archive-bound review cannot be redispatched as if
+		// its source were an ordinary private GitHub Contents build.
+		var ordinary bool
+		if err := tx.QueryRowContext(ctx, `SELECT s.archive_source_bytes IS NULL AND b.bytes<=$2
+		 FROM developer_submissions s JOIN developer_builds b ON b.project=s.project AND b.sha512=s.sha512
+		 WHERE s.id=$1 AND NOT s.listing_only AND s.status IN ('review','approved') FOR UPDATE OF s`, in.Job, githubFileLimit).Scan(&ordinary); err != nil {
+			return err
 		}
-		out.storeArchiveBytes = archive.source
+		if !ordinary {
+			return errConflict
+		}
 		if err := checkAchievementReview(ctx, tx, in.Job); err != nil {
 			return err
 		}

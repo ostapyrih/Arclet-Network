@@ -5,8 +5,11 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
 	"crypto/sha256"
+	"crypto/sha512"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -17,6 +20,7 @@ import (
 	"strconv"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -197,7 +201,7 @@ func TestDeveloperBuildUploadProviderHTTP(t *testing.T) {
 				t.Fatalf("wrong measured provider limit: %v", d["native_upload_bytes"])
 			}
 			pkg := filepath.Join(dir, "game.arc")
-			expected := largeARCFixture(t, pkg, mode.limit)
+			expected := nativeUploadBoundaryFixture(t, pkg, mode.limit)
 			oversized := filepath.Join(dir, "oversize.arc")
 			if err := os.WriteFile(oversized, nil, 0600); err != nil {
 				t.Fatal(err)
@@ -240,13 +244,71 @@ func TestDeveloperBuildUploadProviderHTTP(t *testing.T) {
 					t.Fatalf("wrong digest %s", raw)
 				}
 			}
-			var history int
-			if err := db.QueryRow(`SELECT count(*) FROM developer_large_build_chunks WHERE project=$1`, game).Scan(&history); err != nil || history != 0 {
-				t.Fatalf("upload wrote DB payload: %d %v", history, err)
+			var historicalTable bool
+			if err := db.QueryRow(`SELECT to_regclass('developer_large_build_chunks') IS NOT NULL`).Scan(&historicalTable); err != nil {
+				t.Fatal(err)
+			}
+			if historicalTable {
+				var history int
+				if err := db.QueryRow(`SELECT count(*) FROM developer_large_build_chunks`).Scan(&history); err != nil || history != 0 {
+					t.Fatalf("upload wrote DB payload: %d %v", history, err)
+				}
 			}
 			if storage.writes.Load() != 1 {
 				t.Fatalf("expected one provider write, got %d", storage.writes.Load())
 			}
 		})
 	}
+}
+
+func nativeUploadBoundaryFixture(t *testing.T, path string, size int64) (nameHash string) {
+	t.Helper()
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if err := f.Truncate(size); err != nil {
+		t.Fatal(err)
+	}
+	body := compatibilityFixture(false, nil)[:compatTestEnd]
+	body[fxTable+3] = 3 // Native code plus file-backed (XIP2) resources
+	const trailerSize = 200
+	databytes := uint32(size - compatTestEnd - trailerSize)
+	le.PutUint32(body[fxTable+16:], databytes)
+	xip := make([]byte, 16)
+	copy(xip, "XIP2")
+	ramOffset := databytes &^ 15
+	le.PutUint32(xip[4:], ramOffset) // writable data ends where it begins here
+	le.PutUint32(xip[8:], ramOffset-16)
+	le.PutUint32(xip[12:], ramOffset)
+	key := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{27}, 32))
+	pub := key.Public().(ed25519.PublicKey)
+	cert := make([]byte, 128)
+	copy(cert, "ARCC")
+	copy(cert[8:], pub)
+	for at, data := range map[int64][]byte{
+		0: append(body, xip...), size - trailerSize: cert,
+		256 << 10:   []byte("first resource sentinel"),
+		size - 4096: []byte("last resource sentinel"),
+	} {
+		if _, err := f.WriteAt(data, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	read, err := syscall.Mmap(int(f.Fd()), 0, int(size), syscall.PROT_READ, syscall.MAP_SHARED)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer syscall.Munmap(read)
+	sig := ed25519.Sign(key, read[:size-72])
+	tail := append(append([]byte("ARSG"), pub[:4]...), sig...)
+	if _, err := f.WriteAt(tail, size-72); err != nil {
+		t.Fatal(err)
+	}
+	h := sha512.New()
+	if n, err := io.Copy(h, f); n != size || err != nil {
+		t.Fatalf("wrong fixture size %d: %v", n, err)
+	}
+	return hex.EncodeToString(h.Sum(nil))
 }

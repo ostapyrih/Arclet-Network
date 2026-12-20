@@ -13,7 +13,6 @@ import (
 	"log"
 	"net/http"
 	"os"
-	"strconv"
 	"time"
 )
 
@@ -32,21 +31,12 @@ func storeWorkflow() githubBuilds {
 		}}}
 }
 
-func dispatchStore(ctx context.Context, release json.RawMessage, archiveSourceBytes int64) (int64, error) {
-	return dispatchStoreWith(ctx, storeWorkflow(), release, archiveSourceBytes)
+func dispatchStore(ctx context.Context, release json.RawMessage) (int64, error) {
+	return dispatchStoreWith(ctx, storeWorkflow(), release)
 }
 
-func dispatchStoreWith(ctx context.Context, store githubBuilds, release json.RawMessage, archiveSourceBytes int64) (int64, error) {
-	// Keep routing data out of release JSON. This amount is only passed
-	// from the committed, reviewed database archive binding, never HTTP input.
-	inputs := map[string]string{"release": string(release)}
-	if archiveSourceBytes != 0 {
-		if archiveSourceBytes <= githubFileLimit || archiveSourceBytes > largeBuildLimit {
-			return 0, errArchiveStoreInvalid
-		}
-		inputs["archived_source_bytes"] = strconv.FormatInt(archiveSourceBytes, 10)
-	}
-	body, err := json.Marshal(map[string]any{"ref": "main", "inputs": inputs})
+func dispatchStoreWith(ctx context.Context, store githubBuilds, release json.RawMessage) (int64, error) {
+	body, err := json.Marshal(map[string]any{"ref": "main", "inputs": map[string]string{"release": string(release)}})
 	if err != nil {
 		return 0, err
 	}

@@ -43,10 +43,6 @@ func effectiveNativeUploadLimit(store nativeBuildStorage) int64 {
 
 func activeNativeBuildStorage() nativeBuildStorage { return privateBuildStore() }
 
-// Read-only compatibility: provenance, not package size, identifies data
-// retained from the retired PostgreSQL upload path. Alias b belongs to builds.
-const legacyBuildArchive = `EXISTS(SELECT FROM developer_large_build_chunks legacy WHERE legacy.project=b.project AND legacy.sha512=b.sha512)`
-
 var githubRepo = regexp.MustCompile(`^[a-zA-Z0-9-]+/[a-zA-Z0-9_.-]+$`)
 
 type githubBuilds struct {
@@ -212,7 +208,6 @@ func (g githubBuilds) fetchNativeBuild(ctx context.Context, game, hash string, n
 
 func developerBuildsWithStore(db *sql.DB, slots chan struct{}, store nativeBuildStorage) http.Handler {
 	limit := effectiveNativeUploadLimit(store)
-	largeSlot := make(chan struct{}, 1)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var uid int64
 		if r.Method == http.MethodPost && r.Header.Get("Authorization") != "" {
@@ -268,42 +263,25 @@ func developerBuildsWithStore(db *sql.DB, slots chan struct{}, store nativeBuild
 			return
 		}
 		var size int64
-		var legacy bool
 		if !upload {
-			var owns bool
-			err = db.QueryRowContext(ctx, `SELECT b.bytes,p.owner_id=$3,`+legacyBuildArchive+` FROM developer_builds b
- JOIN developer_projects p ON p.game=b.project WHERE b.project=$1 AND b.sha512=$2`, game, hash, uid).Scan(&size, &owns, &legacy)
+			err = db.QueryRowContext(ctx, `SELECT bytes FROM developer_builds WHERE project=$1 AND sha512=$2`, game, hash).Scan(&size)
 			if err != nil {
 				http.Error(w, "unavailable", http.StatusServiceUnavailable)
 				return
 			}
-			if legacy && !owns {
-				http.NotFound(w, r)
-				return
-			}
 		}
-		if !legacy && (!store.buildStorageReady() || upload && limit <= 0) {
+		if !store.buildStorageReady() || upload && limit <= 0 {
 			http.Error(w, "private build storage is not configured", http.StatusServiceUnavailable)
 			return
 		}
 		if upload {
 			w.Header().Set("X-Arclet-Native-Upload-Bytes", strconv.FormatInt(limit, 10))
 		}
-		budget := slots
-		if legacy {
-			budget = largeSlot
-		}
 		select {
-		case budget <- struct{}{}:
-			defer func() { <-budget }()
+		case slots <- struct{}{}:
+			defer func() { <-slots }()
 		default:
 			http.Error(w, "build storage busy; retry shortly", http.StatusTooManyRequests)
-			return
-		}
-		if legacy {
-			ctx, cancel := extendLargeBuildDeadline(w, r)
-			defer cancel()
-			serveLargeBuild(ctx, w, r, db, uid, game, hash, size)
 			return
 		}
 

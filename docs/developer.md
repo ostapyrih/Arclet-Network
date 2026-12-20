@@ -468,43 +468,8 @@ parsing and memory use. Java ME import, the achievement sidecar, private
 on-console tests, final signed Store size and device media checks remain
 separate limits.
 
-The retired database-backed preview does not accept uploads and no new binary
-payloads are written to PostgreSQL. Previously retained private archives are
-identified by their actual storage records, remain owner-readable with their
-original SHA-512 verified, and are not deleted by the deployment. Backup and
-cleanup of historical binary rows require a separate, verified inventory.
-
-### Approved Store workflow access to archive bytes (disabled)
-
-The separate read-only `GET /api/v1/internal/store-builds/{review}/{game}/{source_sha512}`
-is **not** a browser download and is unmounted by default. Building a local
-candidate does not unlock large Store approvals or change v1 reconciliation.
-Enablement requires the full signed-catalog, publishing, and device path first.
-
-The opt-in `ARCLET_STORE_SOURCE_FETCH=1` requires the immutable GitHub
-repository ID in `ARCLET_STORE_SOURCE_REPOSITORY_ID` and an exact trusted
-workflow commit SHA in `ARCLET_STORE_SOURCE_WORKFLOW_SHA`. The only accepted
-issuer/JWKS are GitHub Actions' fixed URLs; the bearer token must target the
-single audience `arclet-store-builds`, identify the protected main ref and
-the exact dispatch workflow, and name the first attempt of the recorded run.
-GitHub supplies the run's source **Git commit** as the direct workflow SHA,
-not a hash of the YAML contents. Store registry-only commits change this
-pin, so the fixed-pin candidate is not an unattended deployment setup.
-Before enabling, either approve a separate trusted per-dispatch commit
-binding or use a reviewed immutable reusable fetch/signing workflow.
-Retry a failed run by redispatching through the approved Network path, not by
-rereading an old GitHub run with the same ID. Archive data is never served
-using a browser cookie, a CLI credential or an arbitrary artifact key.
-
-The database must still have the exact approved review, game, source hash and
-assigned workflow run, within 30 minutes of dispatch. The source is rehashed
-before any body is sent, and the approval is checked again after that read.
-A narrowly eligible pending registration returns HTTP 409 while dispatch records
-its run ID; this is not permission to read the bytes. On HTTP 200 the original
-source has an exact Content-Length. The publisher separately rechecks that
-length and SHA-512 before signing and may only publish final signed bytes if
-that resulting package is still at most 128 MiB. Never log workload tokens
-or raw issuer responses.
+Native packages are stored only in the configured private GitHub build
+repository. PostgreSQL stores metadata, not build payloads.
 
 ### Signed v2 Store catalog (two independent opt-ins; both off)
 
@@ -533,62 +498,3 @@ for the exact console and signed package variant, check mounted SD and at
 least the final signed bytes plus the staging reserve, then check again on
 the actual device. A storage-target preference or the old placement capability
 does not establish support for large native games.
-
-### Archived native Store publication (disabled by default)
-
-Enable the ordinary signed v2 catalog in Store and deploy its reviewed,
-immutable reusable archived workflow first. The Store caller and Network
-must both pin the same exact commit of `.github/workflows/publish-archived.yml`.
-Network `ARCLET_STORE_SOURCE_REUSABLE_SHA` pins both the reusable workflow
-reference and SHA in the GitHub identity; `ARCLET_STORE_SOURCE_WORKFLOW_SHA`
-is mutually exclusive and only for the older direct migration mode. The
-protected primary caller, original dispatch event, first attempt, immutable
-repository ID and exact registered run remain mandatory. A later registry-only
-commit does not change the pinned reusable workflow SHA.
-
-Network `ARCLET_STORE_LARGE_PUBLISH=1` unlocks submission/review/dispatch for
-archives above 100 MiB only when reusable workload access and signed v2
-reconciliation are already configured. Apply the archive review migration
-before enablement. The owner submits the exact inspected native package and an
-authorized reviewer approves it as usual. Source and expected final byte sizes
-are frozen with that review. The Source size is sent to GitHub only as the
-separate `archived_source_bytes` input, never from browser fields and never
-from arbitrary release metadata. A source with a 72-byte signature gains
-128 bytes when Store replaces it with the certified 200-byte trailer; an
-already certified 200-byte source does not grow. Both source and final signed
-package must fit the 128 MiB cap. The actual downloaded size/hash and final
-signing result are checked again by the signer.
-
-The authenticated workload can only read the exact active review and its
-committed source hash/size. Signed v2 reconciliation only marks that matching
-registered run, source, version and final package size published. Disabling
-large publishing does not remove existing private archives. Direct reviewer
-downloads, Testers and v2 web console installation remain unavailable for
-large archives; signing does not confer any console storage capability.
-
-### Legacy native build migration inventory
-
-The old archive accepted only files **strictly larger than 100 MiB**, while
-the current private GitHub Contents provider accepts **at most 100 MiB**.
-A valid legacy file cannot be copied to the current provider intact. Keep the
-verified owner download and historical review/permit data in place; do not
-drop the archive table, trim files or change a SHA to work around the provider.
-
-After the updated Network image is deployed, operators can run the
-read-only migration preflight from the Compose deployment:
-```sh
-docker compose exec -T api /arclet legacy-builds-inventory
-# Repeat with the next_cursor from the preceding JSON page, if present:
-docker compose exec -T api /arclet legacy-builds-inventory --limit 5 --after '<next_cursor>'
-```
-
-The command verifies the exact byte count, ordered parts and SHA-512 using the
-same check as private downloads. A valid oversized archive is reported as
-`verified_over_provider_limit`, not corruption. Missing, damaged and invalid
-historical records are reported separately for investigation. The command
-reads only PostgreSQL, never calls GitHub, and changes no storage, ownership,
-reviews or releases. It writes no files and prints only internal identifiers,
-sizes and status; keep the output private. If interrupted, rerun the previous
-page. It is not a linked-table backup, and there is no apply mode on the
-current provider. A future provider that can fit the originals will need a
-separate verified copy and cutover before any cleanup.
