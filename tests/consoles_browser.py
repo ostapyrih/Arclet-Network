@@ -16,6 +16,7 @@ owner = dict(number=12, name='Breadboard Mono', owner=True, serial='ARC-7C4M-2F9
 player = dict(number=27, name='Тестова консоль', owner=False, serial='ARC-ABCD-EFGH-JKLM', online=False, firmware='0.1.30',
               free=0, games={'tetris':256}, queue=[dict(id=8, operation='remove', state='pending',
               game='other', nick='ostap', detail='')])
+owner.update(storage=dict(internal=dict(state='mounted', free=400*1024, total=1024**2), sd=dict(state='mounted', free=6*1024**3, total=8*1024**3)), storageSeen='2026-01-02T03:04:05Z')
 devices = [owner, player]
 writes = []
 failed = False
@@ -86,6 +87,9 @@ with sync_playwright() as pw:
             p.screenshot(path=os.environ['SNAPSHOTS']+'/arclet-consoles-built-'+label+'.png', full_page=True)
 
     expect(p.locator('.hero h2')).to_have_text(owner['name'])
+    expect(p.locator('.hero .stats')).to_contain_text('6 GiB вільно з 8 GiB')
+    expect(p.locator('.hero .stats')).to_contain_text('400 KiB вільно з 1 MiB')
+    expect(p.locator('.hero time')).to_have_attribute('datetime',owner['storageSeen'])
     expect(p.locator('.queueRow').first).to_contain_text('Tiny Dungeon')
     expect(p.locator('.game .gdesc')).to_have_text(['Версія 1.1.0','Версія 0.1.1','Версія 1.0.2'])
     expect(p.locator('.library .gameIcon svg.game-icon')).to_have_count(2)

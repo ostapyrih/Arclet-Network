@@ -1,6 +1,6 @@
 // Pick only resources explicitly named by the MIDlet that Arclet runs (MIDlet-1).
-// This preview reader is not the package converter; unrecognized media never
-// prevents the existing JAR/J2P flow. It never writes files or resolves URLs.
+// Identify a MIDlet archive and preview its optional media. The converter still
+// validates the archive/classes. This reader never writes files or resolves URLs.
 const manifestPath='META-INF/MANIFEST.MF'
 const text=new TextDecoder('utf-8',{fatal:true})
 const manifestLimit=32*1024
@@ -90,13 +90,14 @@ function resource(value:string|undefined){
 }
 
 export async function inspectJarMedia(file:File){
- if(file.size>16*1024*1024)return {}
+ if(file.size>16*1024*1024)return
  const read=centralDirectory(await file.arrayBuffer())
- if(!read)return {}
+ if(!read)return
  const manifest=await read(manifestPath,manifestLimit)
- if(!manifest)return {}
+ if(!manifest)return
  const fields=manifestFields(text.decode(manifest))
  const parts=fields.get('midlet-1')?.split(',')??[]
+ if(parts.length<3||!parts[parts.length-1]?.trim())return
  const title=(fields.get('midlet-name')||parts[0]?.trim())?.slice(0,120)
  const candidates=Array.from(new Set([resource(parts.length>=3?parts[1]:undefined),resource(fields.get('midlet-icon'))]))
  return {title,icons:async function*(){

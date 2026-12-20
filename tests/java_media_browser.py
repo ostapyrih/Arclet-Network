@@ -102,7 +102,14 @@ with sync_playwright() as pw:
     page.locator('.tools').click()
     form=page.locator('.game-upload')
     file_picker=form.locator('input[type=file]').first
-    file_picker.set_input_files(dict(name='Racer.jar',mimeType='application/java-archive',buffer=archive(manifest)))
+    expect(form.get_by_role('heading',name='Import Game')).to_be_visible()
+    file_picker.set_input_files(dict(name='Racer.jar',mimeType='application/java-archive',buffer=b'not a game'))
+    expect(form.get_by_role('alert')).to_contain_text('Unsupported game format')
+    expect(form.get_by_role('button',name='Add game')).to_be_disabled()
+    file_picker.set_input_files(dict(name='Archive.jar',mimeType='application/java-archive',buffer=archive('Manifest-Version: 1.0\r\n\r\n')))
+    expect(form.get_by_role('alert')).to_contain_text('Unsupported game format')
+    assert not imports
+    file_picker.set_input_files(dict(name='Racer.bin',mimeType='application/octet-stream',buffer=archive(manifest)))
     media=form.locator('.java-import-media')
     expect(media.get_by_text('From the game manifest.')).to_be_visible()
     expect(media.locator('.java-artwork strong')).to_have_text('Mini Racer')
@@ -154,7 +161,7 @@ with sync_playwright() as pw:
     expect(form.get_by_role('status')).to_contain_text('Queued.')
     assert imports[-1]==b'fixture J2P'
 
-    file_picker.set_input_files(dict(name='from-package.j2p',mimeType='application/octet-stream',buffer=package))
+    file_picker.set_input_files(dict(name='from-package.jar',mimeType='application/octet-stream',buffer=package))
     expect(media.locator('.java-artwork strong')).to_have_text('Packaged Racer')
     page.get_by_role('button',name='Add game',exact=True).click()
     expect(form.get_by_role('status')).to_contain_text('Queued.')

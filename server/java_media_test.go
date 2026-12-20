@@ -176,11 +176,12 @@ func TestPrivateJavaMediaHTTP(t *testing.T) {
 		t.Fatalf("legacy protocol changed: %s", old)
 	}
 	var command struct {
-		ID         int64
-		Game, Icon string
+		ID              int64
+		Game, Icon      string
+		Format, Runtime string
 	}
 	cur := syncResponse(owner, 0, true, obj{})
-	if err := json.Unmarshal(cur, &command); err != nil || command.ID < 1 || command.Game != game ||
+	if err := json.Unmarshal(cur, &command); err != nil || command.ID < 1 || command.Game != game || command.Format != "j2p" || command.Runtime != "j2me" ||
 		command.Icon != base64.StdEncoding.EncodeToString(icon) || bytes.Contains(cur, []byte("cover")) {
 		t.Fatalf("bad icon wire: %s (%v)", cur, err)
 	}
@@ -231,6 +232,27 @@ func TestPrivateJavaMediaHTTP(t *testing.T) {
 	}
 	if b := fw(owner, "package", 0, obj{"job": plain.ID}, 200); !bytes.Equal(b, raw) {
 		t.Fatal("plain J2P bytes changed")
+	}
+	// A persisted mismatched pair cannot be treated as Java. Test a rolling
+	// deploy afterward: both labels absent preserves the strict legacy path.
+	if _, err := db.Exec("UPDATE commands SET import_format=NULL WHERE id=$1", plain.ID); err == nil {
+		t.Fatal("partial pair accepted by schema")
+	}
+	exec("UPDATE commands SET import_runtime='wrong' WHERE id=$1", plain.ID)
+	fw(owner, "package", 0, obj{"job": plain.ID}, 401)
+	if cmd := syncResponse(owner, 0, true, obj{}); string(cmd) != "{}" {
+		t.Fatalf("mismatched runtime claimed: %s", cmd)
+	}
+	exec("UPDATE commands SET import_format=NULL,import_runtime=NULL WHERE id=$1", plain.ID)
+	if cmd := syncResponse(owner, 0, true, obj{}); !bytes.Contains(cmd, []byte(legacy)) ||
+		bytes.Contains(cmd, []byte(`"format"`)) || bytes.Contains(cmd, []byte(`"runtime"`)) {
+		t.Fatalf("untyped legacy job changed: %s", cmd)
+	}
+	exec("UPDATE commands SET package=$2 WHERE id=$1", plain.ID, raw[:32])
+	fw(owner, "package", 0, obj{"job": plain.ID}, 409)
+	exec("UPDATE commands SET package=$2 WHERE id=$1", plain.ID, raw)
+	if b := fw(owner, "package", 0, obj{"job": plain.ID}, 200); !bytes.Equal(b, raw) {
+		t.Fatal("validated legacy payload changed")
 	}
 	games[legacy] = 1
 	_ = syncResponse(owner, 0, true, obj{"job": plain.ID, "outcome": "done"})

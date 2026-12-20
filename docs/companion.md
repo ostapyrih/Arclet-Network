@@ -36,16 +36,19 @@ excluded. Java ME web imports use the same queue (phase 7.5).
 Run tests/companion.py and tests/store_browser.py with Python on a disposable
 local Compose instance. Browser tests require Playwright and Chromium.
 
-## Private Java ME imports
+## Private game imports
 
-Upgrade the API and apply migration 004 before updating consoles. Keep the
+Upgrade the API and apply migration 063 before updating consoles. Java ME is
+the first supported format. Migration 063 labels queued Java imports without
+altering their payloads or approval status. Keep the
 proxy upload limit at least 5 MiB. Preserve Content-Length on package
 responses, disable caching and avoid recording bodies. The website hosts
 the converter and class library under /id/java/ on the API origin.
 
-Under /id/, choose a console and a JAR or a prepared J2P. The browser
-converts JARs locally with automatic dimensions or a fallback such as
-128x128. J2P input is sent unchanged. The browser accepts input up to
+Under /id/, choose a console and open **Console tools → Import Game**.
+The browser identifies Java ME archives and prepared packages by their
+contents, not filename. Java ME JARs are converted locally with automatic
+dimensions or a fallback such as 128x128. J2P input is sent unchanged. The browser accepts input up to
 16 MiB. The service limits the expanded image to 4 MiB, the package to
 4 MiB plus 4096 bytes and active imports to eight per console. Available
 storage and the target board's image slot may impose lower limits.
@@ -53,8 +56,12 @@ storage and the target board's image slot may impose lower limits.
 * POST /api/v1/id/import?console=N takes application/octet-stream and
   requires the site cookie. The service checks block sizes, DEFLATE, CRC
   and headers, derives the suite ID and queues an owner or guest request.
-* POST /api/v1/id/sync?java=1 advertises support for import commands.
-  Older firmware keeps processing ordinary Store jobs.
+  The server, not the client, chooses the command's `format` and `runtime`.
+* POST /api/v1/id/sync?java=1 advertises support for Java ME imports. The
+  pending or claimed import includes `format: "j2p"` and `runtime: "j2me"`.
+  Both fields may be absent on a legacy Java request; the payload still
+  needs validation. Firmware that does not advertise Java keeps processing
+  ordinary Store jobs.
 * POST /api/v1/id/package accepts the console's authenticated JSON with
   job ID. Only the target console can stream the running job, including
   retries. The response is binary. The firmware checks the expected ID
@@ -87,6 +94,37 @@ is updated without new artwork, and removed on owner sync after uninstall
 or owner unlink. There is a per-console limit of 64 Java artwork entries.
 New firmware opts in to receive the compact icon, which it stores locally
 for offline use. Older firmware still imports the unchanged same J2P bytes.
+
+## Games storage on a linked console
+
+Per-install storage is independent of the shared Games setting. Modern firmware
+advertises `placement=1` on sync, pending and private package retrieval. An
+import or new Store install may carry `storage_target` (`internal` or `sd`).
+Requests without a target retain existing behavior. Updates stay on their
+installed volume. A target-aware job is not sent to legacy/downgraded clients;
+imports include the actual validated upload size as `package_bytes`. The console
+still verifies its own free space, catalog/package information and storage
+before writing. The website treats free-space reports older than 45 seconds
+as unknown, not zero.
+
+After migration 066, the owner's first compatible home sync seeds the shared
+Games storage policy from the actual console setting (`internal`, `sd`, or
+`ask`). Compatible owner home syncs advertise `gameprefs=1` and may send
+`gameStorage:{policy,baseRevision,dirty,ackRevision?}`. A website edit supplies
+`storage_target` and the last confirmed `storage_revision` to
+`POST /api/v1/id/storage-preference` with `action:"set"`. Only owners may
+write. A former owner's cached device sync cannot affect the setting; non-owner
+firmware sync ignores this part of the body without invalidating its session. The website shows confirmed and pending values separately and uses the
+confirmed policy for installs until firmware acknowledges a pending revision
+after saving the setting. Choosing a location for one job doesn't change it.
+
+A stale physical edit does not overwrite the server. It gets `conflict:true`
+along with the confirmed policy so it can resolve the conflict explicitly.
+A current physical edit that arrives while a web edit is pending supersedes
+it visibly; that operation's revision cannot be acknowledged later.
+On unlink/owner transfer the old state and pending work are removed. A stale
+acknowledgement with no canonical state receives `gameStorageReset:true`; a
+subsequent clean sync seeds from the actual physical setting again.
 
 ## Closed play sessions
 
