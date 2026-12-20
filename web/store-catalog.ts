@@ -13,6 +13,14 @@ function publish(next:Snapshot){snapshot=next;for(const listener of listeners)li
 const subscribe=(listener:()=>void)=>{listeners.add(listener);return()=>{listeners.delete(listener)}}
 const getSnapshot=()=>snapshot
 
+// A v1 click may await a device refresh while the catalog transitions to a
+// signed read-only v2 edition, or v2 fails. Recheck the latest external store
+// at the write boundary instead of trusting an old render's protocol.
+export function canQueueStoreGame(game:Pick<CatalogGame,'id'|'versionCode'>){
+ if(snapshot.status!=='ready'||snapshot.protocol!==1||!snapshot.games?.has(game.id))return false
+ return snapshot.games.get(game.id)?.versionCode===game.versionCode
+}
+
 export function refreshStoreCatalog(force=true){
  if(pending)return pending
  if(!force&&Date.now()<freshUntil)return

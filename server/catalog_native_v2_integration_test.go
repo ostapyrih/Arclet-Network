@@ -104,7 +104,7 @@ func TestNativeV2BrowsingThroughStore(t *testing.T) {
 		t.Skip("requires compiled web bundle and Chromium")
 	}
 	fixture := newNativeV2Fixture(t, 0, 0)
-	var badIndex, badDetail atomic.Bool
+	var badIndex, badDetail, legacyPreview atomic.Bool
 	var enqueued atomic.Int32
 	reader := nativeV2Reader{root: fixture.root, get: func(ctx context.Context, key string, limit int) ([]byte, error) {
 		if (badIndex.Load() && key == nativeV2IndexPath+".sig") ||
@@ -114,15 +114,23 @@ func TestNativeV2BrowsingThroughStore(t *testing.T) {
 		return fixture.get(ctx, key, limit)
 	}}
 	mux := http.NewServeMux()
-	mux.Handle("GET "+nativeV2Route+"{document...}", nativeV2HTTP(reader, true))
+	legacyRoute, nativeRoute := nativeV2HTTP(reader, false), nativeV2HTTP(reader, true)
+	mux.HandleFunc("GET "+nativeV2Route+"{document...}", func(w http.ResponseWriter, r *http.Request) {
+		if legacyPreview.Load() {
+			legacyRoute.ServeHTTP(w, r)
+		} else {
+			nativeRoute.ServeHTTP(w, r)
+		}
+	})
 	mux.HandleFunc("GET /store/", func(w http.ResponseWriter, r *http.Request) { http.ServeFile(w, r, "../web/index.html") })
 	mux.Handle("GET /id/", http.StripPrefix("/id/", http.FileServer(http.Dir("../web/dist"))))
 	mux.HandleFunc("POST /api/v1/id/me", func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, `{"nick":"FixtureUser"}`) })
 	mux.HandleFunc("POST /api/v1/id/devices", func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprint(w, `{"devices":[{"number":1,"name":"Fixture Console","owner":true,"online":true,"firmware":"0.2.7","canPlace":true,"games":{},"queue":[],"storage":{"sd":{"state":"mounted","total":1073741824,"free":1073741824}}}]}`)
+		fmt.Fprint(w, `{"devices":[{"number":1,"name":"Fixture Console","owner":true,"online":true,"firmware":"0.2.7","canPlace":true,"gameStorage":{"policy":"ask","revision":1},"games":{},"queue":[],"storage":{"sd":{"state":"mounted","total":1073741824,"free":1073741824}}}]}`)
 	})
 	mux.HandleFunc("POST /api/v1/id/enqueue", func(w http.ResponseWriter, r *http.Request) { enqueued.Add(1); fmt.Fprint(w, "{}") })
 	mux.HandleFunc("POST /test/change", func(w http.ResponseWriter, r *http.Request) {
+		legacyPreview.Store(r.URL.Query().Get("legacy") == "on")
 		badIndex.Store(r.URL.Query().Get("index") == "bad")
 		badDetail.Store(r.URL.Query().Get("detail") == "bad")
 		w.WriteHeader(204)

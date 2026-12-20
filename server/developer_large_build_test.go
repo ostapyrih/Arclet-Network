@@ -114,6 +114,7 @@ func TestDeveloperLargeNativeBuildHTTP(t *testing.T) {
 	}
 	t.Setenv("ARCLET_ENV", "development")
 	t.Setenv("ARCLET_PRIVATE_LARGE_BUILDS", "0")
+	t.Setenv("ARCLET_STORE_LARGE_PUBLISH", "0")
 	t.Setenv("ARCLET_TEST_SIGNING_SEED", strings.Repeat("26", 32))
 	db := isolatedLoopbackBuildDB(t)
 	execSQL := func(q string, args ...any) {
@@ -265,7 +266,9 @@ func TestDeveloperLargeNativeBuildHTTP(t *testing.T) {
 		b, _ := json.Marshal(map[string]string{"action": action, "game": game, "code": wantHash})
 		return call("POST", "/api/v1/id/developer", token, "application/json", bytes.NewReader(b), int64(len(b)))
 	}
-	respBody(action(cookie, "submit"), 409)
+	if got := respBody(action(cookie, "submit"), http.StatusServiceUnavailable); !bytes.Contains(got, []byte("large Store publishing is not enabled")) {
+		t.Fatalf("Store submit did not fail at the default-off publication gate: %s", got)
+	}
 	respBody(action(cookie, "publishTestBuild"), 409)
 	respBody(call("GET", buildPath+"/"+wantHash, guest, "", nil, 0), 404)
 	t.Setenv("ARCLET_PRIVATE_LARGE_BUILDS", "0") // previously retained owner archive remains downloadable

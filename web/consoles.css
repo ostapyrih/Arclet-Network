@@ -61,7 +61,7 @@
 .consoles .online{display:inline-flex;align-items:center;gap:6px;color:#cdf8a7;font-size:11px;font-weight:720;background:#263f29;border-radius:20px;padding:4px 8px;white-space:nowrap}
 .consoles .online:before{content:'';height:6px;width:6px;border-radius:50%;background:#aaf476}
 .consoles .titleline{display:flex;align-items:center;gap:9px;flex-wrap:wrap}
-.consoles .stats{border-top:1px solid #324038;display:grid;grid-template-columns:repeat(3,1fr);margin-top:13px;padding-top:10px;gap:7px}
+.consoles .stats{border-top:1px solid #324038;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));margin-top:13px;padding-top:10px;gap:7px}
 .consoles .stats div{padding:0 10px;border-left:1px solid #324038}
 .consoles .stats div:first-child{padding-left:0;border-left:0}
 .consoles .stats small,.consoles .qdesc,.consoles .gdesc,.consoles .quiet{color:var(--muted);font-size:11px}
@@ -127,7 +127,9 @@
  .consoles .hero h2{font-size:19px}
  .consoles .titleline,.consoles .cardHead{gap:5px}
  .consoles .online{font-size:10px}
+ .consoles .stats{grid-template-columns:repeat(2,minmax(0,1fr))}
  .consoles .stats div{padding:0 5px}
+ .consoles .stats div:nth-child(odd){padding-left:0;border-left:0}
  .consoles .stats strong{font-size:13px}
  .consoles .rowMain b{font-size:12px}
  .consoles .queueRow.pending .actions{margin-left:40px}

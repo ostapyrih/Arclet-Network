@@ -1,6 +1,9 @@
+import {useId,useState} from 'react'
+import {ModalFrame} from './modal-frame'
+import './install-placement.css'
 import {Dropdown} from './dropdown'
 import {t} from './language'
-import {size,type Device,type GameStoragePolicy} from './console-data'
+import {consoleLabel,size,type Device,type GameStoragePolicy} from './console-data'
 
 export type InstallTarget='internal'|'sd'
 export function targetLabel(target:InstallTarget){
@@ -12,13 +15,22 @@ export function legacyTargetLabel(){
 export function requiresTarget(d:Device){
  return d.canPlace===true||!!d.gameStorage
 }
-export function resolveTarget(d:Device,choice:InstallTarget|''){
+// The pending website edit is not the console's effective setting yet.
+export function resolveTarget(d:Device){
  const current=d.gameStorage?.policy
- return choice||(current==='internal'||current==='sd'?current:undefined)
+ return current==='internal'||current==='sd'?current:undefined
+}
+export function asksInstallTarget(d:Device){
+ return d.canPlace===true&&d.gameStorage?.policy==='ask'
+}
+export function placementChanged(){
+ return t('The console storage setting changed. Press Install again.','Налаштування сховища консолі змінилося. Натисни «Встановити» ще раз.')
 }
 export function targetSupportError(d:Device,target:InstallTarget|undefined){
  if(!d.canPlace&&(target||d.gameStorage))return t('This firmware cannot honor the selected storage. Update the console and try again.',
   'Ця прошивка не може використати вибране сховище. Онови консоль і спробуй знову.')
+ if(d.canPlace===true&&!d.gameStorage)return t('The console has not reported its storage setting yet. Open its home screen to sync, then try again.',
+  'Консоль ще не повідомила налаштування сховища. Відкрий її головний екран для синхронізації і спробуй ще раз.')
  if(target){
   const reported=freshVolume(d,target)?.state
   if(reported==='unavailable')return t('Selected storage is unavailable.','Вибране сховище недоступне.')
@@ -67,16 +79,47 @@ export function GameStorageSetting({device,busy,save}:{
  </section>
 }
 
-export function InstallPlacement({device,target,change,busy,bytes,exact=false}:{
- device:Device,target:InstallTarget|undefined,change:(target:InstallTarget|'')=>void,busy:boolean,bytes?:number,exact?:boolean
-}){
+export function installPlacementError(device:Device,target:InstallTarget|undefined,bytes?:number){
+ const unsupported=targetSupportError(device,target)
+ if(unsupported)return unsupported
  const free=target?targetFree(device,target):undefined
- return <div className="install-placement">
-  {device.canPlace?<Dropdown label={t('Install to','Встановити у')} value={target??''} disabled={busy}
-   options={[{value:'',label:t('Choose storage','Вибрати сховище')},{value:'internal',label:targetLabel('internal')},{value:'sd',label:targetLabel('sd')}]}
-   onChange={value=>change(value as InstallTarget|'')}/>:<p className="sub">{legacyTargetLabel()}</p>}
-  {bytes!==undefined&&bytes>0&&<p className="sub">{exact?t('Package size: ','Розмір пакета: '):t('Download size: ','Розмір файлу: ')}{size(bytes)}.
-    {free!==undefined&&' '+t(size(free)+' free in the last report.',size(free)+' вільно за останнім звітом.')}</p>}
-  {targetSupportError(device,target)&&<p role="alert">{targetSupportError(device,target)}</p>}
- </div>
+ if(free!==undefined&&bytes!==undefined&&free<bytes)return spaceError(bytes-free,target)
+}
+
+export function InstallPlacementDialog({device,opener,game,bytes,exact=false,confirmLabel,onConfirm,onDismiss}:{
+ device:Device;opener:HTMLElement|null;game:string;bytes?:number;exact?:boolean;confirmLabel:string;
+ onConfirm:(target:InstallTarget)=>void;onDismiss:()=>void
+}){
+ const title=useId(),group=useId()
+ const [target,select]=useState<InstallTarget>()
+ const policyError=asksInstallTarget(device)?undefined:placementChanged()
+ const issue=(volume:InstallTarget)=>installPlacementError(device,volume,exact?bytes:undefined)
+ return <ModalFrame open className="install-dialog install-storage-dialog" opener={opener} labelledBy={title} onDismiss={onDismiss}>
+  {close=><>
+   <h2 id={title}>{t('Where do you want to install?','Куди встановити гру?')}</h2>
+   <p>{game} · {consoleLabel(device)}</p>
+   {bytes!==undefined&&bytes>0&&<p className="sub">{exact?t('Package size: ','Розмір пакета: '):t('Download size: ','Розмір файлу: ')}{size(bytes)}.</p>}
+   {policyError&&<p role="alert">{policyError}</p>}
+   <fieldset>
+    <legend>{t('Install to','Встановити у')}</legend>
+    {(['internal','sd'] as const).map(volume=>{
+     const name=volume==='internal'?t('Flash','Флеш-пам’ять'):'SD'
+     const error=issue(volume)
+     const free=targetFree(device,volume)
+     const description=error??(free===undefined?undefined:t(size(free)+' free',size(free)+' вільно'))
+     const id=group+'-'+volume
+     return <label key={volume} className="install-storage-option">
+      <input type="radio" name={group} value={volume} checked={target===volume} disabled={!!(policyError||error)}
+       aria-labelledby={id+'-name'} aria-describedby={description?id:undefined} onChange={()=>select(volume)}/>
+      <span><strong id={id+'-name'}>{name}</strong>{description&&<small id={id}>{description}</small>}</span>
+     </label>
+    })}
+   </fieldset>
+   <div className="install-storage-actions">
+    <button type="button" className="b" data-dialog-focus onClick={close}>{t('Cancel','Скасувати')}</button>
+    <button type="button" disabled={!target||!!policyError||!!(target&&issue(target))}
+     onClick={()=>{if(target&&!policyError&&!issue(target))onConfirm(target)}}>{confirmLabel}</button>
+   </div>
+  </>}
+ </ModalFrame>
 }
