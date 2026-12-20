@@ -66,6 +66,7 @@ type request struct {
 	Token                                      string
 
 	FactoryMAC string `json:"factoryMac"`
+	Board      string `json:"board"`
 
 	javaIcon, javaCover []byte
 	javaIcons           bool
