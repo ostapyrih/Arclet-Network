@@ -451,3 +451,127 @@ Cloud owner APIs already require the exact environment in their JSON body.
 Separating Development from Testers worker metrics in future requires recording
 trusted launch provenance and partitioning queue/runtime and usage records;
 existing mixed history cannot be relabeled.
+
+### Optional private large native builds (preview; off by default)
+
+The Developer Console keeps its existing 100 MiB upload, Testers and Store
+workflow. On a Linux API, a deployment can explicitly opt in with
+`ARCLET_PRIVATE_LARGE_BUILDS=1` after applying the storage migration and
+providing a suitably sized PostgreSQL volume and API temporary directory. Then
+an owner can upload and download .arc packages up to **128 MiB inclusive**.
+Above 100 MiB only native layouts with streamed resources and without Sessions
+are accepted. These builds cannot go to Testers, Store or a console through
+this preview. Java ME import and the existing 2 MiB private on-console test
+route are unchanged.
+
+Large uploads/downloads are bounded to eight minutes, have one dedicated slot
+per API replica, and need an on-disk temp spool (up to 128 MiB; do not use a
+RAM-backed temporary directory on a low-memory host). A shorter ingress buffer
+limit or timeout will still stop the
+transfer; configure this path specifically rather than removing other deadlines.
+The sample Caddy reverse proxy uses streaming without a request-body cap.
+For an 8-minute deadline, the raw transfer alone needs more than 2.24 Mbit/s
+at 128 MiB; allow headroom for package verification and database I/O. Review
+storage/backup/WAL usage before enabling: the payload is stored as private
+256 KiB chunks, with a 512 MiB per-owner and 2 GiB instance budget for this
+preview. No test permit is issued. An operator must decide the retention
+policy before enabling; no automatic deletion is performed. Turning off
+uploads does not disable authorized downloads of already stored builds.
+
+The public path still signs a reviewed artifact from the private build Git
+checkout and publishes with a signed Store catalog. Supporting large public
+releases also needs an authenticated signing input, a compatible public artifact
+host and catalog URL, and an SD-only install test on real hardware. Do not copy
+a private build directly to a public download route or use an unsigned catalog.
+
+### Approved Store workflow access to archive bytes (disabled)
+
+The separate read-only `GET /api/v1/internal/store-builds/{review}/{game}/{source_sha512}`
+is **not** a browser download and is unmounted by default. Building a local
+candidate does not unlock large Store approvals or change v1 reconciliation.
+Enablement requires the full signed-catalog, publishing, and device path first.
+
+The opt-in `ARCLET_STORE_SOURCE_FETCH=1` requires the immutable GitHub
+repository ID in `ARCLET_STORE_SOURCE_REPOSITORY_ID` and an exact trusted
+workflow commit SHA in `ARCLET_STORE_SOURCE_WORKFLOW_SHA`. The only accepted
+issuer/JWKS are GitHub Actions' fixed URLs; the bearer token must target the
+single audience `arclet-store-builds`, identify the protected main ref and
+the exact dispatch workflow, and name the first attempt of the recorded run.
+GitHub supplies the run's source **Git commit** as the direct workflow SHA,
+not a hash of the YAML contents. Store registry-only commits change this
+pin, so the fixed-pin candidate is not an unattended deployment setup.
+Before enabling, either approve a separate trusted per-dispatch commit
+binding or use a reviewed immutable reusable fetch/signing workflow.
+Retry a failed run by redispatching through the approved Network path, not by
+rereading an old GitHub run with the same ID. Archive data is never served
+using a browser cookie, a CLI credential or an arbitrary artifact key.
+
+The database must still have the exact approved review, game, source hash and
+assigned workflow run, within 30 minutes of dispatch. The source is rehashed
+before any body is sent, and the approval is checked again after that read.
+A narrowly eligible pending registration returns HTTP 409 while dispatch records
+its run ID; this is not permission to read the bytes. On HTTP 200 the original
+source has an exact Content-Length. The publisher separately rechecks that
+length and SHA-512 before signing and may only publish final signed bytes if
+that resulting package is still at most 128 MiB. Never log workload tokens
+or raw issuer responses.
+
+### Signed v2 Store catalog (two independent opt-ins; both off)
+
+`ARCLET_STORE_V2_READ=1` makes the Store web UI a **read-only native catalog
+preview**. The browser reads v2 through the same-origin
+`/api/v1/store/native-v2/` route: Network verifies the Store-certified detached
+signature, current revision, native type and size bounds before returning each
+index, page or detail. The preview does not expose an Install or Update action,
+even for a console that reports storage placement support. It does not expose
+system or driver documents or proxy game payloads. The ordinary v1 workflow
+remains the default. A missing, invalid or mixed modern edition is an error,
+never a request to open the older catalog.
+
+`ARCLET_STORE_V2_RECONCILE=1` makes Network reconcile reviewer-approved native
+releases and listings against v2 instead of v1. The verified signed catalog
+must mention the exact project, reviewer-approved build source hash, version
+and recorded workflow dispatch; failed or unregistered runs are not marked
+published. The final served package digest is separate from the uploaded
+source digest. v2 allows up to 128 MiB of **final signed bytes** in the main
+package and in each architecture-specific package. The legacy projection
+itself remains published and readable by old consumers. Neither flag approves,
+dispatches, publishes or installs a large build by itself.
+
+Before enabling an install workflow, use a verified compatibility/capability
+for the exact console and signed package variant, check mounted SD and at
+least the final signed bytes plus the staging reserve, then check again on
+the actual device. A storage-target preference or the old placement capability
+does not establish support for large native games.
+
+### Archived native Store publication (disabled by default)
+
+Enable the ordinary signed v2 catalog in Store and deploy its reviewed,
+immutable reusable archived workflow first. The Store caller and Network
+must both pin the same exact commit of `.github/workflows/publish-archived.yml`.
+Network `ARCLET_STORE_SOURCE_REUSABLE_SHA` pins both the reusable workflow
+reference and SHA in the GitHub identity; `ARCLET_STORE_SOURCE_WORKFLOW_SHA`
+is mutually exclusive and only for the older direct migration mode. The
+protected primary caller, original dispatch event, first attempt, immutable
+repository ID and exact registered run remain mandatory. A later registry-only
+commit does not change the pinned reusable workflow SHA.
+
+Network `ARCLET_STORE_LARGE_PUBLISH=1` unlocks submission/review/dispatch for
+archives above 100 MiB only when reusable workload access and signed v2
+reconciliation are already configured. Apply the archive review migration
+before enablement. The owner submits the exact inspected native package and an
+authorized reviewer approves it as usual. Source and expected final byte sizes
+are frozen with that review. The Source size is sent to GitHub only as the
+separate `archived_source_bytes` input, never from browser fields and never
+from arbitrary release metadata. A source with a 72-byte signature gains
+128 bytes when Store replaces it with the certified 200-byte trailer; an
+already certified 200-byte source does not grow. Both source and final signed
+package must fit the 128 MiB cap. The actual downloaded size/hash and final
+signing result are checked again by the signer.
+
+The authenticated workload can only read the exact active review and its
+committed source hash/size. Signed v2 reconciliation only marks that matching
+registered run, source, version and final package size published. Disabling
+large publishing does not remove existing private archives. Direct reviewer
+downloads, Testers and v2 web console installation remain unavailable for
+large archives; signing does not confer any console storage capability.

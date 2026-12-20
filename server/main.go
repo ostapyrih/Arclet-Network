@@ -167,6 +167,7 @@ func main() {
 	}
 	handler.Handle("POST /api/v1/id/{op}", identity(db, matches, cloudRPC))
 	handler.HandleFunc("GET /api/v1/id/java-cover", javaCoverHTTP(db))
+	handler.Handle("GET "+nativeV2Route+"{document...}", nativeV2HTTP(configuredNativeV2Reader(), storeNativeV2ReadEnabled()))
 	builds := developerBuilds(db, make(chan struct{}, 1))
 	assets := developerAssets(db, make(chan struct{}, 6))
 	handler.Handle("POST /api/v1/developer/services/{game}", serviceSettings(db))
@@ -186,6 +187,11 @@ func main() {
 	handler.HandleFunc("GET /api/v1/id/game-achievements/{game}/{code}/icon", playerAchievements)
 	handler.Handle("POST /api/v1/developer/builds/{game}", builds)
 	handler.Handle("GET /api/v1/developer/builds/{game}/{hash}", builds)
+	if source, err := configuredStoreSource(db); err != nil {
+		log.Print("approved Store signing input left unmounted: ", err)
+	} else if source != nil {
+		handler.Handle("GET "+storeSourcePath, source)
+	}
 	handler.Handle("POST /api/v1/developer/assets/{game}/{key}", assets)
 	handler.Handle("GET /api/v1/developer/assets/{game}/{key}", assets)
 	handler.Handle("POST /api/v1/developer/cli/{action}", developerCLI(db))

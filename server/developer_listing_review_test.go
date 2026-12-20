@@ -208,6 +208,9 @@ func TestDeveloperListingReview(t *testing.T) {
 	}
 	call(other, request{Action: "publishListing", Job: id}, errDenied)
 	dispatched := call(reviewer, request{Action: "publishListing", Job: id}, nil)
+	if dispatched.storeDispatchAt.IsZero() {
+		t.Fatal("Listing dispatch omitted committed generation")
+	}
 	var snapshot map[string]any
 	if err := json.Unmarshal(dispatched.Developer, &snapshot); err != nil ||
 		snapshot["kind"] != "listing" || snapshot["description_en"] != "Before review" || snapshot["genre"] != "puzzle" || snapshot["sha512"] != nil {

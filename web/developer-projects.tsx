@@ -37,11 +37,21 @@ const changeLabels = {
   title:t('Title','Назва'),description:t('Description','Опис'),genre:t('Category','Категорія'),
   cover:t('Cover','Обкладинка'),icon:t('Game icon','Іконка гри'),screenshots:t('Screenshots','Скріншоти')
 }
-type ProjectDetail = Project & Listing & {legacy_version?:number; listing_changes?:(keyof typeof changeLabels)[]; cover_removed?:boolean; icon_removed?:boolean; listing_review_allowed:boolean; listing_has_changes:boolean; listing_revision:number; builds:Build[]; submissions:Submission[]; testers:string[];test_group?:TestGroupState}
+type ProjectDetail = Project & Listing & {native_upload_bytes?:number;archive_store_review?:boolean;legacy_version?:number; listing_changes?:(keyof typeof changeLabels)[]; cover_removed?:boolean; icon_removed?:boolean; listing_review_allowed:boolean; listing_has_changes:boolean; listing_revision:number; builds:Build[]; submissions:Submission[]; testers:string[];test_group?:TestGroupState}
 type Review = (Build & {listing_only:false}|{listing_only:true;removed_assets?:('cover'|'icon')[]}) & Listing & {id:number; project:string; title:string; description:string; nick:string; status:'review'|'approved'; dispatch_at:string|null; workflow_run:number|null; workflow_failed:boolean}
 type Fields = Record<string, string | number>
 
 const projectURL = (game:string) => `/developer/games/${encodeURIComponent(game)}/`
+const legacyNativeUploadLimit=100*1024*1024
+const maxPrivateNativeUploadLimit=128*1024*1024
+const isPrivateArchive=(build:Build)=>build.bytes>legacyNativeUploadLimit
+const signedArchiveSize=(build:Build)=>{
+ const envelope=build.package_inspection?.signature_verification
+ if(envelope==='embedded_key_verified')return build.bytes
+ if(envelope==='envelope_only')return build.bytes+128
+}
+
+
 const buildURL = (game:string, hash='') => `/api/v1/developer/builds/${encodeURIComponent(game)}${hash?'/'+hash:''}`
 const assetURL = (game:string, key:string) => `/api/v1/developer/assets/${encodeURIComponent(game)}/${encodeURIComponent(key)}`
 const assetSlots = {
@@ -64,6 +74,12 @@ async function project<T>(action:string, fields:Fields={}, signal?:AbortSignal):
     const upgrade=typeof failure?.error==='string'&&failure.error.match(/^New uploads and build releases require Arclet SDK (\d+\.\d+\.\d+)\./)
     if(upgrade)throw Error(t(`This build needs Arclet SDK ${upgrade[1]}. Rebuild and upload it again before submitting for review.`,
       `Для цієї збірки потрібен Arclet SDK ${upgrade[1]}. Перезберіть і завантажте її знову перед поданням на перевірку.`))
+    if(failure?.error==='final signed Store package would exceed 128 MiB')
+      throw Error(t('The final signed package is larger than 128 MiB. Rebuild a smaller package and upload again.',
+        'Після підписання пакет перевищить 128 МіБ. Перезберіть менший пакет і завантажте його знову.'))
+    if(failure?.error==='archive is not an eligible streamed native Store build')
+      throw Error(t('This archive is not an eligible native build with streamed resources.',
+        'Цей архів не є сумісною нативною збіркою з потоковими ресурсами.'))
   }
 
   if(response.status===409) throw Error(action==='submit'
@@ -147,7 +163,9 @@ export function DeveloperProjects({game,analytics,nick}:{game:string;nick:string
   const publicVersion=published?.versionCode
   const publishedVersion=publicVersion??recordedVersion
   const listingPublished=publishedVersion!==undefined||detail?.listing_review_allowed===true
-  const canSubmit=(build:Build)=>!!detail?.owned&&!reviewOpen&&!build.published&&build.version>Math.max(recordedVersion??0,publicVersion??0)
+  const archiveReviewReady=(build:Build)=>!!detail?.archive_store_review&&isPrivateArchive(build)&&
+    (signedArchiveSize(build)??Infinity)<=maxPrivateNativeUploadLimit
+  const canSubmit=(build:Build)=>!!detail?.owned&&(!isPrivateArchive(build)||archiveReviewReady(build))&&!reviewOpen&&!build.published&&build.version>Math.max(recordedVersion??0,publicVersion??0)
   const buildReviews=detail?.owned?detail.submissions.filter(s=>!s.listing_only):[]
   const overviewBuildReview=buildReviews.find(inReview)??buildReviews.find(s=>s.status==='changes'&&
     detail?.builds.some(b=>b.sha512===s.sha512&&b.version>(publishedVersion??-1)&&
@@ -248,12 +266,14 @@ export function DeveloperProjects({game,analytics,nick}:{game:string;nick:string
     :detail.listing_has_changes?{text:t('Saved changes','Збережені зміни'),tone:'wait'}
     :{text:t('No changes','Немає змін'),tone:'live'}
   const [progress,setProgress]=useState('')
+  const uploadLimit=detail?.native_upload_bytes===maxPrivateNativeUploadLimit?maxPrivateNativeUploadLimit:legacyNativeUploadLimit
+  const limitMiB=uploadLimit/(1024*1024)
 
   function upload(files:File[]){
     void perform(async()=>{
       const file=files[0]
-      if(files.length!==1||!file.size||file.size>100*1024*1024||!file.name.toLowerCase().endsWith('.arc'))
-        throw Error(t('Choose one .arc file up to 100 MiB.','Виберіть один файл .arc до 100 МіБ.'))
+      if(files.length!==1||!file.size||file.size>uploadLimit||!file.name.toLowerCase().endsWith('.arc'))
+        throw Error(t(`Choose one .arc file up to ${limitMiB} MiB.`,`Виберіть один файл .arc до ${limitMiB} МіБ.`))
       setProgress(file.name)
       try{
         const response=await fetch(buildURL(game),{method:'POST',headers:{'Content-Type':'application/octet-stream'},body:file})
@@ -404,7 +424,7 @@ export function DeveloperProjects({game,analytics,nick}:{game:string;nick:string
       <p>{item.project} · {item.nick}{item.listing_only?'':' · '+item.architectures}{isStoreGenre(item.genre)&&` · ${genreLabel(item.genre)}`}</p>
       {item.listing_only
         ?<p><a href={storeGamePath(item.project)}>{t('Compare with the published listing','Порівняти з опублікованою сторінкою')}</a></p>
-        :<><PolicyLabel flags={item.policy}/><BuildDetailsFacts compatibility={item.compatibility} inspection={item.package_inspection}/><TestBuild game={item.project} build={item}/></>}
+        :<><PolicyLabel flags={item.policy}/><BuildDetailsFacts compatibility={item.compatibility} inspection={item.package_inspection}/>{!isPrivateArchive(item)&&<TestBuild game={item.project} build={item}/>}</>}
       <p>{item.description_en||item.description}</p>
       {item.title_en&&item.title&&item.title!==item.title_en&&<p lang="uk">{item.title}</p>}
       {item.description_en&&item.description&&<p lang="uk">{item.description}</p>}
@@ -412,10 +432,13 @@ export function DeveloperProjects({game,analytics,nick}:{game:string;nick:string
         {Object.entries(assetSlots).map(([slot,label])=>item.assets[slot]&&
           <img key={slot} src={assetURL(item.project,item.assets[slot])} alt={label}/>)}
       </div>
-      {!item.listing_only&&<>
-        <p><a href={buildURL(item.project,item.sha512)}>{t('Download build','Завантажити збірку')}</a></p>
-        <p>{t('Test in Studio:','Тестування у Studio:')} <code>{`./arclet run ${item.project}.arc --test-build`}</code></p>
-      </>}
+      {!item.listing_only&&(isPrivateArchive(item)
+        ? <p>{t('This review is bound to the private archive’s SHA-512. Direct reviewer downloads and test installs are not available for large archives.',
+            'Рев’ю прив’язане до SHA-512 приватного архіву. Для великих архівів пряме завантаження рецензентом і тестове встановлення недоступні.')} <code>{item.sha512.slice(0,12)}</code></p>
+        : <>
+           <p><a href={buildURL(item.project,item.sha512)}>{t('Download build','Завантажити збірку')}</a></p>
+           <p>{t('Test in Studio:','Тестування у Studio:')} <code>{`./arclet run ${item.project}.arc --test-build`}</code></p>
+          </>)}
       {item.listing_only&&item.removed_assets?.some(slot=>!item.assets[slot])&&
         <p>{t('Remove from Store:','Прибрати з магазину:')} {item.removed_assets.filter(slot=>!item.assets[slot]).map(slot=>assetSlots[slot]).join(', ')}</p>}
       {item.status==='review'&&<form onSubmit={event=>{
@@ -582,8 +605,13 @@ export function DeveloperProjects({game,analytics,nick}:{game:string;nick:string
             <Dropzone build busy={busy} onFiles={upload} className="release-upload"
               uploadAction={open=><BuildCLIUpload game={game} networkArg={networkArg} busy={busy} onUpload={open}/>}
               title={progress?t('Uploading…','Завантаження…'):t('Drop your .arc build here','Перетягніть збірку .arc сюди')}
-              hint={progress||t('One .arc package built with the pinned SDK, up to 100 MiB','Один пакет .arc до 100 МіБ, зібраний зафіксованою версією SDK')}/>
-            <p className="release-info">{t('An upload stays private. Share it from Testers or submit it separately for Store review.','Завантажена збірка лишається приватною. Надішліть її у вкладці «Тестувальники» або окремо подайте на перевірку в магазин.')}</p>
+              hint={progress||t(`One .arc package built with the pinned SDK, up to ${limitMiB} MiB`,`Один пакет .arc до ${limitMiB} МіБ, зібраний зафіксованою версією SDK`)}/>
+            <p className="release-info">{detail.archive_store_review
+              ?t('Eligible large native archives can be submitted for Store review. The final signed package must fit in 128 MiB. Testers and web console installation are not available for these archives.',
+                'Сумісні великі нативні архіви можна подати на перевірку в магазин. Після підписання пакет має вміститися у 128 МіБ. Тестувальники та встановлення з сайту для цих архівів недоступні.')
+              :uploadLimit>legacyNativeUploadLimit
+              ?t('Builds over 100 MiB are private archives for the owner. They cannot be shared with Testers, published to Store or installed on a console here yet.','Збірки понад 100 МіБ доступні лише власнику як приватні архіви. Їх поки не можна надіслати тестувальникам, опублікувати в магазині чи встановити на консоль звідси.')
+              :t('An upload stays private. Share it from Testers or submit it separately for Store review.','Завантажена збірка лишається приватною. Надішліть її у вкладці «Тестувальники» або окремо подайте на перевірку в магазин.')}</p>
           </>}
         </section>
         <section className="release-card" id="service-test-builds">
@@ -607,6 +635,7 @@ export function DeveloperProjects({game,analytics,nick}:{game:string;nick:string
               const state:State=published
                 ?{text:build.version===publishedVersion?t('In Store','У магазині'):t('Previous release','Попередній реліз'),tone:'live'}
                 :submissions[0]?reviewState(submissions[0])
+                :isPrivateArchive(build)?{text:archiveReviewReady(build)?t('Ready for Store review','Готова до перевірки в магазині'):t('Owner-only archive','Приватний архів власника'),tone:'draft'}
                 :testAccess==='expired'?{text:t('Test expired','Тест прострочено'),tone:'wait'}
                 :build.test_shared&&testAccess==='unavailable'?{text:t('Test signature unavailable','Тестовий підпис недоступний'),tone:'wait'}
                 :build.test_shared?{text:t('Shared with test group','Доступна тестовій групі'),tone:'live'}
@@ -624,10 +653,10 @@ export function DeveloperProjects({game,analytics,nick}:{game:string;nick:string
                     <PolicyLabel flags={build.policy}/>
                   </p>
                   <BuildDetailsFacts compatibility={build.compatibility} inspection={build.package_inspection}/>
-                  <TestBuildDeadline build={build} now={testNow}/>
+                  {!isPrivateArchive(build)&&<TestBuildDeadline build={build} now={testNow}/>}
                   <div className="release-actions">
                     {published&&<a className="release-action" href={storeURL}>{t('Open in Store','Відкрити в магазині')} →</a>}
-                    {(detail.owned||testAccess==='active'||published)&&<a className="release-action" href={buildURL(game,build.sha512)}>{t('Download','Завантажити')}</a>}
+                    {(detail.owned||!isPrivateArchive(build)&&(testAccess==='active'||published))&&<a className="release-action" href={buildURL(game,build.sha512)}>{t('Download','Завантажити')}</a>}
                     {canSubmit(build)&&<button type="button" className="release-action primary" disabled={busy||screenshotCount<2||!isStoreGenre(savedGenre)}
                       onClick={()=>void perform(async()=>{await project('submit',{game,code:build.sha512})},t('Build submitted for review.','Збірку подано на перевірку.'))}>{t('Submit for review','Подати на перевірку')}</button>}
                   </div>
@@ -636,7 +665,7 @@ export function DeveloperProjects({game,analytics,nick}:{game:string;nick:string
                     {s.comment&&<p>{s.comment}</p>}
                     {s.status==='published'&&s.wasm_registered!=null&&<p>WASM: {s.wasm_registered?t('registered','зареєстровано'):t('registration pending','очікує реєстрації')}</p>}
                   </li>)}</ul>}
-                  {testAccess==='active'&&<TestBuild game={game} build={build} development={dev&&detail.owned}/>}
+                  {!isPrivateArchive(build)&&testAccess==='active'&&<TestBuild game={game} build={build} development={dev&&detail.owned}/>}
                 </div>
               </details>})}
           </>}

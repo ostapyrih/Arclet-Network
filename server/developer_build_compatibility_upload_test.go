@@ -186,7 +186,11 @@ func TestDeveloperBuildUploadCompatibility(t *testing.T) {
 	if err := json.Unmarshal(call(reviewer, request{Action: "queue"}).Developer, &queue); err != nil || len(queue) != 1 || queue[0].SHA512 != body.SHA512 || queue[0].Compatibility == nil || queue[0].Compatibility.MinSystem != "0.2.1" {
 		t.Fatalf("review omitted immutable metadata: %+v (%v)", queue, err)
 	}
-	if err := json.Unmarshal(call(reviewer, request{Action: "publish", Job: queue[0].ID}).Developer, &body); err != nil || body.SHA512 != queue[0].SHA512 || body.Compatibility == nil || body.Compatibility.SDKVersion != currentGameSDK {
+	dispatched := call(reviewer, request{Action: "publish", Job: queue[0].ID})
+	if dispatched.storeDispatchAt.IsZero() {
+		t.Fatal("Store dispatch omitted committed generation")
+	}
+	if err := json.Unmarshal(dispatched.Developer, &body); err != nil || body.SHA512 != queue[0].SHA512 || body.Compatibility == nil || body.Compatibility.SDKVersion != currentGameSDK {
 		t.Fatalf("Store dispatch omitted frozen compatibility: %+v (%v)", body, err)
 	}
 }

@@ -25,23 +25,27 @@ type releaseDeclaration struct {
 	Entries []draftDeclaration `json:"achievements"`
 }
 
-func readAchievementBuild(r io.Reader, length int64) (sidecar, build []byte, err error) {
+func readAchievementBuildHeader(r io.Reader, length int64) (sidecar []byte, remaining int64, err error) {
 	var prefix [4]byte
 	if _, e := io.ReadFull(r, prefix[:]); e != nil {
-		return nil, nil, errAchievementDeclaration
+		return nil, 0, errAchievementDeclaration
 	}
 	n := int64(le.Uint32(prefix[:]))
 	if n == 0 || n > awardDeclarationLimit || length >= 0 && length <= 4+n {
-		return nil, nil, errAchievementDeclaration
+		return nil, 0, errAchievementDeclaration
 	}
 	sidecar, err = readBuild(r, n, awardDeclarationLimit)
-	if err != nil {
-		return nil, nil, errAchievementDeclaration
-	}
 	if length >= 0 {
 		length -= 4 + n
 	}
-	build, err = readBuild(r, length, githubFileLimit)
+	return sidecar, length, err
+}
+
+func readAchievementBuild(r io.Reader, length int64) (sidecar, build []byte, err error) {
+	sidecar, length, err = readAchievementBuildHeader(r, length)
+	if err == nil {
+		build, err = readBuild(r, length, githubFileLimit)
+	}
 	return
 }
 
@@ -65,6 +69,10 @@ func validateReleaseDeclaration(raw []byte, game, hash string, version int) ([]b
 }
 
 func recordDeveloperBuild(ctx context.Context, db *sql.DB, uid int64, insert []any, declarations []byte, private ...serviceBuild) error {
+	return recordDeveloperBuildPayload(ctx, db, uid, insert, declarations, nil, private...)
+}
+
+func recordDeveloperBuildPayload(ctx context.Context, db *sql.DB, uid int64, insert []any, declarations []byte, save func(*sql.Tx) error, private ...serviceBuild) error {
 	game, hash := insert[0], insert[1]
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
@@ -82,11 +90,16 @@ func recordDeveloperBuild(ctx context.Context, db *sql.DB, uid int64, insert []a
 	if err != nil {
 		return err
 	}
-	if declarations != nil {
-		n, err := inserted.RowsAffected()
-		if err != nil {
+	n, err := inserted.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if save != nil && n == 1 {
+		if err := save(tx); err != nil {
 			return err
 		}
+	}
+	if declarations != nil {
 		if n == 1 {
 			_, err = tx.ExecContext(ctx, "INSERT INTO developer_build_achievement_declarations VALUES($1,$2,$3::jsonb)", game, hash, string(declarations))
 			if err != nil {

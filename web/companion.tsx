@@ -11,7 +11,7 @@ import {Cover,GameIcon} from './cover'
 import {ScreenshotGallery} from './screenshot-gallery'
 import {useEffect,useState,useRef} from 'react'
 import {localized,t} from './language'
-import {refreshStoreCatalog,useStoreCatalog,useStoreGame,type CatalogGame as Game} from './store-catalog'
+import {canQueueStoreGame,refreshStoreCatalog,useStoreCatalog,useStoreGame,type CatalogGame as Game} from './store-catalog'
 import {type Device,labels,consoleLabel,size,hasJob} from './console-data'
 import {InstallPlacementDialog,asksInstallTarget,resolveTarget,requiresTarget,targetSupportError,targetLabel,legacyTargetLabel,placementChanged,type InstallTarget} from './install-placement'
 export {consoleLabel} from './console-data'
@@ -40,7 +40,11 @@ function installOperation(d:Device,g:Game){
  if(!(g.id in d.games))return 'install'
  if(hasGameUpdate(d.games[g.id],g.versionCode))return 'update'
 }
-function ProductDetails({game:g}:{game:Game}){
+function downloadSize(g:Game,modern=false){
+ const mib=1024*1024
+ return modern&&g.size>=mib?`${+(g.size/mib).toFixed(2)} MiB`:size(g.size)
+}
+function ProductDetails({game:g,modern=false}:{game:Game;modern?:boolean}){
  const screenshots=g.screenshots
  const facts=[
   [t('Author','Автор'),g.author],
@@ -48,7 +52,7 @@ function ProductDetails({game:g}:{game:Game}){
   [t('Genre','Жанр'),category(g)],
   [t('Version','Версія'),g.version],
   [t('System version','Версія системи'),g.systemVersion?systemVersionLabel(g.systemVersion):undefined],
-  [t('Download size','Розмір файлу'),size(g.size)],
+  [t('Download size','Розмір файлу'),downloadSize(g,modern)],
   [t('Game ID','ID гри'),g.id],
   ...(g.compatibility?capabilityFacts(g.compatibility):[[t('Capabilities','Можливості'),capabilities(g)]]),
   [t('License','Ліцензія'),g.license],
@@ -116,7 +120,12 @@ export function Companion({nick,shop,link}:CompanionProps){
  const detailID=storeFragmentID(hash)
  const summary=detailID?catalog.games?.get(detailID):undefined
  const featured=games.find(g=>g.genre==='rpg')??games[0]
- const complete=useStoreGame(catalog.revision,shop?(summary??(!query&&!genre?featured:undefined)):undefined)
+ const readOnlyCatalog=catalog.protocol===2
+ const placementEnabled=catalog.status==='ready'&&catalog.protocol===1
+ useEffect(()=>{
+  if(!placementEnabled){setTarget(undefined);setStorage(undefined)}
+ },[placementEnabled])
+ const complete=useStoreGame(catalog.revision,shop?(summary??(!query&&!genre?featured:undefined)):undefined,catalog.protocol)
  if(!shop)return <Consoles nick={nick} devices={devices} selected={d} busy={busy} link={link}
   onUnlinked={number=>{
    ++serial.current
@@ -132,6 +141,7 @@ export function Companion({nick,shop,link}:CompanionProps){
  const storageDevice=storage&&devices?.find(device=>device.number===storage.number)
  const nameChanged=t('The console or game status changed. Press Install again.','Стан гри або консолі змінився. Натисни «Встановити» ще раз.')
  async function queueInstall(g:Game,destination:Device,operation:'install'|'update',placement?:InstallTarget){
+  if(!canQueueStoreGame(g))return
   setTarget(undefined);setStorage(undefined)
   setFeedback(undefined)
   setBusy(true)
@@ -148,7 +158,7 @@ export function Companion({nick,shop,link}:CompanionProps){
  }
  function chooseConsole(g:Game,device:Device){
   const operation=installOperation(device,g)
-  if(busy||!operation||hasJob(device,g.id))return
+  if(busy||!operation||hasJob(device,g.id)||!canQueueStoreGame(g))return
   if(operation==='update')return void queueInstall(g,device,operation)
   if(asksInstallTarget(device)){
    setTarget(undefined)
@@ -165,7 +175,7 @@ export function Companion({nick,shop,link}:CompanionProps){
   void queueInstall(g,device,operation,placement)
  }
  function confirmStorage(placement:InstallTarget){
-  if(!storage||busy)return
+  if(!storage||busy||!canQueueStoreGame(storage.game))return
   const {game}=storage
   if(!storageDevice||installOperation(storageDevice,game)!=='install'||hasJob(storageDevice,game.id)){
    setStorage(undefined)
@@ -181,7 +191,7 @@ export function Companion({nick,shop,link}:CompanionProps){
   void queueInstall(game,storageDevice,'install',placement)
  }
  async function startInstall(g:Game,trigger:HTMLButtonElement){
-  if(busy)return
+  if(busy||!canQueueStoreGame(g))return
   installOpener.current=trigger
   setFeedback(undefined)
   setBusy(true)
@@ -189,10 +199,12 @@ export function Companion({nick,shop,link}:CompanionProps){
   try{available=await refresh()}
   catch{setFeedback({game:g.id,error:true,text:t('Could not refresh the console list. Try again.','Не вдалося оновити список консолей. Спробуйте знову.')});return}
   finally{setBusy(false)}
+  if(!canQueueStoreGame(g))return
   if(available.length>1)setTarget(g)
   else if(available.length===1)chooseConsole(g,available[0])
  }
  function install(g:Game){
+  if(readOnlyCatalog)return <small>{t('Catalog preview only. Installation is not available here.','Це попередній перегляд каталогу. Встановлення тут недоступне.')}</small>
   if(!nick)return <a className="cta" href={storeInstallSignInPath(g.id)}>{t('Sign in to install','Увійти, щоб встановити')}</a>
   if(devices?.length===0)return <a className="cta" href="/id/">{t('Link a console','Прив’язати консоль')}</a>
   const choices=devices?.filter(device=>installOperation(device,g))
@@ -200,7 +212,7 @@ export function Companion({nick,shop,link}:CompanionProps){
   const operation=!available||available.some(device=>installOperation(device,g)==='install')?'install':'update'
   return <>
    {choices?.length===0?<a href="/id/">{t('Installed','Встановлено')} ✓</a>:
-    <button disabled={busy||available?.length===0} onClick={e=>void startInstall(g,e.currentTarget)}>
+    <button disabled={busy||!placementEnabled||available?.length===0} onClick={e=>void startInstall(g,e.currentTarget)}>
      {available?.length===0?labels.queued:(devices?.length===1&&!devices[0].owner?t('Request · ','Запит · '):'')+labels[operation]}
     </button>}
    {devices?.length===1&&installOperation(devices[0],g)==='install'&&!requiresTarget(devices[0])&&
@@ -224,7 +236,7 @@ export function Companion({nick,shop,link}:CompanionProps){
   </div>
  }
  return <div className="shop">
-   {target&&<ModalFrame open opener={installOpener.current} className="install-dialog" labelledBy="install-title" onDismiss={()=>setTarget(undefined)}>
+   {placementEnabled&&target&&<ModalFrame open opener={installOpener.current} className="install-dialog" labelledBy="install-title" onDismiss={()=>setTarget(undefined)}>
     {close=><>
      <h2 id="install-title">{t('Choose a console','Виберіть консоль')}</h2>
      <p>{localized(target.name)}</p>
@@ -242,12 +254,12 @@ export function Companion({nick,shop,link}:CompanionProps){
      <button type="button" className="link" data-dialog-focus onClick={close}>{t('Cancel','Скасувати')}</button>
     </>}
    </ModalFrame>}
-   {storage&&storageDevice&&<InstallPlacementDialog device={storageDevice} opener={installOpener.current} game={localized(storage.game.name)}
+   {placementEnabled&&storage&&storageDevice&&<InstallPlacementDialog device={storageDevice} opener={installOpener.current} game={localized(storage.game.name)}
     bytes={storage.game.size} confirmLabel={storageDevice.owner?labels.install:t('Request installation','Запит на встановлення')}
     onDismiss={()=>setStorage(undefined)} onConfirm={confirmStorage}/>}
   {!catalog.games&&catalog.status==='loading'?<p>{t('Loading the catalog…','Завантажуємо каталог…')}</p>:!catalog.games&&catalog.status==='error'?<p role="alert">{t('The catalog is unavailable.','Каталог недоступний.')} <button type="button" className="link" onClick={()=>void refreshStoreCatalog()}>{t('Try again','Спробувати знову')}</button></p>:
    summary?<><a className="back" href="#">← {t('All games','Усі ігри')}</a>
-    {complete.game?<>{banner(complete.game,true)}<ProductDetails game={complete.game}/></>:
+    {complete.game?<>{banner(complete.game,true)}<ProductDetails game={complete.game} modern={readOnlyCatalog}/></>:
      complete.failed?<p role="alert">{t('Could not load this listing.','Не вдалося завантажити сторінку гри.')} <button type="button" className="link" onClick={()=>{void refreshStoreCatalog();complete.retry()}}>{t('Try again','Спробувати знову')}</button></p>:
      <p role="status">{t('Loading the game…','Завантажуємо сторінку гри…')}</p>}</>:
    <>
@@ -266,7 +278,7 @@ export function Companion({nick,shop,link}:CompanionProps){
         {gameCover(g)}
        <h3>{localized(g.name)}</h3>
       </a>
-      <p>{category(g)} · {size(g.size)}</p>
+      <p>{category(g)} · {downloadSize(g,readOnlyCatalog)}</p>
       {install(g)}
      </article>)}</div>
    </>}
