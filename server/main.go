@@ -165,10 +165,11 @@ func main() {
 			gameServicesHTTP(db, serviceTestSigner(), matches.gameServicesDispatch(os.Getenv("MATCH_HOST"), 8788,
 				matches.scopedQueueRequest, matches.scopedInstanceRequest)))
 	}
-	handler.Handle("POST /api/v1/id/{op}", identity(db, matches, cloudRPC))
+	buildStorage := activeNativeBuildStorage()
+	handler.Handle("POST /api/v1/id/{op}", identityWithBuildStorage(db, matches, dispatchStore, buildStorage, cloudRPC))
 	handler.HandleFunc("GET /api/v1/id/java-cover", javaCoverHTTP(db))
 	handler.Handle("GET "+nativeV2Route+"{document...}", nativeV2HTTP(configuredNativeV2Reader(), storeNativeV2ReadEnabled()))
-	builds := developerBuilds(db, make(chan struct{}, 1))
+	builds := developerBuildsWithStore(db, make(chan struct{}, 1), buildStorage)
 	assets := developerAssets(db, make(chan struct{}, 6))
 	handler.Handle("POST /api/v1/developer/services/{game}", serviceSettings(db))
 	handler.Handle("POST /api/v1/developer/matchmaking/{game}", queueSettings(db))

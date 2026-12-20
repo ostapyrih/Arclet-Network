@@ -14,24 +14,12 @@ import (
 )
 
 const (
-	largeBuildLimit       = 128 << 20
-	largeBuildChunk       = 256 << 10
-	largeBuildGlobalQuota = 2 << 30
-	largeBuildOwnerQuota  = 512 << 20
-	largeBuildTransfer    = 8 * time.Minute
+	largeBuildLimit    = 128 << 20
+	largeBuildChunk    = 256 << 10
+	largeBuildTransfer = 8 * time.Minute
 )
 
-var (
-	errLargeBuildQuota   = errors.New("private large build storage quota reached")
-	errLargeBuildCorrupt = errors.New("private large build failed its size or digest check")
-)
-
-func largeBuildUploadLimit() int64 {
-	if os.Getenv("ARCLET_PRIVATE_LARGE_BUILDS") == "1" && largeBuildMappingSupported {
-		return largeBuildLimit
-	}
-	return githubFileLimit
-}
+var errLargeBuildCorrupt = errors.New("private large build failed its size or digest check")
 
 func extendLargeBuildDeadline(w http.ResponseWriter, r *http.Request) (context.Context, context.CancelFunc) {
 	ctx, cancel := context.WithTimeout(r.Context(), largeBuildTransfer)
@@ -112,36 +100,6 @@ func largeBuildAccountStillActive(ctx context.Context, db buildAccessQuery, r *h
 	}
 	if !active {
 		return errLargeBuildSession
-	}
-	return nil
-}
-
-func saveLargeBuild(ctx context.Context, tx *sql.Tx, owner int64, game, hash string, length int64, f *os.File) error {
-	// One serial quota gate, after the upload, makes aggregate limits correct
-	// across replicas. The pending metadata row is visible to this transaction.
-	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtext('arclet:developer:large-builds'), 1)`); err != nil {
-		return err
-	}
-	var total, owned int64
-	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(sum(b.bytes),0),
- COALESCE(sum(b.bytes) FILTER (WHERE p.owner_id=$1),0)
- FROM developer_builds b JOIN developer_projects p ON p.game=b.project WHERE b.bytes>$2`, owner, githubFileLimit).Scan(&total, &owned); err != nil {
-		return err
-	}
-	if total > largeBuildGlobalQuota || owned > largeBuildOwnerQuota {
-		return errLargeBuildQuota
-	}
-	buf := make([]byte, largeBuildChunk)
-	for remaining, part := length, 0; remaining > 0; part++ {
-		n := int(min(remaining, largeBuildChunk))
-		if _, err := io.ReadFull(f, buf[:n]); err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO developer_large_build_chunks(project,sha512,part,data)
- VALUES($1,$2,$3,$4)`, game, hash, part, buf[:n]); err != nil {
-			return err
-		}
-		remaining -= int64(n)
 	}
 	return nil
 }

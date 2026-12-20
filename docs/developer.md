@@ -452,37 +452,27 @@ Separating Development from Testers worker metrics in future requires recording
 trusted launch provenance and partitioning queue/runtime and usage records;
 existing mixed history cannot be relabeled.
 
-### Optional private large native builds (preview; off by default)
+### Private native build upload limit
 
-The Developer Console keeps its existing 100 MiB upload, Testers and Store
-workflow. On a Linux API, a deployment can explicitly opt in with
-`ARCLET_PRIVATE_LARGE_BUILDS=1` after applying the storage migration and
-providing a suitably sized PostgreSQL volume and API temporary directory. Then
-an owner can upload and download .arc packages up to **128 MiB inclusive**.
-Above 100 MiB only native layouts with streamed resources and without Sessions
-are accepted. These builds cannot go to Testers, Store or a console through
-this preview. Java ME import and the existing 2 MiB private on-console test
-route are unchanged.
+Normal Developer Console and CLI uploads use the existing private build
+repository. GitHub Contents accepts uploaded `.arc` files up to **100 MiB
+inclusive**. The project endpoint advertises the same effective capability as
+the authenticated upload route; the website reads it rather than hardcoding a
+size. The CLI uses the same upload route and reports its size rejection. No
+operator switch enables uploads above the current provider's capacity.
 
-Large uploads/downloads are bounded to eight minutes, have one dedicated slot
-per API replica, and need an on-disk temp spool (up to 128 MiB; do not use a
-RAM-backed temporary directory on a low-memory host). A shorter ingress buffer
-limit or timeout will still stop the
-transfer; configure this path specifically rather than removing other deadlines.
-The sample Caddy reverse proxy uses streaming without a request-body cap.
-For an 8-minute deadline, the raw transfer alone needs more than 2.24 Mbit/s
-at 128 MiB; allow headroom for package verification and database I/O. Review
-storage/backup/WAL usage before enabling: the payload is stored as private
-256 KiB chunks, with a 512 MiB per-owner and 2 GiB instance budget for this
-preview. No test permit is issued. An operator must decide the retention
-policy before enabling; no automatic deletion is performed. Turning off
-uploads does not disable authorized downloads of already stored builds.
+A different storage provider supplies its own maximum without UI or API
+changes. The application still has an independent, tested **128 MiB** package
+parser/heap safety ceiling; raising it requires local verification of package
+parsing and memory use. Java ME import, the achievement sidecar, private
+on-console tests, final signed Store size and device media checks remain
+separate limits.
 
-The public path still signs a reviewed artifact from the private build Git
-checkout and publishes with a signed Store catalog. Supporting large public
-releases also needs an authenticated signing input, a compatible public artifact
-host and catalog URL, and an SD-only install test on real hardware. Do not copy
-a private build directly to a public download route or use an unsigned catalog.
+The retired database-backed preview does not accept uploads and no new binary
+payloads are written to PostgreSQL. Previously retained private archives are
+identified by their actual storage records, remain owner-readable with their
+original SHA-512 verified, and are not deleted by the deployment. Backup and
+cleanup of historical binary rows require a separate, verified inventory.
 
 ### Approved Store workflow access to archive bytes (disabled)
 

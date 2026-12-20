@@ -27,7 +27,7 @@ func TestAchievementBuildDeclarationBindsPackage(t *testing.T) {
 	var prefix [4]byte
 	le.PutUint32(prefix[:], uint32(len(good)))
 	body := append(append(prefix[:], good...), blob...)
-	meta, binary, err := readAchievementBuild(bytes.NewReader(body), int64(len(body)))
+	meta, binary, err := readAchievementBuild(bytes.NewReader(body), int64(len(body)), 1024)
 	if err != nil || !bytes.Equal(binary, blob) || !bytes.Equal(meta, good) {
 		t.Fatal(err)
 	}
@@ -44,7 +44,7 @@ func TestAchievementBuildDeclarationBindsPackage(t *testing.T) {
 			t.Fatal("mismatched declaration accepted")
 		}
 	}
-	if _, _, err = readAchievementBuild(bytes.NewReader(body[:8]), 8); err == nil {
+	if _, _, err = readAchievementBuild(bytes.NewReader(body[:8]), 8, 1024); err == nil {
 		t.Fatal("truncated declaration accepted")
 	}
 	for _, bad := range []string{"null", `[{"id":"a","title":"A","goal":1},{"id":"a","title":"A","goal":1}]`,

@@ -42,9 +42,9 @@ type Review = (Build & {listing_only:false}|{listing_only:true;removed_assets?:(
 type Fields = Record<string, string | number>
 
 const projectURL = (game:string) => `/developer/games/${encodeURIComponent(game)}/`
-const legacyNativeUploadLimit=100*1024*1024
-const maxPrivateNativeUploadLimit=128*1024*1024
-const isPrivateArchive=(build:Build)=>build.bytes>legacyNativeUploadLimit
+// Existing signed Store packages keep their separate delivery ceiling.
+const maxSignedStorePackageBytes=128*1024*1024
+const isPrivateArchive=(build:Build)=>build.legacy_database_archive===true
 const signedArchiveSize=(build:Build)=>{
  const envelope=build.package_inspection?.signature_verification
  if(envelope==='embedded_key_verified')return build.bytes
@@ -164,7 +164,7 @@ export function DeveloperProjects({game,analytics,nick}:{game:string;nick:string
   const publishedVersion=publicVersion??recordedVersion
   const listingPublished=publishedVersion!==undefined||detail?.listing_review_allowed===true
   const archiveReviewReady=(build:Build)=>!!detail?.archive_store_review&&isPrivateArchive(build)&&
-    (signedArchiveSize(build)??Infinity)<=maxPrivateNativeUploadLimit
+    (signedArchiveSize(build)??Infinity)<=maxSignedStorePackageBytes
   const canSubmit=(build:Build)=>!!detail?.owned&&(!isPrivateArchive(build)||archiveReviewReady(build))&&!reviewOpen&&!build.published&&build.version>Math.max(recordedVersion??0,publicVersion??0)
   const buildReviews=detail?.owned?detail.submissions.filter(s=>!s.listing_only):[]
   const overviewBuildReview=buildReviews.find(inReview)??buildReviews.find(s=>s.status==='changes'&&
@@ -266,13 +266,17 @@ export function DeveloperProjects({game,analytics,nick}:{game:string;nick:string
     :detail.listing_has_changes?{text:t('Saved changes','Збережені зміни'),tone:'wait'}
     :{text:t('No changes','Немає змін'),tone:'live'}
   const [progress,setProgress]=useState('')
-  const uploadLimit=detail?.native_upload_bytes===maxPrivateNativeUploadLimit?maxPrivateNativeUploadLimit:legacyNativeUploadLimit
-  const limitMiB=uploadLimit/(1024*1024)
+  const advertisedLimit=detail?.native_upload_bytes
+  const buildStorageUnavailable=advertisedLimit===0
+  const uploadLimit=typeof advertisedLimit==='number'&&Number.isSafeInteger(advertisedLimit)&&advertisedLimit>0?advertisedLimit:undefined
+  const limitMiB=uploadLimit===undefined?undefined:new Intl.NumberFormat(undefined,{maximumFractionDigits:2}).format(uploadLimit/(1024*1024))
 
   function upload(files:File[]){
     void perform(async()=>{
       const file=files[0]
-      if(files.length!==1||!file.size||file.size>uploadLimit||!file.name.toLowerCase().endsWith('.arc'))
+      if(files.length!==1||!file.size||!file.name.toLowerCase().endsWith('.arc'))
+        throw Error(t('Choose one .arc file.','Виберіть один файл .arc.'))
+      if(uploadLimit!==undefined&&file.size>uploadLimit)
         throw Error(t(`Choose one .arc file up to ${limitMiB} MiB.`,`Виберіть один файл .arc до ${limitMiB} МіБ.`))
       setProgress(file.name)
       try{
@@ -602,16 +606,12 @@ export function DeveloperProjects({game,analytics,nick}:{game:string;nick:string
             ?t('Current Store version: ','Поточна версія в магазині: ')+'v'+version(publishedVersion)
             :listingPublished?t('Store version unavailable.','Версія в магазині недоступна.'):t('No Store release yet.','Релізу в магазині ще немає.')}</p>
           {detail.owned&&<>
-            <Dropzone build busy={busy} onFiles={upload} className="release-upload"
-              uploadAction={open=><BuildCLIUpload game={game} networkArg={networkArg} busy={busy} onUpload={open}/>}
+            <Dropzone build busy={busy||buildStorageUnavailable} onFiles={upload} className="release-upload"
+              uploadAction={open=><BuildCLIUpload game={game} networkArg={networkArg} busy={busy||buildStorageUnavailable} onUpload={open}/>}
               title={progress?t('Uploading…','Завантаження…'):t('Drop your .arc build here','Перетягніть збірку .arc сюди')}
-              hint={progress||t(`One .arc package built with the pinned SDK, up to ${limitMiB} MiB`,`Один пакет .arc до ${limitMiB} МіБ, зібраний зафіксованою версією SDK`)}/>
-            <p className="release-info">{detail.archive_store_review
-              ?t('Eligible large native archives can be submitted for Store review. The final signed package must fit in 128 MiB. Testers and web console installation are not available for these archives.',
-                'Сумісні великі нативні архіви можна подати на перевірку в магазин. Після підписання пакет має вміститися у 128 МіБ. Тестувальники та встановлення з сайту для цих архівів недоступні.')
-              :uploadLimit>legacyNativeUploadLimit
-              ?t('Builds over 100 MiB are private archives for the owner. They cannot be shared with Testers, published to Store or installed on a console here yet.','Збірки понад 100 МіБ доступні лише власнику як приватні архіви. Їх поки не можна надіслати тестувальникам, опублікувати в магазині чи встановити на консоль звідси.')
-              :t('An upload stays private. Share it from Testers or submit it separately for Store review.','Завантажена збірка лишається приватною. Надішліть її у вкладці «Тестувальники» або окремо подайте на перевірку в магазин.')}</p>
+              hint={progress||(buildStorageUnavailable?t('Private build storage is unavailable','Приватне сховище збірок недоступне'):limitMiB===undefined?t('One .arc package built with the pinned SDK','Один пакет .arc, зібраний зафіксованою версією SDK'):
+                t(`One .arc package built with the pinned SDK, up to ${limitMiB} MiB`,`Один пакет .arc до ${limitMiB} МіБ, зібраний зафіксованою версією SDK`))}/>
+            <p className="release-info">{t('An upload stays private. Share it from Testers or submit it separately for Store review.','Завантажена збірка лишається приватною. Надішліть її у вкладці «Тестувальники» або окремо подайте на перевірку в магазин.')}</p>
           </>}
         </section>
         <section className="release-card" id="service-test-builds">

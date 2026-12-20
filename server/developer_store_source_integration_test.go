@@ -27,7 +27,6 @@ func TestApprovedStoreSourceOverHTTPS(t *testing.T) {
 		t.Skip("requires isolated loopback PostgreSQL and Linux read-only archive staging")
 	}
 	db := isolatedLoopbackBuildDB(t)
-	t.Setenv("ARCLET_PRIVATE_LARGE_BUILDS", "1")
 	t.Setenv("ARCLET_STORE_LARGE_PUBLISH", "0")
 	f := newSourceOIDCFixture(t)
 	runID, _ := parseStoreSourceID(sourceFixtureRun)
@@ -92,23 +91,15 @@ func TestApprovedStoreSourceOverHTTPS(t *testing.T) {
 	}
 	archive := filepath.Join(t.TempDir(), "game.arc")
 	wantHash := largeARCFixture(t, archive, largeBuildLimit)
-	src, err := os.Open(archive)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer src.Close()
+	seedHistoricalArchive(t, db, game, archive, wantHash)
 	const buildPath = "/api/v1/developer/builds/" + game
-	upload := expect(call("POST", buildPath, "", cookie, "application/octet-stream", src, largeBuildLimit), 200)
-	if !bytes.Contains(upload, []byte(wantHash)) {
-		t.Fatal("upload did not bind expected digest")
-	}
 	command, _ := json.Marshal(map[string]string{"action": "submit", "game": game, "code": wantHash})
 	expect(call("POST", "/api/v1/id/developer", "", cookie, "application/json", bytes.NewReader(command), int64(len(command))), 503)
 	// Simulate an approved dispatch in local fixtures only. Production large
 	// submit/publish gates deliberately remain exact and closed.
 	var review int64
 	var first, next time.Time
-	err = db.QueryRow(`INSERT INTO developer_submissions(project,sha512,title,description,title_en,description_en,assets,
+	err := db.QueryRow(`INSERT INTO developer_submissions(project,sha512,title,description,title_en,description_en,assets,
  status,reviewer_id,dispatch_at) VALUES($1,$2,'Big resources','','','','{}','approved',$3,now()-interval '10 seconds')
  RETURNING id,dispatch_at`, game, wantHash, reviewer).Scan(&review, &first)
 	if err != nil {
@@ -176,7 +167,7 @@ func TestApprovedStoreSourceOverHTTPS(t *testing.T) {
 	sqlExec("UPDATE developer_submissions SET workflow_failed=false WHERE id=$1", review)
 	sqlExec("UPDATE developer_large_build_chunks SET data=set_byte(data,0,9) WHERE project=$1 AND sha512=$2 AND part=511", game, wantHash)
 	get(valid, 502)
-	t.Log("real HTTPS OIDC review-bound source returned intact 128 MiB; owner auth, wrong runs, obsolete approval, revocation and corrupted chunk all denied")
+	t.Log("real HTTPS OIDC review-bound source returned intact 128 MiB; owner auth, wrong runs, obsolete approval, revocation and corrupted chunk all denied without any upload to PostgreSQL")
 }
 
 func TestStoreSourceDoesNotChangeLegacyPublish(t *testing.T) {
