@@ -102,16 +102,6 @@ func main() {
 	db.SetMaxOpenConns(12)
 	db.SetMaxIdleConns(3)
 	if len(os.Args) > 1 {
-		if os.Args[1] == "legacy-builds-inventory" {
-			ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-			defer stop()
-			ctx, cancel := context.WithTimeout(ctx, largeBuildTransfer)
-			defer cancel()
-			if err = legacyBuildInventoryCommand(ctx, db, os.Stdout, os.Stderr, os.Args[2:]); err != nil {
-				log.Fatal(err)
-			}
-			return
-		}
 		if os.Args[1] != "migrate" {
 			log.Fatal("unknown command")
 		}
@@ -198,11 +188,6 @@ func main() {
 	handler.HandleFunc("GET /api/v1/id/game-achievements/{game}/{code}/icon", playerAchievements)
 	handler.Handle("POST /api/v1/developer/builds/{game}", builds)
 	handler.Handle("GET /api/v1/developer/builds/{game}/{hash}", builds)
-	if source, err := configuredStoreSource(db); err != nil {
-		log.Print("approved Store signing input left unmounted: ", err)
-	} else if source != nil {
-		handler.Handle("GET "+storeSourcePath, source)
-	}
 	handler.Handle("POST /api/v1/developer/assets/{game}/{key}", assets)
 	handler.Handle("GET /api/v1/developer/assets/{game}/{key}", assets)
 	handler.Handle("POST /api/v1/developer/cli/{action}", developerCLI(db))

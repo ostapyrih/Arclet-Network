@@ -80,8 +80,7 @@ type request struct {
 	gamePrefs       bool
 }
 type result struct {
-	storeDispatchAt   time.Time
-	storeArchiveBytes int64
+	storeDispatchAt time.Time
 
 	launch         *serviceLaunch
 	Instance       *playerInstance `json:"instance,omitempty"`
@@ -437,14 +436,10 @@ func writeWebSessionCookie(w http.ResponseWriter, token string, age int) {
 	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: token, Secure: true, HttpOnly: true, Path: "/", SameSite: http.SameSiteStrictMode, MaxAge: age})
 }
 
-type storeDispatcher func(context.Context, json.RawMessage, int64) (int64, error)
+type storeDispatcher func(context.Context, json.RawMessage) (int64, error)
 
 func identity(db *sql.DB, matches *hub, cloudRPC ...func(context.Context, request) (result, error)) http.Handler {
-	return identityWithStoreDispatcher(db, matches, dispatchStore, cloudRPC...)
-}
-
-func identityWithStoreDispatcher(db *sql.DB, matches *hub, publish storeDispatcher, cloudRPC ...func(context.Context, request) (result, error)) http.Handler {
-	return identityWithBuildStorage(db, matches, publish, activeNativeBuildStorage(), cloudRPC...)
+	return identityWithBuildStorage(db, matches, dispatchStore, activeNativeBuildStorage(), cloudRPC...)
 }
 
 func identityWithBuildStorage(db *sql.DB, matches *hub, publish storeDispatcher, store nativeBuildStorage, cloudRPC ...func(context.Context, request) (result, error)) http.Handler {
@@ -646,10 +641,6 @@ func identityWithBuildStorage(db *sql.DB, matches *hub, publish storeDispatcher,
 				fail(http.StatusGone, errWorldRetired.Error())
 			case errors.Is(err, errLobbyRetired):
 				fail(http.StatusGone, errLobbyRetired.Error())
-			case errors.Is(err, errArchiveStoreInvalid), errors.Is(err, errArchiveStoreOversize):
-				fail(422, err.Error())
-			case errors.Is(err, errArchiveStoreUnavailable):
-				fail(503, err.Error())
 			case errors.Is(err, errPublishUnavailable):
 				fail(503, "GitHub Store publishing is not configured")
 			case errors.Is(err, errDenied) || errors.Is(err, sql.ErrNoRows):
@@ -676,11 +667,7 @@ func identityWithBuildStorage(db *sql.DB, matches *hub, publish storeDispatcher,
 				fail(503, "Release dispatch unavailable")
 				return
 			}
-			if out.storeArchiveBytes != 0 && !storeLargePublishingReady() {
-				fail(503, errArchiveStoreUnavailable.Error())
-				return
-			}
-			run, err := publish(r.Context(), out.Developer, out.storeArchiveBytes)
+			run, err := publish(r.Context(), out.Developer)
 			if err != nil {
 				log.Print(err)
 				fail(502, "GitHub did not confirm the release request. Check the workflow, then retry.")
