@@ -13,12 +13,15 @@ import (
 	"testing"
 )
 
-// Optional full HTTP/device fixture. Start a temporary private loopback-only
-// DB; do not connect to any database supplied by the environment.
-func TestConsoleStorageCompanionHTTP(t *testing.T) {
-	if os.Getenv("ARCLET_ISOLATED_STORAGE") != "1" {
-		t.Skip("requires local PostgreSQL and python3")
-	}
+// A temporary private loopback-only DB, never a DSN from the environment.
+func isolatedLoopbackBuildDB(t *testing.T) *sql.DB {
+	t.Helper()
+	db, _ := isolatedLoopbackDSN(t)
+	return db
+}
+
+func isolatedLoopbackDSN(t *testing.T) (*sql.DB, string) {
+	t.Helper()
 	dir := t.TempDir()
 	portLease, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
@@ -45,12 +48,13 @@ func TestConsoleStorageCompanionHTTP(t *testing.T) {
 	}
 	pg("initdb", "-D", dir, "--no-locale", "-E", "UTF8", "-A", "scram-sha-256", "--pwfile="+pf, "-U", user)
 	pg("pg_ctl", "-D", dir, "-l", filepath.Join(dir, "fixture.log"), "-o", "-h 127.0.0.1 -p "+port+" -k ''", "-w", "start")
-	defer pg("pg_ctl", "-D", dir, "-m", "fast", "-w", "stop")
-	db, err := sql.Open("postgres", "host=127.0.0.1 port="+port+" user="+user+" password="+pw+" dbname=postgres sslmode=disable")
+	t.Cleanup(func() { pg("pg_ctl", "-D", dir, "-m", "fast", "-w", "stop") })
+	dsn := "host=127.0.0.1 port=" + port + " user=" + user + " password=" + pw + " dbname=postgres sslmode=disable"
+	db, err := sql.Open("postgres", dsn)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
+	t.Cleanup(func() { db.Close() })
 	var actual string
 	if err = db.QueryRow("SHOW data_directory").Scan(&actual); err != nil || actual != dir {
 		t.Fatal("not our isolated local database", err)
@@ -58,6 +62,14 @@ func TestConsoleStorageCompanionHTTP(t *testing.T) {
 	if err = migrateFrom(context.Background(), db, "../migrations"); err != nil {
 		t.Fatal(err)
 	}
+	return db, dsn
+}
+
+func TestConsoleStorageCompanionHTTP(t *testing.T) {
+	if os.Getenv("ARCLET_ISOLATED_STORAGE") != "1" {
+		t.Skip("requires local PostgreSQL and python3")
+	}
+	db := isolatedLoopbackBuildDB(t)
 	// Companion requires only identity endpoints, not externally connected services.
 	mux := http.NewServeMux()
 	mux.Handle("POST /api/v1/id/{op}", identity(db, nil, nil))

@@ -87,9 +87,9 @@ with sync_playwright() as pw:
             p.screenshot(path=os.environ['SNAPSHOTS']+'/arclet-consoles-built-'+label+'.png', full_page=True)
 
     expect(p.locator('.hero h2')).to_have_text(owner['name'])
-    expect(p.locator('.hero .stats')).to_contain_text('6 GiB вільно з 8 GiB')
-    expect(p.locator('.hero .stats')).to_contain_text('400 KiB вільно з 1 MiB')
-    expect(p.locator('.hero time')).to_have_attribute('datetime',owner['storageSeen'])
+    expect(p.locator('.hero .stats small')).to_have_text(['Прошивка','Вільне місце','Встановлено ігор','SD-карта'])
+    expect(p.locator('.hero .stats strong')).to_have_text(['0.1.34','400 КіБ','3','6 / 8 ГіБ вільно'])
+    expect(p.locator('.hero time')).to_have_count(0)
     expect(p.locator('.queueRow').first).to_contain_text('Tiny Dungeon')
     expect(p.locator('.game .gdesc')).to_have_text(['Версія 1.1.0','Версія 0.1.1','Версія 1.0.2'])
     expect(p.locator('.library .gameIcon svg.game-icon')).to_have_count(2)

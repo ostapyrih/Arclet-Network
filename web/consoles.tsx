@@ -1,4 +1,4 @@
-import {DeviceStorage} from './console-storage'
+import {InternalFreeSpace,SDCardSpace} from './console-storage'
 import {ByteLimit,utf8Bytes} from './utf8-limit'
 import {formatGameVersion as version} from './game-version'
 import {AsyncState} from './async-state'
@@ -94,8 +94,9 @@ function ConsoleCard({device:d,nick,send,busy,onUnlinked}:{device:Device}&Pick<P
   </form>}
   <div className="stats">
    <div><small>{t('Firmware','Прошивка')}</small><strong>{d.firmware||'—'}</strong></div>
-   <DeviceStorage device={d}/>
+   <InternalFreeSpace device={d}/>
    <div><small>{t('Installed games','Встановлено ігор')}</small><strong>{Object.keys(d.games).length}</strong></div>
+   <SDCardSpace device={d}/>
   </div>
   {!d.firmware?<p className="sub">{t('Waiting for console data','Очікуємо дані з консолі')}</p>:!d.online&&
     <p className="sub">{t('Last synced data. The queue will resume when the console reconnects.','Дані з останньої синхронізації. Черга продовжиться після підключення консолі.')}</p>}
