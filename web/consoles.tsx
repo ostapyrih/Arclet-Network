@@ -29,6 +29,8 @@ type Props=Controls & {
  refreshError:boolean
 }
 const role=(d:Device)=>d.owner?t('Owner','Власник'):t('Player','Гравець')
+const emulatorLabel=()=>t('Emulator','Емулятор')
+function EmulatorBadge(){return <span className="emulator-badge">{emulatorLabel()}</span>}
 const status=(d:Device)=>d.online?t('Online','Онлайн'):t('Offline','Офлайн')
 const operation:Record<string,string>={...labels,install:t('Install','Встановлення'),update:t('Update','Оновлення'),remove:t('Uninstall','Видалення')}
 function Handheld(){
@@ -69,7 +71,7 @@ function ConsoleCard({device:d,nick,send,busy,onUnlinked}:{device:Device}&Pick<P
  return <section className="card hero">
   <div className="cardHead">
    <div className="heroMain"><Handheld/><div>
-    <div className="titleline"><h2>{consoleLabel(d)}</h2><span className={d.online?'online':'offline'}>{status(d)}</span></div>
+    <div className="titleline"><h2>{consoleLabel(d)}</h2>{d.emulator&&<EmulatorBadge/>}<span className={d.online?'online':'offline'}>{status(d)}</span></div>
     <p className="sub">{t('Console #','Консоль №')}{d.number} · {role(d)}</p>
     {serial&&<ConsoleSerial key={serial} serial={serial}/>}
    </div></div>
@@ -190,12 +192,12 @@ export function Consoles({devices,selected:d,link,select,error,refreshError,nick
   {!devices?!refreshError&&<AsyncState kind="loading">{t('Loading consoles…','Завантажуємо консолі…')}</AsyncState>:
    !d?<AsyncState kind="empty" as="section" className="card">{t('Link a console to manage its games.','Прив’яжіть консоль, щоб керувати іграми.')}</AsyncState>:<>
    <Dropdown className="mobilePicker" disabled={busy} label={t('Console','Консоль')} value={String(d.number)}
-    options={devices.map(x=>({value:String(x.number),label:consoleLabel(x)+' · #'+x.number}))} onChange={v=>select(Number(v))}/>
+    options={devices.map(x=>({value:String(x.number),label:consoleLabel(x)+(x.emulator?' · '+emulatorLabel():'')+' · #'+x.number}))} onChange={v=>select(Number(v))}/>
    <div className="grid">
     <aside className="left">
      <p className="listTitle"><span>{t('Linked consoles','Прив’язані консолі')}</span><span>{String(devices.length).padStart(2,'0')}</span></p>
      {devices.map(x=><button key={x.number} className={'device'+(x===d?' selected':'')} aria-pressed={x===d} disabled={busy} onClick={()=>select(x.number)}>
-      <Handheld/><span><strong>{consoleLabel(x)}</strong><small>{status(x)} · {role(x)} · #{x.number}</small></span>
+      <Handheld/><span><strong>{consoleLabel(x)}</strong><small>{status(x)} · {role(x)} · #{x.number}</small>{x.emulator&&<EmulatorBadge/>}</span>
       {x===d&&<span className="arrow" aria-hidden="true">›</span>}
      </button>)}
     </aside>

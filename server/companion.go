@@ -22,7 +22,8 @@ func companion(ctx context.Context, tx *sql.Tx, uid int64, device []byte, op str
  (SELECT coalesce(json_agg(item),'[]') FROM (SELECT `+commandFields+` item FROM commands q JOIN accounts a ON a.id=q.requester
  WHERE q.device=c.device AND (owner_id=$1 OR requester=$1)
  ORDER BY state IN ('pending','queued','running') DESC,q.id DESC LIMIT 50) recent)
- )::jsonb || CASE WHEN owner_id=$1 AND c.serial IS NOT NULL
+ )::jsonb || CASE WHEN c.emulator THEN '{"emulator":true}'::jsonb ELSE '{}'::jsonb END
+ || CASE WHEN owner_id=$1 AND c.serial IS NOT NULL
  THEN jsonb_build_object('serial',c.serial) ELSE '{}'::jsonb END
  || CASE WHEN owner_id=$1 THEN jsonb_build_object('java_media',coalesce(
  (SELECT jsonb_object_agg(m.game,jsonb_strip_nulls(jsonb_build_object(
@@ -145,8 +146,9 @@ func companion(ctx context.Context, tx *sql.Tx, uid int64, device []byte, op str
 			return err
 		}
 		if _, err = tx.ExecContext(ctx, `UPDATE consoles SET seen=now(),firmware=$2,available=$3,games=$4,
-  game_titles=coalesce((SELECT jsonb_object_agg(key,value) FROM jsonb_each(game_titles) WHERE $4::jsonb ? key),'{}') || $5::jsonb
-  WHERE device=$1`, device, in.Firmware, in.Free, string(games), string(names)); err != nil {
+  game_titles=coalesce((SELECT jsonb_object_agg(key,value) FROM jsonb_each(game_titles) WHERE $4::jsonb ? key),'{}') || $5::jsonb,
+  emulator=emulator OR $6
+  WHERE device=$1`, device, in.Firmware, in.Free, string(games), string(names), uid == owner && in.Board == "studio-s3"); err != nil {
 			return err
 		}
 		if uid == owner {
