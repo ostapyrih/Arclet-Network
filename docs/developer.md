@@ -498,3 +498,26 @@ for the exact console and signed package variant, check mounted SD and at
 least the final signed bytes plus the staging reserve, then check again on
 the actual device. A storage-target preference or the old placement capability
 does not establish support for large native games.
+
+### Retiring the empty PostgreSQL build archive
+
+This is a two-release operation because the deployment runs migrations
+while the previous API is still serving requests:
+
+1. Deploy the API release that removes the old PostgreSQL archive reader and
+   the archived-source workflow endpoint **without** changing the schema.
+   Wait for the production deployment to complete. Confirm the running image
+   is that release (not just the latest GitHub build), the API is healthy and
+   the normal GitHub-backed developer build and Store flows still work.
+   Keep the first release image digest for rollback. Do not merge the schema
+   release until the first release is serving all traffic.
+2. Deploy the subsequent schema release. Migration 069 takes an exclusive
+   lock without waiting and refuses to drop the table if even one row exists.
+   It does not cascade. If the lock or the emptiness check fails, the
+   migration rolls back and the first release continues serving traffic;
+   investigate rather than forcing the drop. The shared
+   `developer_submissions` table and its historical metadata remain intact.
+
+After a successful drop, roll back only to the first, schema-independent
+release or newer. An image from before step 1 still queries the old table
+and is not a valid rollback target.

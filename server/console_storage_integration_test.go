@@ -22,6 +22,11 @@ func isolatedLoopbackBuildDB(t *testing.T) *sql.DB {
 
 func isolatedLoopbackDSN(t *testing.T) (*sql.DB, string) {
 	t.Helper()
+	return isolatedLoopbackDSNWithMigrations(t, "../migrations")
+}
+
+func isolatedLoopbackDSNWithMigrations(t *testing.T, migrations string) (*sql.DB, string) {
+	t.Helper()
 	dir := t.TempDir()
 	portLease, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
@@ -59,7 +64,7 @@ func isolatedLoopbackDSN(t *testing.T) (*sql.DB, string) {
 	if err = db.QueryRow("SHOW data_directory").Scan(&actual); err != nil || actual != dir {
 		t.Fatal("not our isolated local database", err)
 	}
-	if err = migrateFrom(context.Background(), db, "../migrations"); err != nil {
+	if err = migrateFrom(context.Background(), db, migrations); err != nil {
 		t.Fatal(err)
 	}
 	return db, dsn
