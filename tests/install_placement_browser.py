@@ -15,6 +15,7 @@ assert urlparse(SITE).hostname == '127.0.0.1' and SITE.startswith('https://')
 PIN = os.environ['ARCLET_INSTALL_TEST_SPKI']
 SNAPSHOTS = os.getenv('SNAPSHOTS')
 BEFORE = os.getenv('ARCLET_INSTALL_BROWSER_BEFORE') == '1'
+SHIPPED = os.getenv('ARCLET_IMPORT_STORAGE_BEFORE') == '1'
 GAME = dict(id='blocks',name={'en':'Blocks','uk':'Блоки'},size=1024,version='1.0.0')
 TITLE = 'Where do you want to install?'
 NATIVE = 'blocks'
@@ -97,6 +98,36 @@ def run(browser):
         expect(page.get_by_role('dialog',name='Choose a console')).to_have_count(0)
     def ready(rest):expect(rest.get_by_role('status')).to_contain_text('Queued.')
     def queue_status():expect(page.locator('.intro').get_by_role('status')).to_contain_text('Added')
+    if SHIPPED:
+        page.goto(SITE+'/id/',wait_until='domcontentloaded')
+        summary=page.locator('summary.tools')
+        summary.click()
+        shared=page.locator('details').filter(has=summary)
+        expect(shared.get_by_role('heading',name='Games storage default')).to_be_visible()
+        expect(shared.get_by_role('heading',name='Import Game')).to_be_visible()
+        if SNAPSHOTS:
+            shared.screenshot(path=str(Path(SNAPSHOTS)/'arclet-import-storage-before.png'),animations='disabled')
+        print('reproduced: shipped Console Tools opens both the storage default and Import Game in one panel')
+        return
+
+    if not BEFORE:
+        page.goto(SITE+'/id/',wait_until='domcontentloaded')
+        panel=page.locator('.console-import')
+        preferences=page.locator('.console-preferences')
+        expect(panel.locator('.storage-setting')).to_have_count(0)
+        expect(preferences.locator('.storage-setting')).to_be_hidden()
+        preferences.locator('summary').press('Enter')
+        expect(preferences.get_by_role('combobox',name='Games storage default')).to_have_text('Ask each time')
+        expect(panel.locator('form')).to_be_hidden()
+        preferences.locator('summary').press('Enter')
+        panel.locator('summary').press('Enter')
+        expect(panel.get_by_role('heading',name='Import Game')).to_be_visible()
+        expect(preferences.locator('.storage-setting')).to_be_hidden()
+        expect(panel.locator('.storage-setting')).to_have_count(0)
+        expect(panel.get_by_text('Games storage default',exact=False)).to_have_count(0)
+        expect(dialog()).to_have_count(0)
+        if SNAPSHOTS:
+            panel.screenshot(path=str(Path(SNAPSHOTS)/'arclet-import-storage-after.png'),animations='disabled')
     form=open_import()
     if BEFORE:
         expect(form.get_by_role('combobox',name='Install to')).to_be_visible()
