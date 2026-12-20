@@ -39,7 +39,7 @@ func suite(p []byte) string {
 	u := binary.LittleEndian.Uint32
 	if len(p) < 128 || len(p) > maxPackage || string(p[:4]) != "J2PK" || u(p[4:]) != 1 ||
 		int(u(p[8:])) != len(p) || u(p[12:]) != 1 || string(p[16:20]) != "AJSL" || u(p[20:]) != 1 ||
-		p[63] != 0 || p[95] != 0 {
+		p[63] != 0 || p[95] != 0 || u(p[116:]) > 1 {
 		return ""
 	}
 	size := int(u(p[24:]))

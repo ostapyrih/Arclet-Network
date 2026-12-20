@@ -13,6 +13,7 @@ import {useEffect,useState,useRef} from 'react'
 import {localized,t} from './language'
 import {refreshStoreCatalog,useStoreCatalog,useStoreGame,type CatalogGame as Game} from './store-catalog'
 import {type Device,labels,consoleLabel,size,hasJob} from './console-data'
+import {InstallPlacement,resolveTarget,requiresTarget,targetSupportError,targetLabel,legacyTargetLabel,type InstallTarget} from './install-placement'
 export {consoleLabel} from './console-data'
 function gameCover(g:Game){
  const src=g.cover
@@ -75,6 +76,7 @@ export function Companion({nick,shop,link}:CompanionProps){
  const [error,setError]=useState('')
  const [busy,setBusy]=useState(false)
  const [target,setTarget]=useState<Game>()
+ const [targets,setTargets]=useState<Record<number,InstallTarget|''>>({})
  const [feedback,setFeedback]=useState<{game:string,text:string,error?:boolean}>()
  const installOpener=useRef<HTMLButtonElement>(null)
  const serial=useRef(0)
@@ -127,15 +129,19 @@ export function Companion({nick,shop,link}:CompanionProps){
 
  const visible=games.filter(g=>(!genre||catalogGenre(g)===genre)&&
    [g.name.uk,g.name.en,g.author,g.publisher,g.id].join(' ').toLowerCase().includes(query.trim().toLowerCase()))
- async function queueInstall(g:Game,destination:Device){
+ async function queueInstall(g:Game,destination:Device,choice=targets[destination.number]??''){
   const operation=installOperation(destination,g)
   if(busy||!operation||hasJob(destination,g.id))return
+  const placement=operation==='install'?resolveTarget(destination,choice):undefined
+  const unsupported=targetSupportError(destination,placement)
+  if(operation==='install'&&(unsupported||(requiresTarget(destination)&&!placement)))return
   setTarget(undefined)
   setFeedback(undefined)
   setBusy(true)
   try{
-   await api('enqueue',{console:destination.number,game:g.id,operation})
+   await api('enqueue',{console:destination.number,game:g.id,operation,...(placement?{storage_target:placement}:{})})
    setFeedback({game:g.id,text:destination.owner?t(`Added to the queue for ${consoleLabel(destination)}.`,`Додано до черги консолі «${consoleLabel(destination)}».`):t(`Request sent to the owner of ${consoleLabel(destination)}.`,`Запит надіслано власнику консолі «${consoleLabel(destination)}».`)})
+   if(placement)setFeedback(previous=>previous&&({...previous,text:previous.text+' '+t('Storage: ','Сховище: ')+targetLabel(placement)+'.'}))
   }catch(e){
    setFeedback({game:g.id,error:true,text:e instanceof Error?e.message:t('Connection unavailable','Немає з’єднання')})
   }finally{
@@ -145,7 +151,7 @@ export function Companion({nick,shop,link}:CompanionProps){
  }
  async function startInstall(g:Game,trigger:HTMLButtonElement){
   installOpener.current=trigger
-  setFeedback(undefined)
+  setFeedback(undefined);setTargets({})
   if(devices&&devices.length>1){
    setTarget(g)
    return
@@ -156,7 +162,12 @@ export function Companion({nick,shop,link}:CompanionProps){
   catch{setFeedback({game:g.id,error:true,text:t('Could not refresh the console list. Try again.','Не вдалося оновити список консолей. Спробуйте знову.')});return}
   finally{setBusy(false)}
   if(available.length>1)setTarget(g)
-  else if(available.length===1)await queueInstall(g,available[0])
+  else if(available.length===1){
+   const device=available[0]
+   const placement=resolveTarget(device,'')
+   if(installOperation(device,g)==='install'&&requiresTarget(device)&&(!placement||!!targetSupportError(device,placement)))setTarget(g)
+   else await queueInstall(g,device,'')
+  }
  }
  function install(g:Game){
   if(!nick)return <a className="cta" href={storeInstallSignInPath(g.id)}>{t('Sign in to install','Увійти, щоб встановити')}</a>
@@ -169,6 +180,8 @@ export function Companion({nick,shop,link}:CompanionProps){
     <button disabled={busy||available?.length===0} onClick={e=>void startInstall(g,e.currentTarget)}>
      {available?.length===0?labels.queued:(devices?.length===1&&!devices[0].owner?t('Request · ','Запит · '):'')+labels[operation]}
     </button>}
+   {devices?.length===1&&installOperation(devices[0],g)==='install'&&!requiresTarget(devices[0])&&
+    <small>{legacyTargetLabel()}</small>}
    {feedback?.game===g.id&&<p role={feedback.error?'alert':'status'}>{feedback.text}</p>}
   </>
  }
@@ -195,9 +208,14 @@ export function Companion({nick,shop,link}:CompanionProps){
      <ul>{devices?.map(device=>{
       const operation=installOperation(device,target)
       const active=hasJob(device,target.id)
+      const placement=operation==='install'?resolveTarget(device,targets[device.number]??''):undefined
+      const stopped=operation==='install'&&(!!targetSupportError(device,placement)||(requiresTarget(device)&&!placement))
       return <li key={device.number}>
-       <div><strong>{consoleName(device)}</strong><small>{consoleStatus(device)}</small></div>
-        <button disabled={busy||active||!operation} aria-label={`${active?labels.queued:operation?labels[operation]:t('Installed','Встановлено')} · ${consoleLabel(device)}`} onClick={()=>queueInstall(target,device)}>
+       <div><strong>{consoleName(device)}</strong><small>{consoleStatus(device)}</small>
+        {operation==='install'&&<InstallPlacement device={device} target={placement} busy={busy||active} bytes={target.size}
+         change={value=>setTargets(prev=>({...prev,[device.number]:value}))}/>}
+        {operation==='update'&&<p>{t('Updates use the existing storage.','Оновлення лишається в поточному сховищі.')}</p>}</div>
+        <button disabled={busy||active||!operation||stopped} aria-label={`${active?labels.queued:operation?labels[operation]:t('Installed','Встановлено')} · ${consoleLabel(device)}`} onClick={()=>queueInstall(target,device)}>
          {active?labels.queued:operation?(device.owner?'':t('Request · ','Запит · '))+labels[operation]:`${t('Installed','Встановлено')} ✓`}
        </button>
       </li>

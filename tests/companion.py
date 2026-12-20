@@ -25,6 +25,22 @@ assert view()["owner"] and not view(guest)["owner"]
 sync = console | dict(firmware="0.1.12", free=42, games={})
 default = f"Arclet {number}"
 assert view()["name"] == view(guest)["name"] == send("sync", sync)["value"] == default
+# Capacities are device-observed, u64-safe within the web integer range, and
+# visible only through the existing linked Console roster. Offline/legacy
+# reports never turn old card data into a fresh snapshot.
+vol = dict(internal=dict(state="mounted",total=2**20,free=0),sd=dict(state="mounted",total=2**35,free=2**34))
+send("sync", sync | dict(storage=vol))
+assert view()["storage"] == vol and view(guest)["storage"] == vol and view()["storageSeen"]
+assert all("storage" not in d for d in send("devices",{},cookie=stranger)["devices"])
+for state in ("unknown","unavailable","needs_format"):
+    snapshot = vol | dict(sd=dict(state=state))
+    send("sync", sync | dict(storage=snapshot))
+    assert view()["storage"] == snapshot
+for bad in (dict(state="mounted",free=2,total=1),dict(state="mounted",free=-1,total=1),
+            dict(state="mounted",total=1),dict(state="unavailable",free=1)):
+    send("sync", sync | dict(storage=vol | dict(sd=bad)),401)
+send("sync", sync)
+assert "storage" not in view() and "storageSeen" not in view() and view()["free"] == 42
 rename = dict(console=number, action="rename", text="  Моя консоль  ")
 send("console-name", rename, 401, stranger)
 send("console-name", rename, 401, guest)

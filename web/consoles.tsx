@@ -1,3 +1,4 @@
+import {DeviceStorage} from './console-storage'
 import {ByteLimit,utf8Bytes} from './utf8-limit'
 import {formatGameVersion as version} from './game-version'
 import {AsyncState} from './async-state'
@@ -7,7 +8,8 @@ import {PencilIcon,UnlinkIcon} from './action-icons'
 import {ActionButton,Actions} from './actions'
 import {activeJob,consoleLabel,hasJob,labels,size,type Device,type Job} from './console-data'
 import {Dropdown} from './dropdown'
-import {JavaImport} from './java-import'
+import {ImportGame} from './import-game'
+import {GameStorageSetting,spaceError,targetLabel} from './install-placement'
 import {iconPaths} from './store-media'
 import {t} from './language'
 import {GameIcon} from './cover'
@@ -92,7 +94,7 @@ function ConsoleCard({device:d,nick,send,busy,onUnlinked}:{device:Device}&Pick<P
   </form>}
   <div className="stats">
    <div><small>{t('Firmware','Прошивка')}</small><strong>{d.firmware||'—'}</strong></div>
-   <div><small>{t('Free space','Вільне місце')}</small><strong>{d.firmware?Math.floor(d.free/1024)+t(' KiB',' КіБ'):'—'}</strong></div>
+   <DeviceStorage device={d}/>
    <div><small>{t('Installed games','Встановлено ігор')}</small><strong>{Object.keys(d.games).length}</strong></div>
   </div>
   {!d.firmware?<p className="sub">{t('Waiting for console data','Очікуємо дані з консолі')}</p>:!d.online&&
@@ -102,9 +104,18 @@ function ConsoleCard({device:d,nick,send,busy,onUnlinked}:{device:Device}&Pick<P
 
 function detail(j:Job){
  if(j.detail?.startsWith('need:')){
-  const amount=size(Number(j.detail.slice(5)))
-  return t('Free up '+amount+' more','Звільніть ще '+amount)
+  const amount=Number(j.detail.slice(5))
+  return amount>0&&Number.isSafeInteger(amount)?spaceError(amount,j.storage_target):j.detail
  }
+ const placement:Record<string,string>={
+  'SD unavailable':t('SD is unavailable. Insert a readable card and retry.','SD недоступна. Встав придатну карту й повтори.'),
+  'internal unavailable':t('Internal storage is unavailable.','Внутрішнє сховище недоступне.'),
+  'capacity unknown':t('The console could not check free space.','Консоль не змогла перевірити вільне місце.'),
+  'installed on other storage':t('Already installed on another volume. The existing copy was kept.','Уже встановлено в іншому сховищі. Наявна копія лишилася.'),
+  'package size unsupported':t('This console does not support a package of this size.','Ця консоль не підтримує пакет такого розміру.'),
+  'invalid destination':t('This console cannot use the selected storage.','Ця консоль не може використати вибране сховище.'),
+ }
+ if(placement[j.detail])return placement[j.detail]
  if(j.detail==='expired')return t('The file expired after 24 hours. Upload it again.','Файл прострочено через 24 години. Завантажте його знову.')
  if(j.detail==='download')return t('Downloading','Завантаження')
  return j.detail
@@ -112,7 +123,8 @@ function detail(j:Job){
 
 function Queue({device:d,nick,busy,send}:{device:Device}&Omit<Controls,'refresh'>){
  const priority=(j:Job)=>d.owner&&j.state==='pending'?0:j.state==='running'?1:2
- const jobs=d.queue.filter(activeJob).sort((a,b)=>priority(a)-priority(b)||a.id-b.id)
+ const failedPlacement=d.queue.filter(j=>j.state==='failed'&&j.storage_target).slice(0,3)
+ const jobs=[...d.queue.filter(activeJob),...failedPlacement].sort((a,b)=>priority(a)-priority(b)||a.id-b.id)
  return <section className="card queue">
   <h2>{t('Queue','Черга')} <span className="count">{jobs.length}</span></h2>
   {!jobs.length&&<p className="quiet">{t('No active jobs.','Немає активних завдань.')}</p>}
@@ -122,7 +134,7 @@ function Queue({device:d,nick,busy,send}:{device:Device}&Omit<Controls,'refresh'
    return <div key={j.id} className={'queueRow '+j.state}>
     <div className="rowMain"><span aria-hidden="true" className="qicon">{approval?'!':j.operation==='remove'?'−':'↓'}</span>
      <div><b>{operation[j.operation]||j.operation} · {j.title||d.titles?.[j.game]||j.game}</b>
-      <p className="qdesc">{[j.state!=='running'&&labels[j.state],detail(j),'@'+j.nick].filter(Boolean).join(' · ')}</p>
+      <p className="qdesc">{[j.state!=='running'&&(labels[j.state]||(j.state==='failed'?t('Failed','Не вдалося'):'')),j.storage_target&&targetLabel(j.storage_target),j.package_bytes&&size(j.package_bytes),detail(j),'@'+j.nick].filter(Boolean).join(' · ')}</p>
      </div>
     </div>
     {j.state==='running'&&<small>{labels.running}</small>}
@@ -210,7 +222,8 @@ export function Consoles({devices,selected:d,link,select,error,refreshError,nick
        <span><b>{t('Console tools','Інструменти консолі')}</b><span className="gdesc">{t('Add a game from a JAR or J2P file','Додати гру з файла JAR або J2P')}</span></span>
        <span className="b">{labels.import}</span>
       </summary>
-      <JavaImport number={d.number} owner={d.owner} refresh={refresh}/>
+      <GameStorageSetting device={d} busy={busy} save={(policy,revision)=>void send('storage-preference',{action:'set',storage_target:policy,storage_revision:revision})}/>
+      <ImportGame device={d} refresh={refresh}/>
      </details>
     </div>
    </div>

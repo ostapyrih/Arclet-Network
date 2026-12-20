@@ -52,6 +52,9 @@ type request struct {
 	java, testLease                            bool
 	payload                                    []byte
 	Console, Job, Free                         int64
+	Storage                                    *companionStorage
+	StorageTarget                              *string `json:"storage_target"`
+	placement                                  bool
 	Game, Operation, Firmware, Outcome, Detail string
 	Games                                      map[string]int64
 	Titles                                     map[string]string
@@ -70,6 +73,10 @@ type request struct {
 
 	javaIcon, javaCover []byte
 	javaIcons           bool
+
+	GameStorage     *gameStorageSync `json:"gameStorage"`
+	StorageRevision *int64           `json:"storage_revision"`
+	gamePrefs       bool
 }
 type result struct {
 	launch         *serviceLaunch
@@ -116,6 +123,9 @@ type result struct {
 	NeedsFactorySerial   bool            `json:"needsFactorySerial,omitempty"`
 	Recent               json.RawMessage `json:"recent,omitempty"`
 	HasOlderAchievements bool            `json:"has_older_achievements,omitempty"`
+
+	GameStorage      *gameStorageView `json:"gameStorage,omitempty"`
+	GameStorageReset bool             `json:"gameStorageReset,omitempty"`
 }
 
 func digest(value string) []byte {
@@ -261,7 +271,7 @@ func action(ctx context.Context, tx *sql.Tx, op string, in request, out *result)
 			return errDenied
 		}
 		return issue(ctx, tx, in, uid, out)
-	case "developer", "usage", "store-analytics", "store-analytics-overview", "profile-activity", "me", "approve", "logout", "devices", "console-unlink", "console-name", "enqueue", "accept", "reject", "cancel", "sync", "pending", "import", "package", "social", "links", "detach", "lobby", "award-art":
+	case "developer", "usage", "store-analytics", "store-analytics-overview", "profile-activity", "me", "approve", "logout", "devices", "console-unlink", "console-name", "storage-preference", "enqueue", "accept", "reject", "cancel", "sync", "pending", "import", "package", "social", "links", "detach", "lobby", "award-art":
 		if op == "links" && in.Device != "" {
 			var linked bool
 			if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT FROM profile_links WHERE device=$1 AND slot=$2)", digest(in.Device), in.Slot).Scan(&linked); err != nil || !linked {
@@ -493,6 +503,14 @@ func identity(db *sql.DB, matches *hub, cloudRPC ...func(context.Context, reques
 				fail(400, "console")
 				return
 			}
+			if query := r.URL.Query(); query.Has("storage_target") {
+				if values := query["storage_target"]; len(values) != 1 || !validStorageTarget(values[0]) {
+					fail(400, errBadStorageTarget.Error())
+					return
+				} else {
+					in.StorageTarget = &values[0]
+				}
+			}
 			if err := readJavaImport(w, r, boundary, &in); err != nil {
 				if errors.Is(err, errJavaImportSize) {
 					fail(413, "Java import or image exceeds the size limit.")
@@ -528,6 +546,8 @@ func identity(db *sql.DB, matches *hub, cloudRPC ...func(context.Context, reques
 		}
 		in.serviceOp = serviceOp
 		in.java = r.URL.Query().Get("java") == "1"
+		in.placement = r.URL.Query().Get("placement") == "1"
+		in.gamePrefs = r.URL.Query().Get("gameprefs") == "1"
 		in.javaIcons = r.URL.Query().Get("javaicon") == "1"
 		in.PrivateTests = r.URL.Query().Get("tests") == "1"
 		in.testLease = r.URL.Query().Get("testlease") == "1"
@@ -592,7 +612,16 @@ func identity(db *sql.DB, matches *hub, cloudRPC ...func(context.Context, reques
 		if err != nil {
 			var pg *pq.Error
 			var awardGate *achievementReviewIncomplete
+			var needSpace *insufficientInstallSpace
 			switch {
+			case errors.As(err, &needSpace):
+				fail(http.StatusInsufficientStorage, needSpace.Error())
+			case errors.Is(err, errGameStorageConflict):
+				fail(409, err.Error())
+			case errors.Is(err, errBadStorageTarget):
+				fail(400, err.Error())
+			case errors.Is(err, errPlacementUnsupported), errors.Is(err, errPlacementVolume), errors.Is(err, errAlreadyInstalled), errors.Is(err, errGameStorageUnavailable):
+				fail(422, err.Error())
 			case errors.Is(err, errJavaMediaCapacity), errors.Is(err, errTesterCapacity), errors.Is(err, errTesterInvite), errors.Is(err, errTestInviteLimit), errors.Is(err, errTestBuildSigning):
 				fail(409, err.Error())
 			case errors.Is(err, currentGameSDKRequired), errors.Is(err, errAchievementReviewManifest), errors.Is(err, errAchievementReviewGoal), errors.As(err, &awardGate):

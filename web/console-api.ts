@@ -7,6 +7,10 @@ export async function consoleApi(op:string,body:object={}){
     t('Could not unlink the console or check its players. Please try again.','Не вдалося відв’язати консоль або перевірити її гравців. Спробуйте ще раз.')
    :op==='console-name'
    ?t('Could not rename the console. Check the name and your session.','Не вдалося перейменувати консоль. Перевірте назву й сеанс.')
+   :op==='storage-preference'
+   ?r.status===409?t('The storage setting changed. Refresh the console and try again.','Налаштування сховища змінилося. Онови дані консолі й спробуй ще раз.'):
+    t('The console must sync before the setting can be changed.','Щоб змінити налаштування, спершу синхронізуй консоль.')
+   :op==='enqueue'&&r.status===422?t('The console cannot use this storage or already has this game.','Консоль не може використати це сховище або вже має цю гру.')
    :r.status===409?t('This game already has an active job.','Для цієї гри вже є активне завдання.'):t('Check your session and the job queue.','Перевірте сеанс і чергу завдань.'))
  return r.json()
 }
