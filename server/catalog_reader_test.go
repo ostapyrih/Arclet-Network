@@ -21,7 +21,7 @@ func TestVerifiedV1StoreSnapshot(t *testing.T) {
 		return json.RawMessage(strings.NewReplacer("REV", rev, "SHA", nativeFixtureServed, "BUILD", nativeFixtureSource).Replace(v))
 	}
 	docs := map[string]json.RawMessage{
-		index: doc(`{"format":1,"revision":"REV","max_game_package_bytes":134217728,"date":"2026-12-16","pages":2,"total":3}`),
+		index: doc(`{"format":1,"revision":"REV","schema":"arclet-store-v1","date":"2026-12-16","pages":2,"total":3}`),
 		base + "/pages/1.json": doc(`{"format":1,"revision":"REV","page":1,"games":[
  {"id":"relay-game","size":1000,"version":"0.2.0","sessions":true},
  {"id":"wasm-world","size":1000,"version":"0.3.0","server":1}]}`),

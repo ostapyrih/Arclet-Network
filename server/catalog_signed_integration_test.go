@@ -44,7 +44,7 @@ func TestSignedCatalogReconcilesOnlyExactApprovedDispatch(t *testing.T) {
 	}
 	exec("INSERT INTO developer_reviewers(account_id) VALUES($1)", reviewer)
 	exec("INSERT INTO developer_projects(game,owner_id,title) VALUES($1,$2,'Big Native Game')", nativeFixtureID, owner)
-	exec("INSERT INTO developer_builds(project,sha512,version,bytes,architectures) VALUES($1,$2,520,$3,'ESP32-S3')", nativeFixtureID, nativeFixtureSource, signedCatalogMaxBytes)
+	exec("INSERT INTO developer_builds(project,sha512,version,bytes,architectures) VALUES($1,$2,520,$3,'ESP32-S3')", nativeFixtureID, nativeFixtureSource, nativeFixtureBytes)
 	if err := db.QueryRow(`INSERT INTO developer_submissions(project,sha512,title,description,title_en,description_en,assets,
  status,reviewer_id,dispatch_at,workflow_run) VALUES($1,$2,'Big Native Game','','','','{}','approved',$3,now(),123)
  RETURNING id`, nativeFixtureID, nativeFixtureSource, reviewer).Scan(&review); err != nil {
@@ -109,12 +109,20 @@ func TestSignedCatalogReconcilesOnlyExactApprovedDispatch(t *testing.T) {
 	}
 	status(review, "approved")
 	// An archive snapshot additionally binds source and final byte counts.
-	exec("UPDATE developer_submissions SET archive_source_bytes=$2,archive_final_bytes=$2 WHERE id=$1", review, signedCatalogMaxBytes-128)
+	exec("UPDATE developer_submissions SET archive_source_bytes=$2,archive_final_bytes=$2 WHERE id=$1", review, nativeFixtureBytes-128)
 	reconcile(fixture)
 	status(review, "approved")
-	exec("UPDATE developer_submissions SET archive_source_bytes=$2,archive_final_bytes=$2 WHERE id=$1", review, signedCatalogMaxBytes)
+	exec("UPDATE developer_submissions SET archive_source_bytes=$2,archive_final_bytes=$2 WHERE id=$1", review, nativeFixtureBytes)
 	reconcile(fixture)
 	status(review, "published")
+	// The database must keep full size metadata, even on a narrower device.
+	exec("UPDATE developer_builds SET bytes=$2 WHERE project=$1", nativeFixtureID, arcPackageMaxBytes)
+	exec("UPDATE developer_submissions SET archive_source_bytes=$2::bigint-128,archive_final_bytes=$2 WHERE id=$1", review, arcPackageMaxBytes)
+	for _, q := range []string{"UPDATE developer_builds SET bytes=4294967296", "UPDATE developer_submissions SET archive_source_bytes=4294967296,archive_final_bytes=4294967296"} {
+		if _, err := db.Exec(q); err == nil {
+			t.Fatal("database accepted package size outside ARC format")
+		}
+	}
 	var listing int64
 	if err := db.QueryRow(`INSERT INTO developer_submissions(project,listing_only,title,description,title_en,description_en,assets,
  status,reviewer_id,dispatch_at,workflow_run) VALUES($1,true,'Big Native Game','','','','{}','approved',$2,now(),124)

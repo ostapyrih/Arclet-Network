@@ -27,9 +27,9 @@ with sync_playwright() as pw:
     page.add_init_script("localStorage.setItem('arclet-language','en')")
     page.goto(base + "/store/", wait_until="domcontentloaded")
     expect(page.get_by_role("heading", name="Big Native Game").first).to_be_visible()
-    page.goto(base + "/store/#native-128", wait_until="domcontentloaded")
+    page.goto(base + "/store/#native-big", wait_until="domcontentloaded")
     expect(page.get_by_role("heading", name="Big Native Game")).to_be_visible()
-    expect(page.locator("dd").get_by_text("128 MiB", exact=True)).to_be_visible()
+    expect(page.locator("dd").get_by_text("160 MiB", exact=True)).to_be_visible()
     install=page.get_by_role("button", name="Install", exact=True)
     install.click()
     picker=page.get_by_role("dialog",name="Where do you want to install?")
@@ -61,4 +61,4 @@ with sync_playwright() as pw:
     assert not errors, errors
 
     browser.close()
-    print("ok: real signed 128 MiB Store, one healthy enqueue, stale modal cancellation, corrupt index/detail rejected without downgrade")
+    print("ok: real signed 160 MiB Store, one healthy enqueue, stale modal cancellation, corrupt index/detail rejected without downgrade")

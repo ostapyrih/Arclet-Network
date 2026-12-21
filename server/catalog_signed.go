@@ -20,7 +20,7 @@ import (
 const (
 	signedCatalogIndexPath = "v1/index.json"
 	signedCatalogRoute     = "/api/v1/store/catalog/v1/"
-	signedCatalogMaxBytes  = 128 << 20 // final signed bytes, not uploaded source bytes
+	signedCatalogSchema    = "arclet-store-v1"
 )
 
 var (
@@ -36,20 +36,20 @@ type signedCatalogReader struct {
 
 type signedCatalogIndex struct {
 	catalogScope
-	Pages, Total        *int
-	Date                string
-	MaxGamePackageBytes int `json:"max_game_package_bytes"`
+	Pages, Total *int
+	Date         string
+	Schema       string
 }
 
 type signedCatalogSummary struct {
 	catalogSummary
 	Kind string
-	Size int
+	Size int64
 }
 
 type signedCatalogPackage struct {
 	URL, SHA512 string
-	Size        int
+	Size        int64
 }
 
 type signedCatalogGame struct {
@@ -94,7 +94,7 @@ func (r signedCatalogReader) index(ctx context.Context) (signedCatalogIndex, []b
 		return v, nil, err
 	}
 	_, dateErr := time.Parse("2006-01-02", v.Date)
-	if v.Format != 1 || v.MaxGamePackageBytes != signedCatalogMaxBytes || !catalogRevision.MatchString(v.Revision) || dateErr != nil || v.Pages == nil || v.Total == nil ||
+	if v.Format != 1 || v.Schema != signedCatalogSchema || !catalogRevision.MatchString(v.Revision) || dateErr != nil || v.Pages == nil || v.Total == nil ||
 		*v.Pages < 0 || *v.Total < *v.Pages || *v.Total > catalogMaxGames || *v.Total > *v.Pages*catalogPageGames {
 		return v, nil, errInvalidCatalog
 	}
@@ -145,7 +145,7 @@ func (r signedCatalogReader) admitInstall(ctx context.Context, in request) error
 }
 
 func signedCatalogKind(kind string) bool { return kind == "" || kind == "game" }
-func signedCatalogBytes(n int) bool      { return n > 0 && n <= signedCatalogMaxBytes }
+func signedCatalogBytes(n int64) bool    { return n > 0 && n <= arcPackageMaxBytes }
 
 func (r signedCatalogReader) page(ctx context.Context, idx signedCatalogIndex, n int) ([]signedCatalogSummary, []byte, error) {
 	if n < 1 || n > *idx.Pages {

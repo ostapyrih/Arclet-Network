@@ -94,7 +94,7 @@ func syncServiceStoreBuild(ctx context.Context, db *sql.DB, g catalogGame, v int
 		if err == nil {
 			out.WASM = old
 		} else {
-			raw, e := get(ctx, "games/"+g.ID+"-"+g.Version+".arc", g.Size)
+			raw, e := get(ctx, "games/"+g.ID+"-"+g.Version+".arc", int(g.Size))
 			if e != nil {
 				return e
 			}

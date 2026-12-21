@@ -46,7 +46,7 @@ def v1_documents(catalog, revision='1'*64):
     scope = dict(format=1, revision=revision)
     prefix = 'v1/'+revision
     pages = [games[i:i+8] for i in range(0, len(games), 8)]
-    files = {'v1/index.json': dict(scope, date='2026-12-16', max_game_package_bytes=134217728, pages=len(pages), total=len(games))}
+    files = {'v1/index.json': dict(scope, date='2026-12-16', schema="arclet-store-v1", pages=len(pages), total=len(games))}
     fields = ('id', 'name', 'genre', 'version', 'size', 'arch', 'min_system', 'abi', 'display', 'requires',
               'icon_base64', 'cover', 'kind', 'publisher', 'author', 'server')
     for n, rows in enumerate(pages, 1):

@@ -21,9 +21,9 @@ import (
 // GitHub Contents' maximum file size, not an Arclet product upload constant.
 const githubFileLimit = 100 << 20
 
-// Independent, memory/parser safety ceiling for a complete native package.
-// A provider can raise its limit to this tested capacity without UI changes.
-const nativeBuildParserMaxBytes = 128 << 20
+// ARC offsets and installed package sizes are represented as unsigned 32-bit
+// values. This is a format bound, not a product or provider byte quota.
+const arcPackageMaxBytes int64 = 1<<32 - 1
 
 // Only this capability describes today's upload backend to a caller. File
 // locations remain provider-specific rather than being part of the HTTP API.
@@ -38,7 +38,7 @@ func effectiveNativeUploadLimit(store nativeBuildStorage) int64 {
 	if store == nil || !store.buildStorageReady() {
 		return 0
 	}
-	return max(0, min(store.nativeUploadMaxBytes(), nativeBuildParserMaxBytes))
+	return max(0, min(store.nativeUploadMaxBytes(), arcPackageMaxBytes, int64(^uint(0)>>1)))
 }
 
 func activeNativeBuildStorage() nativeBuildStorage { return privateBuildStore() }
@@ -203,6 +203,9 @@ func (g githubBuilds) putNativeBuild(ctx context.Context, game, hash string, blo
 	return g.put(ctx, "/contents/builds/"+game+"/"+hash+".arc", blob)
 }
 func (g githubBuilds) fetchNativeBuild(ctx context.Context, game, hash string, n int64) ([]byte, error) {
+	if n <= 0 || n > githubFileLimit {
+		return nil, &http.MaxBytesError{Limit: githubFileLimit}
+	}
 	return g.fetch(ctx, "/contents/builds/"+game+"/"+hash+".arc", n)
 }
 
@@ -288,7 +291,7 @@ func developerBuildsWithStore(db *sql.DB, slots chan struct{}, store nativeBuild
 		if !upload {
 			// Use the original bounded package length for existing downloads,
 			// not a new provider's current write capability.
-			if size <= 0 || size > nativeBuildParserMaxBytes {
+			if size <= 0 || size > arcPackageMaxBytes || size > int64(^uint(0)>>1) {
 				http.Error(w, "build unavailable", http.StatusBadGateway)
 				return
 			}

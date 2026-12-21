@@ -461,11 +461,12 @@ the authenticated upload route; the website reads it rather than hardcoding a
 size. The CLI uses the same upload route and reports its size rejection. No
 operator switch enables uploads above the current provider's capacity.
 
-A different storage provider supplies its own maximum without UI or API
-changes. The application still has an independent, tested **128 MiB** package
-parser/heap safety ceiling; raising it requires local verification of package
-parsing and memory use. Java ME import, the achievement sidecar, private
-on-console tests, final signed Store size and device media checks remain
+A different storage provider can advertise a different capacity without UI or
+API changes. Store native game sizes use the ARC unsigned 32-bit size field,
+not a Store-wide byte quota. A catalog size does not promise that a specific
+device can read or fit that game. The device checks its own filesystem,
+package loader and available storage. Java ME import, the achievement
+sidecar, private on-console tests, and system apps/drivers retain their
 separate limits.
 
 Native packages are stored only in the configured private GitHub build
@@ -474,7 +475,7 @@ repository. PostgreSQL stores metadata, not build payloads.
 ### Signed Store catalog
 
 Store publishes one edition at `/v1/index.json`. Its signed root has
-`format: 1` and `max_game_package_bytes: 134217728`. All pages and details
+`format: 1` and `schema: "arclet-store-v1"`. All pages and details
 belong to that immutable revision. The browser uses only the same-origin
 `/api/v1/store/catalog/v1/` proxy: the Network verifies the Store-certified
 signature, revision, game identity and size before returning documents. No

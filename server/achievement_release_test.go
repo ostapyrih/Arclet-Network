@@ -58,7 +58,7 @@ func achievementCatalogFixture(t *testing.T, game, digest string, id int64, unsi
 	f := newSignedCatalogFixture(t, 0, 0)
 	root := f.root
 	rev := strings.Repeat("a", 64)
-	index := fmt.Sprintf(`{"format":1,"revision":%q,"max_game_package_bytes":134217728,"date":"2026-12-20","pages":1,"total":1}`, rev)
+	index := fmt.Sprintf(`{"format":1,"revision":%q,"schema":"arclet-store-v1","date":"2026-12-20","pages":1,"total":1}`, rev)
 	page := fmt.Sprintf(`{"format":1,"revision":%q,"page":1,"games":[{"id":%q,"version":"0.1.1","size":100}]}`, rev, game)
 	detail := fmt.Sprintf(`{"format":1,"revision":%q,"game":{"id":%q,"version":"0.1.1","size":100,"url":"https://ostapyrih.github.io/Arclet-Store/games/fixture.arc","build_sha512":%q,"sha512":%q,"review_id":%d}}`, rev, game, digest, strings.Repeat("c", 128), id)
 	docs := map[string]string{"v1/index.json": index, "v1/" + rev + "/pages/1.json": page, "v1/" + rev + "/games/" + game + ".json": detail}

@@ -6,7 +6,8 @@ type Scope=Record<string,unknown>
 const idPattern=/^[a-z0-9][a-z0-9_-]{0,26}$/
 const revisionPattern=/^[a-f0-9]{64}$/
 const base='/api/v1/store/catalog/v1/'
-const maxBytes=128*1024*1024
+const arcPackageMaxBytes=0xffffffff // ARC on-disk unsigned size, not a Store quota
+const schema='arclet-store-v1'
 const indexPath='index.json'
 const invalid=()=>Error('Invalid Store catalog')
 const object=(value:unknown):Scope=>{
@@ -57,12 +58,12 @@ function catalogScope(data:Scope,revision:string):Scope{
 }
 const kindOK=(data:Scope)=>data.kind==null||data.kind===''||data.kind==='game'
 const nativeSizeOK=(value:unknown):value is number=>
- typeof value==='number'&&Number.isSafeInteger(value)&&value>0&&value<=maxBytes
+ typeof value==='number'&&Number.isSafeInteger(value)&&value>0&&value<=arcPackageMaxBytes
 
 async function loadEdition(local:AbortSignal,response:Response):Promise<CatalogEdition>{
  const index=await document(response,1024)
  const {revision,pages,total}=index
- if(index.format!==1||index.max_game_package_bytes!==maxBytes||typeof revision!=='string'||!revisionPattern.test(revision)||
+ if(index.format!==1||index.schema!==schema||typeof revision!=='string'||!revisionPattern.test(revision)||
      typeof pages!=='number'||typeof total!=='number'||!Number.isInteger(pages)||!Number.isInteger(total)||
      pages<0||total<pages||total>4096||total>pages*8)throw invalid()
  const rows:Scope[][]=[]

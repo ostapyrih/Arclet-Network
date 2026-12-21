@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"crypto/sha512"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -13,13 +14,15 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
 )
 
-const nativeFixtureID = "native-128"
+const nativeFixtureID = "native-big"
+const nativeFixtureBytes int64 = 160 << 20
 
 var (
 	nativeFixtureRevision = strings.Repeat("a", 64)
@@ -61,10 +64,10 @@ func newSignedCatalogFixture(t *testing.T, buildReview, listingReview int64) sig
 	cert = append(cert, ed25519.Sign(issuer, cert)...)
 	f := signedCatalogFixture{root, issuer, publisher, cert, map[string][]byte{}}
 	f.fixtureJSON(t, signedCatalogIndexPath, map[string]any{
-		"format": 1, "max_game_package_bytes": signedCatalogMaxBytes, "date": "2026-12-20", "revision": nativeFixtureRevision, "pages": 1, "total": 1,
+		"format": 1, "schema": signedCatalogSchema, "date": "2026-12-20", "revision": nativeFixtureRevision, "pages": 1, "total": 1,
 	})
 	main := map[string]any{"id": nativeFixtureID, "kind": "game", "name": map[string]string{"en": "Big Native Game"},
-		"description": map[string]string{"en": "128 MiB verified Store listing"}, "version": "0.2.8", "genre": "puzzle", "size": signedCatalogMaxBytes}
+		"description": map[string]string{"en": "160 MiB verified Store listing"}, "version": "0.2.8", "genre": "puzzle", "size": nativeFixtureBytes}
 	f.fixtureJSON(t, "v1/"+nativeFixtureRevision+"/pages/1.json", map[string]any{
 		"format": 1, "revision": nativeFixtureRevision, "page": 1, "games": []any{main},
 	})
@@ -73,7 +76,7 @@ func newSignedCatalogFixture(t *testing.T, buildReview, listingReview int64) sig
 	main["build_sha512"] = nativeFixtureSource
 	main["review_id"] = buildReview
 	main["listing_review_id"] = listingReview
-	main["downloads"] = map[string]any{"esp32s3": map[string]any{"url": main["url"], "size": signedCatalogMaxBytes, "sha512": nativeFixtureServed}}
+	main["downloads"] = map[string]any{"esp32s3": map[string]any{"url": main["url"], "size": nativeFixtureBytes, "sha512": nativeFixtureServed}}
 	f.fixtureJSON(t, "v1/"+nativeFixtureRevision+"/games/"+nativeFixtureID+".json", map[string]any{
 		"format": 1, "revision": nativeFixtureRevision, "game": main,
 	})
@@ -176,7 +179,7 @@ func TestSignedCatalogReadOnlyHTTP(t *testing.T) {
 	page := nativeFixtureRevision + "/pages/1.json"
 	detail := nativeFixtureRevision + "/games/" + nativeFixtureID + ".json"
 	send(on, page, 200)
-	if w := send(on, detail, 200); !bytes.Contains(w.Body.Bytes(), []byte("134217728")) {
+	if w := send(on, detail, 200); !bytes.Contains(w.Body.Bytes(), []byte("167772160")) {
 		t.Fatal("large signed size lost in browser API")
 	}
 	send(on, nativeFixtureRevision+"/system.json", 404)
@@ -190,16 +193,20 @@ func TestSignedCatalogReadOnlyHTTP(t *testing.T) {
 
 func TestSignedCatalogVerifiedSnapshotRejectsInconsistentAndUntrusted(t *testing.T) {
 	detail := "v1/" + nativeFixtureRevision + "/games/" + nativeFixtureID + ".json"
-	for _, name := range []string{"good", "old signed index", "v2 format", "bad cert", "root signed no leaf", "missing index", "missing detail", "mixed revision",
-		"wrong page count", "oversize variant", "different summary size", "system disguised as game", "untrusted package host", "invalid source digest"} {
+	for _, name := range []string{"good", "signed bridge index", "old signed index", "wrong schema", "v2 format", "bad cert", "root signed no leaf", "missing index", "missing detail", "mixed revision",
+		"wrong page count", "oversize variant", "overflow summary", "fractional summary", "negative summary", "different summary size", "system disguised as game", "untrusted package host", "invalid source digest"} {
 		t.Run(name, func(t *testing.T) {
 			f := newSignedCatalogFixture(t, 9, 0)
 			edit := func(key, old, new string) {
 				f.objects[key] = []byte(strings.Replace(string(f.objects[key]), old, new, 1))
 			}
 			switch name {
+			case "signed bridge index":
+				edit(signedCatalogIndexPath, `"schema":"arclet-store-v1"`, `"schema":"arclet-store-v1","max_game_package_bytes":134217728`)
+			case "wrong schema":
+				edit(signedCatalogIndexPath, `"schema":"arclet-store-v1"`, `"schema":"other","max_game_package_bytes":134217728`)
 			case "old signed index":
-				edit(signedCatalogIndexPath, `"max_game_package_bytes":134217728,`, "")
+				edit(signedCatalogIndexPath, `"schema":"arclet-store-v1"`, `"max_game_package_bytes":134217728`)
 			case "v2 format":
 				edit(signedCatalogIndexPath, `"format":1`, `"format":2`)
 			case "missing index":
@@ -211,9 +218,15 @@ func TestSignedCatalogVerifiedSnapshotRejectsInconsistentAndUntrusted(t *testing
 			case "wrong page count":
 				edit(signedCatalogIndexPath, `"pages":1`, `"pages":2`)
 			case "oversize variant":
-				edit(detail, `"size":134217728`, `"size":134217729`)
+				edit(detail, `"size":167772160`, `"size":4294967296`)
+			case "overflow summary":
+				edit("v1/"+nativeFixtureRevision+"/pages/1.json", `"size":167772160`, `"size":4294967296`)
+			case "fractional summary":
+				edit("v1/"+nativeFixtureRevision+"/pages/1.json", `"size":167772160`, `"size":167772160.5`)
+			case "negative summary":
+				edit("v1/"+nativeFixtureRevision+"/pages/1.json", `"size":167772160`, `"size":-1`)
 			case "different summary size":
-				edit("v1/"+nativeFixtureRevision+"/pages/1.json", `"size":134217728`, `"size":134217727`)
+				edit("v1/"+nativeFixtureRevision+"/pages/1.json", `"size":167772160`, `"size":167772159`)
 			case "system disguised as game":
 				edit(detail, `"kind":"game"`, `"kind":"system"`)
 			case "untrusted package host":
@@ -236,8 +249,8 @@ func TestSignedCatalogVerifiedSnapshotRejectsInconsistentAndUntrusted(t *testing
 				}
 			}}
 			games, err := r.games(context.Background(), func(catalogSummary) bool { return true })
-			if name == "good" {
-				if err != nil || len(games) != 1 || games[0].Size != signedCatalogMaxBytes || games[0].SHA512 != nativeFixtureServed ||
+			if name == "good" || name == "signed bridge index" {
+				if err != nil || len(games) != 1 || games[0].Size != nativeFixtureBytes || games[0].SHA512 != nativeFixtureServed ||
 					games[0].BuildHash != nativeFixtureSource || games[0].Downloads["esp32s3"].SHA512 != nativeFixtureServed {
 					t.Fatalf("%+v %v", games, err)
 				}
@@ -245,6 +258,18 @@ func TestSignedCatalogVerifiedSnapshotRejectsInconsistentAndUntrusted(t *testing
 				t.Fatalf("unverified catalog exposed: %+v %v", games, err)
 			}
 		})
+	}
+}
+
+func TestSignedCatalogUint32MetadataBoundary(t *testing.T) {
+	f := newSignedCatalogFixture(t, 0, 0)
+	for k, b := range f.objects {
+		f.objects[k] = bytes.ReplaceAll(b, []byte(`"size":167772160`), []byte(`"size":4294967295`))
+	}
+	r := signedCatalogReader{root: f.root, get: f.get}
+	games, err := r.games(t.Context(), func(catalogSummary) bool { return true })
+	if err != nil || len(games) != 1 || games[0].Size != arcPackageMaxBytes || games[0].Downloads["esp32s3"].Size != arcPackageMaxBytes {
+		t.Fatalf("uint32 metadata: %+v %v", games, err)
 	}
 }
 
@@ -280,13 +305,45 @@ func TestSignedCatalogIndependentPublisherFixture(t *testing.T) {
 	if err != nil || len(games) < 2 {
 		t.Fatalf("%+v %v", games, err)
 	}
-	found := false
+	// The independent writer's two formerly oversized packages are checked
+	// against their actual bytes as well as over the signed metadata path.
+	expected := map[string]int64{"game-2": 134217732, "game-3": 134217729}
 	for _, g := range games {
-		if g.Size == signedCatalogMaxBytes {
-			found = true
+		n, large := expected[g.ID]
+		if !large {
+			continue
 		}
+		path := filepath.Join(dir, "games", g.ID+".arc")
+		f, e := os.Open(path)
+		if e != nil {
+			t.Fatal(e)
+		}
+		sum := sha512.New()
+		length, e := io.Copy(sum, io.LimitReader(f, n+1))
+		f.Close()
+		if e != nil || n != g.Size || n != length || hex.EncodeToString(sum.Sum(nil)) != g.SHA512 {
+			t.Fatalf("published package %s: expected %d; signed %d; actual %d; error %v", g.ID, n, g.Size, length, e)
+		}
+		delete(expected, g.ID)
 	}
-	if !found {
-		t.Fatal("publisher fixture did not contain exact 128 MiB entry")
+	if len(expected) != 0 {
+		t.Fatalf("missing formerly oversized writer games: %v", expected)
+	}
+	if os.Getenv("ARCLET_CATALOG_BROWSER") != "1" {
+		return
+	}
+	mux := http.NewServeMux()
+	mux.Handle("GET "+signedCatalogRoute+"{document...}", signedCatalogHTTP(r))
+	mux.HandleFunc("GET /store/", func(w http.ResponseWriter, q *http.Request) { http.ServeFile(w, q, "../web/index.html") })
+	mux.Handle("GET /id/", http.StripPrefix("/id/", http.FileServer(http.Dir("../web/dist"))))
+	mux.HandleFunc("POST /api/v1/id/me", func(w http.ResponseWriter, q *http.Request) { w.WriteHeader(http.StatusUnauthorized) })
+	site := httptest.NewServer(mux)
+	defer site.Close()
+	cmd := exec.Command("python3", "../tests/store_writer_sizes_browser.py")
+	cmd.Env = append(os.Environ(), "ARCLET_TEST_CATALOG_URL="+site.URL)
+	if output, e := cmd.CombinedOutput(); e != nil {
+		t.Fatalf("writer-to-browser fixture: %v\n%s", e, output)
+	} else {
+		t.Logf("%s", output)
 	}
 }

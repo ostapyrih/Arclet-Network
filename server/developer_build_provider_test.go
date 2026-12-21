@@ -55,8 +55,11 @@ func TestNativeBuildUploadCapabilityBounds(t *testing.T) {
 	if got := effectiveNativeUploadLimit(githubBuilds{client: &http.Client{}}); got != 100<<20 {
 		t.Fatalf("Github limit %d", got)
 	}
-	if got := effectiveNativeUploadLimit(&fixtureNativeBuildProvider{limit: 256 << 20}); got != nativeBuildParserMaxBytes {
-		t.Fatalf("parser guard %d", got)
+	if got := effectiveNativeUploadLimit(&fixtureNativeBuildProvider{limit: 256 << 20}); got != 256<<20 {
+		t.Fatalf("provider above former ceiling %d", got)
+	}
+	if got := effectiveNativeUploadLimit(&fixtureNativeBuildProvider{limit: 1 << 40}); got != arcPackageMaxBytes {
+		t.Fatalf("format bound %d", got)
 	}
 	if got := effectiveNativeUploadLimit(&fixtureNativeBuildProvider{limit: -1}); got != 0 {
 		t.Fatalf("negative provider size %d", got)
@@ -91,7 +94,7 @@ func TestDeveloperBuildUploadProviderHTTP(t *testing.T) {
 	for _, mode := range []struct {
 		name  string
 		limit int64
-	}{{"github-contents", 100 << 20}, {"future-provider", 108 << 20}} {
+	}{{"github-contents", 100 << 20}, {"future-provider", 160 << 20}} {
 		t.Run(mode.name, func(t *testing.T) {
 			dir := t.TempDir()
 			storage := &fixtureNativeBuildProvider{limit: mode.limit, file: filepath.Join(dir, "stored.arc")}

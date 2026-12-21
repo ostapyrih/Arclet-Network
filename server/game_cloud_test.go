@@ -270,7 +270,7 @@ func verifyPrimaryGameCloud(t *testing.T, db *sql.DB) {
 	catalogRev := strings.Repeat("1", 64)
 	path := "v1/" + catalogRev
 	docs := map[string]string{
-		"v1/index.json":                   fmt.Sprintf(`{"format":1,"revision":%q,"date":"2026-12-17","max_game_package_bytes":134217728,"pages":1,"total":1}`, catalogRev),
+		"v1/index.json":                   fmt.Sprintf(`{"format":1,"revision":%q,"date":"2026-12-17","schema":"arclet-store-v1","pages":1,"total":1}`, catalogRev),
 		path + "/pages/1.json":            fmt.Sprintf(`{"format":1,"revision":%q,"page":1,"games":[{"id":%q,"version":%q,"size":512}]}`, catalogRev, game, storeVersionText),
 		path + "/games/" + game + ".json": fmt.Sprintf(`{"format":1,"revision":%q,"game":{"id":%q,"version":%q,"sha512":%q,"url":"https://ostapyrih.github.io/Arclet-Store/games/fixture.arc","size":512,"build_sha512":%q,"review_id":%d,"downloads":{"esp32s3":{"sha512":%q,"url":"https://ostapyrih.github.io/Arclet-Store/games/fixture.arc","size":512}}}}`, catalogRev, game, storeVersionText, storeHash, storePrivate, review, variant),
 	}

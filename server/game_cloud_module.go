@@ -33,7 +33,7 @@ func (cfg gameCloudConfig) moduleBytes(ctx context.Context, launch clouddata.Lau
 		return nil, e
 	}
 	v := launch.Version
-	code, version, e := extract(catalogGame{ID: launch.Game, Version: fmt.Sprintf("%d.%d.%d", v>>16, v>>8&255, v&255), SHA512: launch.SourceSHA512, Size: len(blob)}, blob)
+	code, version, e := extract(catalogGame{ID: launch.Game, Version: fmt.Sprintf("%d.%d.%d", v>>16, v>>8&255, v&255), SHA512: launch.SourceSHA512, Size: int64(len(blob))}, blob)
 	if e != nil || version != v {
 		return nil, invalidModule
 	}

@@ -48,7 +48,8 @@ type catalogGame struct {
 	Sessions                 *sessionPolicy
 	World                    json.RawMessage `json:"world,omitempty"`
 	ID, Version, SHA512, URL string
-	Server, Size             int
+	Server                   int
+	Size                     int64
 	BuildHash                string                          `json:"build_sha512"`
 	ReviewID                 int64                           `json:"review_id"`
 	ListingReviewID          int64                           `json:"listing_review_id"`
@@ -57,7 +58,7 @@ type catalogGame struct {
 
 func extract(g catalogGame, b []byte) ([]byte, int, error) {
 	sum := sha512.Sum512(b)
-	if len(b) < 100 || len(b) != g.Size || hex.EncodeToString(sum[:]) != g.SHA512 || string(b[:4]) != "ACL0" || le.Uint16(b[4:]) != 0 {
+	if len(b) < 100 || int64(len(b)) != g.Size || hex.EncodeToString(sum[:]) != g.SHA512 || string(b[:4]) != "ACL0" || le.Uint16(b[4:]) != 0 {
 		return nil, 0, invalidModule
 	}
 	off := int(le.Uint32(b[8:]))
@@ -149,7 +150,7 @@ func syncModules(ctx context.Context, db *sql.DB, root ed25519.PublicKey, get fe
 		if err != sql.ErrNoRows {
 			return err
 		}
-		data, e := get(ctx, "games/"+g.ID+"-"+g.Version+".arc", g.Size)
+		data, e := get(ctx, "games/"+g.ID+"-"+g.Version+".arc", int(g.Size))
 		if e != nil {
 			log.Print(e)
 			continue
