@@ -282,7 +282,7 @@ func TestDeveloperListingReview(t *testing.T) {
 	first := "first-release-genre"
 	exec(`INSERT INTO developer_projects(game,owner_id,title_en,title,assets)
 	 VALUES($1,$2,'First','','{"screen1":"one","screen2":"two"}')`, first, owner)
-	exec(`INSERT INTO developer_releases(project,version,source_digest,source_bytes,sdk,declarations) VALUES($1,256,$2,99,'0.2.0','[]')`, first, digest)
+	exec(`INSERT INTO developer_releases(project,version,source_digest,source_bytes,sdk,declarations) VALUES($1,256,$2,99,'0.2.1','[]')`, first, digest)
 	exec(`INSERT INTO developer_builds(project,sha512,version,bytes,architectures,source_digest,target) VALUES($1,$2,256,99,'ESP32',$3,'esp32')`, first, strings.Repeat("e", 128), digest)
 	buildReview := request{Action: "submit", Game: first, Code: digest}
 	call(owner, buildReview, currentGameSDKRequired)

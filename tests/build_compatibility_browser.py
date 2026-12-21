@@ -45,7 +45,7 @@ def fixture(r):
         action = r.request.post_data_json['action']
         if action in ('submit','publish'):
             rejected_review_actions.append(action)
-            r.fulfill(status=422,json={'error':'New uploads and build releases require Arclet SDK 0.2.0. Rebuild with the current pinned Arclet SDK and upload the new .arc.'})
+            r.fulfill(status=422,json={'error':'New uploads and build releases require Arclet SDK 0.2.1. Rebuild with the current pinned Arclet SDK and upload the new .arc.'})
         elif action == 'get':
             r.fulfill(json=dict(developer=dict(project, uploads=[], builds=[build, legacy, pre_compatibility] if show_new else [])))
         elif action == 'queue':
@@ -127,7 +127,7 @@ with sync_playwright() as pw:
     expect(builds.nth(1)).to_contain_text('Audio · Buttons: A, B')
     expect(builds.nth(1)).to_contain_text('Optional capabilities')
     builds.nth(1).get_by_role('button',name='Submit for review').click()
-    expect(page.get_by_role('alert')).to_contain_text('This build needs Arclet SDK 0.2.0.')
+    expect(page.get_by_role('alert')).to_contain_text('This build needs Arclet SDK 0.2.1.')
     expect(builds.nth(2)).to_contain_text('did not record SDK compatibility details')
     assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
     page.goto(base+'/developer/review/?test_language=uk')
@@ -136,7 +136,7 @@ with sync_playwright() as pw:
     expect(page.locator('.dev-review .build-inspection-verified')).to_contain_text('Перевірено в пакеті')
     expect(page.locator('.dev-review').get_by_role('link',name='Завантажити збірку')).to_have_attribute('href',f'/api/v1/developer/builds/jumper/{sha}')
     page.get_by_role('button',name='Опублікувати в магазині').click()
-    expect(page.get_by_role('alert')).to_contain_text('Для цієї збірки потрібен Arclet SDK 0.2.0.')
+    expect(page.get_by_role('alert')).to_contain_text('Для цієї збірки потрібен Arclet SDK 0.2.1.')
     page.goto(base+'/developer/games/jumper/?view=builds&test_language=uk')
     page.locator('.release-build > summary').first.click()
     expect(page.locator('.build-inspection-verified')).to_contain_text('Перевірено в пакеті')

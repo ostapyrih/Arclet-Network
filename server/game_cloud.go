@@ -32,8 +32,8 @@ const gameCloudSeconds = 120
 
 // compatibility is canonical data derived by the uploader from exact package
 // bytes. The exact build association is later rechecked, not client hints.
-const gameCloudFeature = "b.compatibility->>'sdk_version' IN ('0.2.0','0.2.1') AND b.compatibility->'permissions' ? 'cloud-database'"
-const gameCloudFilesFeature = "b.compatibility->>'sdk_version' IN ('0.2.0','0.2.1') AND b.compatibility->'permissions' ? 'cloud-files'"
+const gameCloudFeature = "b.compatibility->>'sdk_version' IN ('0.2.1') AND b.compatibility->'permissions' ? 'cloud-database'"
+const gameCloudFilesFeature = "b.compatibility->>'sdk_version' IN ('0.2.1') AND b.compatibility->'permissions' ? 'cloud-files'"
 
 func gameCloudKind(raw string) string {
 	if raw == "" {
