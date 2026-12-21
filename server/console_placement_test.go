@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"database/sql"
 	"encoding/json"
 	"fmt"
@@ -11,6 +12,14 @@ import (
 	"testing"
 )
 
+const placementRevision = "1111111111111111111111111111111111111111111111111111111111111111"
+
+func placementFixtureAdmission(_ context.Context, in request) error {
+	if in.CatalogRevision != placementRevision || in.Version == nil || *in.Version != 65536 || (in.Game != "newgame" && in.Game != "present" && in.Game != "blocks") {
+		return errCatalogEditionChanged
+	}
+	return nil
+}
 func TestConsolePlacementHTTP(t *testing.T) {
 	dsn := os.Getenv("ARCLET_PLACEMENT_TEST_DSN")
 	if dsn == "" {
@@ -63,7 +72,7 @@ func TestConsolePlacementHTTP(t *testing.T) {
 		exec("INSERT INTO sessions(digest,account_id,device,slot,expires) VALUES($1,$2,$3,$4,now()+interval '1 hour')", digest(u.token), u.id, d, u.slot)
 	}
 	mux := http.NewServeMux()
-	mux.Handle("POST /api/v1/id/{op}", identity(db, nil))
+	mux.Handle("POST /api/v1/id/{op}", identityWithCatalog(db, nil, dispatchStore, activeNativeBuildStorage(), placementFixtureAdmission))
 	type obj = map[string]any
 	call := func(op, content, cookie string, body []byte, expected int) []byte {
 		t.Helper()
@@ -83,6 +92,9 @@ func TestConsolePlacementHTTP(t *testing.T) {
 		t.Helper()
 		if body == nil {
 			body = obj{}
+		}
+		if op == "enqueue" {
+			body["catalog_revision"], body["version"] = placementRevision, 65536
 		}
 		body["console"] = console
 		b, _ := json.Marshal(body)

@@ -4,7 +4,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import urlparse
 
-from catalog_browser_fixture import v1_documents
+from catalog_browser_fixture import proxy_path, proxy_headers, v1_documents
 from playwright.sync_api import expect, sync_playwright
 
 root = Path(__file__).resolve().parents[1]
@@ -34,11 +34,11 @@ files = v1_documents(dict(games=[dict(id=g['game'], name={'en':g['title']},
 def route(r):
     url=r.request.url
     path=urlparse(url).path
-    if url.startswith(catalog):
-        key=url.removeprefix(catalog)
+    if proxy_path(url) or url.startswith(catalog):
+        key=proxy_path(url) or url.removeprefix(catalog)
         if key in files:
             assert '/games/' not in key, key
-            return r.fulfill(json=files[key],headers={'access-control-allow-origin':'*'})
+            return r.fulfill(json=files[key],headers=proxy_headers)
         return r.fulfill(status=200 if mode['covers'] else 404,content_type='image/svg+xml',
              body='<svg xmlns="http://www.w3.org/2000/svg" width="130" height="65"><rect width="130" height="65" fill="#446588"/></svg>')
     if path in ('/profile/','/social/','/id/'):

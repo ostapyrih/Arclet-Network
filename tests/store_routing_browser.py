@@ -3,7 +3,7 @@ import os
 import re
 from urllib.parse import urlparse
 
-from catalog_browser_fixture import base as store_base, v1_documents
+from catalog_browser_fixture import proxy_path, proxy_headers, v1_documents
 from playwright.sync_api import expect, sync_playwright
 
 base = 'http://127.0.0.1:' + os.getenv('API_PORT', '8787')
@@ -25,10 +25,10 @@ with sync_playwright() as pw:
     errors, requests, local_requests = [], [], []
     page.on('pageerror', lambda error: errors.append(str(error)))
     def route(r):
-        path=r.request.url.removeprefix(store_base)
+        path=proxy_path(r.request.url)
         if path in catalog_docs:
             requests.append(path)
-            return r.fulfill(json=catalog_docs[path],headers={'Access-Control-Allow-Origin':'*'})
+            return r.fulfill(json=catalog_docs[path],headers=proxy_headers)
         if r.request.url.startswith(base+'/'):
             local_requests.append(urlparse(r.request.url).path)
             return r.continue_()

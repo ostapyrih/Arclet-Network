@@ -10,7 +10,6 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"time"
 )
 
 // This facet publishes only web presentation, never the build or the
@@ -20,9 +19,9 @@ type achievementCatalogReader func(context.Context, string) (catalogGame, error)
 
 func readAchievementCatalog(ctx context.Context, game string) (catalogGame, error) {
 	root, _ := hex.DecodeString(storeRoot)
-	client := http.Client{Timeout: 12 * time.Second}
+	client := strictStoreCatalogClient()
 	return verifiedAchievementCatalog(ctx, game, root, func(ctx context.Context, path string, limit int) ([]byte, error) {
-		return storeFetch(ctx, &client, path, limit)
+		return storeFetch(ctx, client, path, limit)
 	})
 }
 

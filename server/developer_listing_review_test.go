@@ -203,7 +203,7 @@ func TestDeveloperListingReview(t *testing.T) {
 	if err := tx.QueryRowContext(ctx, `SELECT status,workflow_run FROM developer_submissions WHERE id=$1`, id).Scan(&status, &run); err != nil || status != "approved" || run.Valid {
 		t.Fatalf("approval must not start a build publication: %s %v %v", status, run, err)
 	}
-	if err := markCatalogPublication(ctx, tx, game, "", 0, id); err != nil {
+	if err := markFixturePublication(ctx, tx, catalogGame{ID: game, ListingReviewID: id}); err != nil {
 		t.Fatal(err)
 	}
 	call(other, request{Action: "publishListing", Job: id}, errDenied)
@@ -222,13 +222,14 @@ func TestDeveloperListingReview(t *testing.T) {
 	if string(retry.Developer) != string(dispatched.Developer) {
 		t.Fatalf("retry must send the same reviewed snapshot: %s vs %s", retry.Developer, dispatched.Developer)
 	}
-	if err := markCatalogPublication(ctx, tx, "wrong-game", digest, 0, id); err != nil {
+	exec("UPDATE developer_submissions SET workflow_run=43 WHERE id=$1", id)
+	if err := markFixturePublication(ctx, tx, catalogGame{ID: "wrong-game", ListingReviewID: id}); err != nil {
 		t.Fatal(err)
 	}
 	if err := tx.QueryRowContext(ctx, `SELECT status FROM developer_submissions WHERE id=$1`, id).Scan(&status); err != nil || status != "approved" {
 		t.Fatalf("wrong catalog entry must not publish the listing: %q, %v", status, err)
 	}
-	if err := markCatalogPublication(ctx, tx, game, "", 0, id); err != nil {
+	if err := markFixturePublication(ctx, tx, catalogGame{ID: game, ListingReviewID: id}); err != nil {
 		t.Fatal(err)
 	}
 	if out := call(reviewer, request{Action: "queue"}, nil); string(out.Developer) != "[]" {

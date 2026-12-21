@@ -1,7 +1,7 @@
 """Browser fixtures through the production web entry point; no external writes."""
 import os
 from pathlib import Path
-from catalog_browser_fixture import fulfill_v1, v1_documents
+from catalog_browser_fixture import proxy_path, fulfill_v1, v1_documents
 from playwright.sync_api import expect, sync_playwright
 
 base = 'http://127.0.0.1:8787'
@@ -21,7 +21,7 @@ def route(r):
         r.fulfill(path=web/'index.html')
     elif url in (base+'/id/app.js',base+'/id/app.css'):
         r.fulfill(path=web/'dist'/url.split('/')[-1])
-    elif url.startswith(store+'v1/'):
+    elif proxy_path(url):
         requests.append('catalog')
         fulfill_v1(r, files, responses['catalog'])
     elif url.startswith(store+'screens/'):

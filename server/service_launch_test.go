@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/ed25519"
-	"crypto/rand"
 	"crypto/sha512"
 	"database/sql"
 	"encoding/hex"
@@ -72,22 +71,19 @@ func verifyServiceLaunchProvenance(t *testing.T, db *sql.DB) {
 	var job int64
 	must(db.QueryRow(`INSERT INTO commands(device,requester,game,operation,state,expires,build_hash)
  VALUES($1,2,$2,'test','running',now()+interval '10 minutes',$3) RETURNING id`, digest(testerDevice), game, localHash).Scan(&job))
-	pub, storeKey, e := ed25519.GenerateKey(rand.Reader)
-	must(e)
+	f := newSignedCatalogFixture(t, 0, 0)
+	pub := f.root
 	revision := strings.Repeat("c", 64)
 	prefix := "v1/" + revision
 	version := fmt.Sprintf("%d.%d.%d", p.version>>16, p.version>>8&255, p.version&255)
-	detail := catalogGame{ID: game, Version: version, Server: 1, Size: len(blob), SHA512: localHash, BuildHash: baseDigest,
+	detail := catalogGame{URL: storeSite + "games/" + game + ".arc", ID: game, Version: version, Server: 1, Size: len(blob), SHA512: localHash, BuildHash: baseDigest,
 		Sessions: &sessionPolicy{Max: int(p.policy >> 8 & 255), Create: p.policy&1 != 0, Relay: p.policy&2 != 0, WASM: true}}
-	detail.Downloads = map[string]struct {
-		SHA512 string
-		Size   int
-	}{"esp32s3": {SHA512: variantDigest, Size: len(blob)}}
+	detail.Downloads = map[string]signedCatalogPackage{"esp32s3": {URL: detail.URL, SHA512: variantDigest, Size: len(blob)}}
 	jsonDoc := func(v any) []byte { t.Helper(); x, e := json.Marshal(v); must(e); return x }
 	files := map[string][]byte{
-		"v1/index.json": jsonDoc(map[string]any{"format": 1, "revision": revision, "pages": 1, "total": 1}),
+		"v1/index.json": jsonDoc(map[string]any{"format": 1, "revision": revision, "date": "2026-12-20", "max_game_package_bytes": signedCatalogMaxBytes, "pages": 1, "total": 1}),
 		prefix + "/pages/1.json": jsonDoc(map[string]any{"format": 1, "revision": revision, "page": 1,
-			"games": []map[string]any{{"id": game, "version": version, "sessions": true, "server": 1}}}),
+			"games": []map[string]any{{"id": game, "version": version, "size": len(blob), "sessions": true, "server": 1}}}),
 		prefix + "/games/" + game + ".json":      jsonDoc(map[string]any{"format": 1, "revision": revision, "game": detail}),
 		"games/" + game + "-" + version + ".arc": blob,
 	}
@@ -98,7 +94,7 @@ func verifyServiceLaunchProvenance(t *testing.T, db *sql.DB) {
 			return nil, errStoreNotFound
 		}
 		if isSig {
-			return append(append([]byte("ARSG"), pub[:4]...), ed25519.Sign(storeKey, raw)...), nil
+			return f.certificate(raw), nil
 		}
 		if len(raw) > n {
 			return nil, errConflict

@@ -9,7 +9,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"os"
+
 	"path"
 	"regexp"
 	"strconv"
@@ -18,49 +18,45 @@ import (
 )
 
 const (
-	nativeV2IndexPath = "v2/index.json"
-	nativeV2Route     = "/api/v1/store/native-v2/"
-	nativeV2MaxBytes  = 128 << 20 // final signed bytes, not uploaded source bytes
+	signedCatalogIndexPath = "v1/index.json"
+	signedCatalogRoute     = "/api/v1/store/catalog/v1/"
+	signedCatalogMaxBytes  = 128 << 20 // final signed bytes, not uploaded source bytes
 )
 
 var (
-	errNativeCatalogV2 = errors.New("invalid or unavailable signed native Store catalog")
-	nativeV2PagePath   = regexp.MustCompile(`^([a-f0-9]{64})/pages/([1-9][0-9]{0,3})\.json$`)
-	nativeV2DetailPath = regexp.MustCompile(`^([a-f0-9]{64})/games/([a-z0-9][a-z0-9_-]{0,26})\.json$`)
+	errInvalidCatalog       = errors.New("invalid or unavailable signed native Store catalog")
+	signedCatalogPagePath   = regexp.MustCompile(`^([a-f0-9]{64})/pages/([1-9][0-9]{0,3})\.json$`)
+	signedCatalogDetailPath = regexp.MustCompile(`^([a-f0-9]{64})/games/([a-z0-9][a-z0-9_-]{0,26})\.json$`)
 )
 
-type nativeV2Reader struct {
+type signedCatalogReader struct {
 	root ed25519.PublicKey
 	get  fetchFile
 }
 
-type nativeV2Index struct {
+type signedCatalogIndex struct {
 	catalogScope
-	Pages, Total *int
-	Date         string
+	Pages, Total        *int
+	Date                string
+	MaxGamePackageBytes int `json:"max_game_package_bytes"`
 }
 
-type nativeV2Summary struct {
+type signedCatalogSummary struct {
 	catalogSummary
 	Kind string
 	Size int
 }
 
-type nativeV2Package struct {
+type signedCatalogPackage struct {
 	URL, SHA512 string
 	Size        int
 }
 
-type nativeV2Game struct {
+type signedCatalogGame struct {
 	catalogGame
 	Kind         string
-	URL          string
-	SessionValue json.RawMessage            `json:"sessions"`
-	Downloads    map[string]nativeV2Package `json:"downloads"`
+	SessionValue json.RawMessage `json:"sessions"`
 }
-
-func storeNativeV2ReadEnabled() bool      { return os.Getenv("ARCLET_STORE_V2_READ") == "1" }
-func storeNativeV2ReconcileEnabled() bool { return os.Getenv("ARCLET_STORE_V2_RECONCILE") == "1" }
 
 func strictStoreCatalogClient() *http.Client {
 	return &http.Client{Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error {
@@ -68,33 +64,39 @@ func strictStoreCatalogClient() *http.Client {
 	}}
 }
 
-func configuredNativeV2Reader() nativeV2Reader {
+func configuredSignedCatalogReader() signedCatalogReader {
 	root, _ := hex.DecodeString(storeRoot)
 	client := strictStoreCatalogClient()
-	return nativeV2Reader{root: root, get: func(ctx context.Context, path string, limit int) ([]byte, error) {
+	return signedCatalogReader{root: root, get: func(ctx context.Context, path string, limit int) ([]byte, error) {
 		return storeFetch(ctx, client, path, limit)
 	}}
 }
 
-func (r nativeV2Reader) signed(ctx context.Context, name string, limit int, dst any) ([]byte, error) {
+func (r signedCatalogReader) signed(ctx context.Context, name string, limit int, dst any) ([]byte, error) {
 	data, sig, bodyErr, sigErr := fetchSignedPair(ctx, r.get, name, limit)
-	if bodyErr != nil || sigErr != nil || len(data) == 0 || len(data) > limit || len(sig) != 200 ||
+	if bodyErr != nil {
+		return nil, fmt.Errorf("%s: %w", name, bodyErr)
+	}
+	if sigErr != nil {
+		return nil, fmt.Errorf("%s.sig: %w", name, sigErr)
+	}
+	if len(data) == 0 || len(data) > limit || len(sig) != 200 ||
 		!verifyCatalog(r.root, data, sig) || json.Unmarshal(data, dst) != nil {
-		return nil, fmt.Errorf("%s: %w", name, errNativeCatalogV2)
+		return nil, fmt.Errorf("%s: %w", name, errInvalidCatalog)
 	}
 	return data, nil
 }
 
-func (r nativeV2Reader) index(ctx context.Context) (nativeV2Index, []byte, error) {
-	var v nativeV2Index
-	raw, err := r.signed(ctx, nativeV2IndexPath, catalogIndexBytes, &v)
+func (r signedCatalogReader) index(ctx context.Context) (signedCatalogIndex, []byte, error) {
+	var v signedCatalogIndex
+	raw, err := r.signed(ctx, signedCatalogIndexPath, catalogIndexBytes, &v)
 	if err != nil {
 		return v, nil, err
 	}
 	_, dateErr := time.Parse("2006-01-02", v.Date)
-	if v.Format != 2 || !catalogRevision.MatchString(v.Revision) || dateErr != nil || v.Pages == nil || v.Total == nil ||
+	if v.Format != 1 || v.MaxGamePackageBytes != signedCatalogMaxBytes || !catalogRevision.MatchString(v.Revision) || dateErr != nil || v.Pages == nil || v.Total == nil ||
 		*v.Pages < 0 || *v.Total < *v.Pages || *v.Total > catalogMaxGames || *v.Total > *v.Pages*catalogPageGames {
-		return v, nil, errNativeCatalogV2
+		return v, nil, errInvalidCatalog
 	}
 	return v, raw, nil
 }
@@ -106,38 +108,74 @@ func nativeCatalogVersion(v string) bool {
 		v == fmt.Sprintf("%d.%d.%d", a, b, c)
 }
 
-func nativeV2Kind(kind string) bool { return kind == "" || kind == "game" }
-func nativeV2Bytes(n int) bool      { return n > 0 && n <= nativeV2MaxBytes }
+var errCatalogEditionChanged = errors.New("The Store catalog changed. Refresh the listing before installing.")
 
-func (r nativeV2Reader) page(ctx context.Context, idx nativeV2Index, n int) ([]nativeV2Summary, []byte, error) {
+// Admission is bound to the displayed edition, not just a reusable game ID.
+// Read its immutable signed detail, then validate the live signed index last.
+func (r signedCatalogReader) admitInstall(ctx context.Context, in request) error {
+	if !catalogRevision.MatchString(in.CatalogRevision) || !catalogGameID.MatchString(in.Game) || in.Version == nil || *in.Version < 0 || *in.Version > 0xffffff {
+		return errCatalogEditionChanged
+	}
+	idx, _, err := r.index(ctx)
+	if err != nil {
+		return err
+	}
+	if idx.Revision != in.CatalogRevision {
+		return errCatalogEditionChanged
+	}
+	g, _, err := r.detail(ctx, idx, in.Game)
+	if errors.Is(err, errStoreNotFound) {
+		return errCatalogEditionChanged
+	}
+	if err != nil {
+		return err
+	}
+	version := *in.Version
+	if g.Version != fmt.Sprintf("%d.%d.%d", version>>16, version>>8&255, version&255) {
+		return errCatalogEditionChanged
+	}
+	idx, _, err = r.index(ctx)
+	if err != nil {
+		return err
+	}
+	if idx.Revision != in.CatalogRevision {
+		return errCatalogEditionChanged
+	}
+	return nil
+}
+
+func signedCatalogKind(kind string) bool { return kind == "" || kind == "game" }
+func signedCatalogBytes(n int) bool      { return n > 0 && n <= signedCatalogMaxBytes }
+
+func (r signedCatalogReader) page(ctx context.Context, idx signedCatalogIndex, n int) ([]signedCatalogSummary, []byte, error) {
 	if n < 1 || n > *idx.Pages {
-		return nil, nil, errNativeCatalogV2
+		return nil, nil, errInvalidCatalog
 	}
 	var v struct {
 		catalogScope
 		Page  int
-		Games []nativeV2Summary
+		Games []signedCatalogSummary
 	}
-	file := fmt.Sprintf("v2/%s/pages/%d.json", idx.Revision, n)
+	file := fmt.Sprintf("v1/%s/pages/%d.json", idx.Revision, n)
 	raw, err := r.signed(ctx, file, catalogPageBytes, &v)
 	if err != nil {
 		return nil, nil, err
 	}
-	if v.Format != 2 || v.Revision != idx.Revision || v.Page != n || len(v.Games) == 0 || len(v.Games) > catalogPageGames {
-		return nil, nil, errNativeCatalogV2
+	if v.Format != 1 || v.Revision != idx.Revision || v.Page != n || len(v.Games) == 0 || len(v.Games) > catalogPageGames {
+		return nil, nil, errInvalidCatalog
 	}
 	seen := map[string]bool{}
 	for _, g := range v.Games {
 		if !catalogGameID.MatchString(g.ID) || seen[g.ID] || !nativeCatalogVersion(g.Version) ||
-			!nativeV2Kind(g.Kind) || !nativeV2Bytes(g.Size) {
-			return nil, nil, errNativeCatalogV2
+			!signedCatalogKind(g.Kind) || !signedCatalogBytes(g.Size) {
+			return nil, nil, errInvalidCatalog
 		}
 		seen[g.ID] = true
 	}
 	return v.Games, raw, nil
 }
 
-func nativeV2PackageURL(s string) bool {
+func signedCatalogPackageURL(s string) bool {
 	if len(s) > 512 || !strings.HasPrefix(s, storeSite+"games/") {
 		return false
 	}
@@ -150,15 +188,15 @@ func nativeV2PackageURL(s string) bool {
 	return strings.IndexFunc(u.Path, func(c rune) bool { return c < 33 || c == 127 }) < 0
 }
 
-func (r nativeV2Reader) detail(ctx context.Context, idx nativeV2Index, id string) (nativeV2Game, []byte, error) {
+func (r signedCatalogReader) detail(ctx context.Context, idx signedCatalogIndex, id string) (signedCatalogGame, []byte, error) {
 	var v struct {
 		catalogScope
-		Game nativeV2Game
+		Game signedCatalogGame
 	}
 	if !catalogGameID.MatchString(id) {
-		return v.Game, nil, errNativeCatalogV2
+		return v.Game, nil, errInvalidCatalog
 	}
-	file := fmt.Sprintf("v2/%s/games/%s.json", idx.Revision, id)
+	file := fmt.Sprintf("v1/%s/games/%s.json", idx.Revision, id)
 	raw, err := r.signed(ctx, file, catalogGameBytes, &v)
 	if err != nil {
 		return v.Game, nil, err
@@ -168,19 +206,19 @@ func (r nativeV2Reader) detail(ctx context.Context, idx nativeV2Index, id string
 	// older listing. It is equivalent to absent/null, not a policy object.
 	if s := string(g.SessionValue); s != "" && s != "null" && s != "false" {
 		if json.Unmarshal(g.SessionValue, &g.catalogGame.Sessions) != nil || g.catalogGame.Sessions == nil {
-			return g, nil, errNativeCatalogV2
+			return g, nil, errInvalidCatalog
 		}
 	}
-	if v.Format != 2 || v.Revision != idx.Revision || g.ID != id || !nativeV2Kind(g.Kind) || !nativeCatalogVersion(g.Version) ||
-		!nativeV2Bytes(g.Size) || !buildHash.MatchString(g.SHA512) || !nativeV2PackageURL(g.URL) || len(g.Downloads) > 8 ||
+	if v.Format != 1 || v.Revision != idx.Revision || g.ID != id || !signedCatalogKind(g.Kind) || !nativeCatalogVersion(g.Version) ||
+		!signedCatalogBytes(g.Size) || !buildHash.MatchString(g.SHA512) || !signedCatalogPackageURL(g.URL) || len(g.Downloads) > 8 ||
 		g.ReviewID < 0 || g.ListingReviewID < 0 || (g.BuildHash != "" && !buildHash.MatchString(g.BuildHash)) ||
 		(g.ReviewID > 0 && g.BuildHash == "") {
-		return g, nil, errNativeCatalogV2
+		return g, nil, errInvalidCatalog
 	}
 	for arch, part := range g.Downloads {
-		if !catalogGameID.MatchString(arch) || !nativeV2Bytes(part.Size) || !buildHash.MatchString(part.SHA512) ||
-			!nativeV2PackageURL(part.URL) {
-			return g, nil, errNativeCatalogV2
+		if !catalogGameID.MatchString(arch) || !signedCatalogBytes(part.Size) || !buildHash.MatchString(part.SHA512) ||
+			!signedCatalogPackageURL(part.URL) {
+			return g, nil, errInvalidCatalog
 		}
 	}
 	return g, raw, nil
@@ -188,12 +226,12 @@ func (r nativeV2Reader) detail(ctx context.Context, idx nativeV2Index, id string
 
 // Reconciliation verifies every summary page and only the pending native
 // details. No database update can use a partial or mixed revision.
-func (r nativeV2Reader) games(ctx context.Context, selectGame func(catalogSummary) bool) ([]catalogGame, error) {
+func (r signedCatalogReader) games(ctx context.Context, selectGame func(catalogSummary) bool) ([]catalogGame, error) {
 	index, _, err := r.index(ctx)
 	if err != nil {
 		return nil, err
 	}
-	pages, err := collectCatalog(ctx, *index.Pages, func(ctx context.Context, i int) ([]nativeV2Summary, error) {
+	pages, err := collectCatalog(ctx, *index.Pages, func(ctx context.Context, i int) ([]signedCatalogSummary, error) {
 		rows, _, err := r.page(ctx, index, i+1)
 		return rows, err
 	})
@@ -201,11 +239,11 @@ func (r nativeV2Reader) games(ctx context.Context, selectGame func(catalogSummar
 		return nil, err
 	}
 	seen := make(map[string]bool, *index.Total)
-	var selected []nativeV2Summary
+	var selected []signedCatalogSummary
 	for _, page := range pages {
 		for _, g := range page {
 			if seen[g.ID] || len(seen) >= *index.Total {
-				return nil, errNativeCatalogV2
+				return nil, errInvalidCatalog
 			}
 			seen[g.ID] = true
 			if selectGame(g.catalogSummary) {
@@ -214,7 +252,7 @@ func (r nativeV2Reader) games(ctx context.Context, selectGame func(catalogSummar
 		}
 	}
 	if len(seen) != *index.Total {
-		return nil, errNativeCatalogV2
+		return nil, errInvalidCatalog
 	}
 	return collectCatalog(ctx, len(selected), func(ctx context.Context, i int) (catalogGame, error) {
 		s := selected[i]
@@ -223,29 +261,21 @@ func (r nativeV2Reader) games(ctx context.Context, selectGame func(catalogSummar
 			return catalogGame{}, err
 		}
 		if full.Version != s.Version || full.Size != s.Size || full.Server != s.Server || (full.Sessions != nil) != s.Sessions {
-			return catalogGame{}, errNativeCatalogV2
+			return catalogGame{}, errInvalidCatalog
 		}
 		return full.catalogGame, nil
 	})
 }
 
 // Public browsing relies on the fixed same-origin Network proxy to verify
-// each v2 document. It never proxies a package, driver, system or arbitrary URL.
-func nativeV2HTTP(r nativeV2Reader, enabled bool) http.Handler {
+// each catalog document. It never proxies a package, driver, system or arbitrary URL.
+func signedCatalogHTTP(r signedCatalogReader) http.Handler {
 	slots := make(chan struct{}, 8)
 	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		file := req.PathValue("document")
-		if !enabled {
-			if file == "index.json" && req.URL.RawQuery == "" {
-				w.WriteHeader(http.StatusNoContent)
-			} else {
-				http.NotFound(w, req)
-			}
-			return
-		}
-		w.Header().Set("X-Arclet-Store-Protocol", "2")
-		page, detail := nativeV2PagePath.FindStringSubmatch(file), nativeV2DetailPath.FindStringSubmatch(file)
+		w.Header().Set("X-Arclet-Store-Protocol", "1")
+		page, detail := signedCatalogPagePath.FindStringSubmatch(file), signedCatalogDetailPath.FindStringSubmatch(file)
 		if req.URL.RawQuery != "" || (file != "index.json" && page == nil && detail == nil) {
 			http.NotFound(w, req)
 			return
@@ -279,7 +309,7 @@ func nativeV2HTTP(r nativeV2Reader, enabled bool) http.Handler {
 			}
 		}
 		if err != nil {
-			// A missing upstream v2 index is a failure, never an opt-out.
+			// Every upstream error fails closed.
 			http.Error(w, "signed catalog unavailable", http.StatusBadGateway)
 			return
 		}

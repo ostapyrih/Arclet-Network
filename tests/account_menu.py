@@ -2,7 +2,7 @@
 import os
 from pathlib import Path
 
-from catalog_browser_fixture import base as store_base, fulfill_v1, v1_documents
+from catalog_browser_fixture import proxy_path, fulfill_v1, v1_documents
 from playwright.sync_api import expect, sync_playwright
 
 root = Path(__file__).resolve().parents[1]
@@ -25,7 +25,7 @@ with sync_playwright() as pw:
             r.fulfill(path=root/'web/index.html')
         elif url in (base+'/id/app.js',base+'/id/app.css'):
             r.fulfill(path=root/'web/dist'/url.split('/')[-1])
-        elif url.startswith(store_base+'v1/'):
+        elif proxy_path(url):
             fulfill_v1(r, files)
         elif url.startswith(base+'/api/v1/id/'):
             op=url.split('/')[-1]

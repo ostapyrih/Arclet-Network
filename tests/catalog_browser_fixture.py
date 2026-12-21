@@ -1,25 +1,52 @@
 """Offline v1 documents in the Arclet Store publisher's wire shape."""
+from urllib.parse import urlsplit
+
 base = 'https://ostapyrih.github.io/Arclet-Store/'
 
 
+def proxy_path(url):
+    path=urlsplit(url).path
+    prefix='/api/v1/store/catalog/'
+    return path.removeprefix(prefix) if path.startswith(prefix+'v1/') else None
+
+proxy_headers={'X-Arclet-Store-Protocol':'1'}
+
 def fulfill_v1(route, files, status=200):
-    path = route.request.url.removeprefix(base)
+    path = proxy_path(route.request.url)
     assert path in files, path
-    return route.fulfill(status=status, json=files[path], headers={'access-control-allow-origin': '*'})
+    return route.fulfill(status=status, json=files[path], headers=proxy_headers)
 
 
-def use_v1_catalog(page, games=()):
-    files = v1_documents(dict(games=games))
-    page.route(base+'v1/**', lambda route: fulfill_v1(route, files))
+def verified_listing(port):
+    """Select a currently installable game from the same verified server used for enqueue."""
+    import json
+    from urllib.request import urlopen
+    base=f"http://127.0.0.1:{port}/api/v1/store/catalog/v1/"
+    def read(path):
+        with urlopen(base+path, timeout=15) as response:
+            assert response.headers["X-Arclet-Store-Protocol"]=="1"
+            return json.load(response)
+    index=read("index.json"); rev=index["revision"]
+    for i in range(1,index["pages"]+1):
+        for row in read(f"{rev}/pages/{i}.json")["games"]:
+            version=tuple(map(int,row["version"].split(".")))
+            code=version[0]<<16|version[1]<<8|version[2]
+            if code>1:
+                return row["id"],row["version"],dict(catalog_revision=rev, version=code)
+    raise RuntimeError("local proxy has no native games for the Compose smoke")
+
+def use_v1_catalog(page, games=(), revision='1'*64):
+    files = v1_documents(dict(games=games),revision)
+    page.route('**/api/v1/store/catalog/v1/**', lambda route: fulfill_v1(route, files))
 
 
 def v1_documents(catalog, revision='1'*64):
     """Public pages contain summary fields; full details only under the revision."""
-    games = catalog['games']
+    games = [{'size':1024,**g} for g in catalog['games']]
     scope = dict(format=1, revision=revision)
     prefix = 'v1/'+revision
     pages = [games[i:i+8] for i in range(0, len(games), 8)]
-    files = {'v1/index.json': dict(scope, date='2026-12-16', pages=len(pages), total=len(games))}
+    files = {'v1/index.json': dict(scope, date='2026-12-16', max_game_package_bytes=134217728, pages=len(pages), total=len(games))}
     fields = ('id', 'name', 'genre', 'version', 'size', 'arch', 'min_system', 'abi', 'display', 'requires',
               'icon_base64', 'cover', 'kind', 'publisher', 'author', 'server')
     for n, rows in enumerate(pages, 1):

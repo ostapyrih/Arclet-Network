@@ -121,62 +121,66 @@ func checkStoreWorkflow(ctx context.Context, db *sql.DB) error {
 	return nil
 }
 
-// The v2 flag selects one verified format for the whole reconciliation.
-// Missing/invalid modern data never causes a legacy reconciliation.
-func syncDeveloperReleases(ctx context.Context, db *sql.DB, root ed25519.PublicKey, get fetchFile, modern bool) error {
-	rows, err := db.QueryContext(ctx, `SELECT DISTINCT project FROM developer_submissions
-	 WHERE status='approved' AND (NOT listing_only OR dispatch_at IS NOT NULL)`)
+// Verify the entire selected snapshot before applying any publication changes.
+type catalogDispatch struct {
+	project string
+	at      time.Time
+	run     int64
+}
+type dispatchQueryer interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}
+
+func pendingCatalogDispatches(ctx context.Context, db dispatchQueryer) (map[int64]catalogDispatch, error) {
+	rows, err := db.QueryContext(ctx, `SELECT id,project,dispatch_at,workflow_run FROM developer_submissions
+     WHERE status='approved' AND dispatch_at IS NOT NULL AND workflow_run IS NOT NULL AND NOT workflow_failed`)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	pending := make(map[string]bool)
+	defer rows.Close()
+	pending := make(map[int64]catalogDispatch)
 	for rows.Next() {
-		var game string
-		if err := rows.Scan(&game); err != nil {
-			rows.Close()
-			return err
+		var id int64
+		var d catalogDispatch
+		if err := rows.Scan(&id, &d.project, &d.at, &d.run); err != nil {
+			return nil, err
 		}
-		pending[game] = true
+		pending[id] = d
 	}
-	rows.Close()
-	if err := rows.Err(); err != nil || len(pending) == 0 {
+	return pending, rows.Err()
+}
+
+func syncDeveloperReleases(ctx context.Context, db *sql.DB, root ed25519.PublicKey, get fetchFile) error {
+	dispatches, err := pendingCatalogDispatches(ctx, db)
+	if err != nil || len(dispatches) == 0 {
 		return err
+	}
+	pending := make(map[string]bool, len(dispatches))
+	for _, d := range dispatches {
+		pending[d.project] = true
 	}
 	selectPending := func(g catalogSummary) bool { return pending[g.ID] }
-	if modern {
-		games, err := (nativeV2Reader{root: root, get: get}).games(ctx, selectPending)
-		if err != nil {
-			return err
-		}
-		tx, err := db.BeginTx(ctx, nil)
-		if err != nil {
-			return err
-		}
-		defer tx.Rollback()
-		for _, game := range games {
-			if err := markNativeV2Publication(ctx, tx, game); err != nil {
-				return err
-			}
-		}
-		return tx.Commit()
-	}
 	games, err := readStoreGames(ctx, root, get, selectPending)
 	if err != nil {
 		return err
 	}
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
 	for _, game := range games {
-		if !pending[game.ID] {
-			continue
-		}
-		if err := markCatalogPublication(ctx, db, game.ID, game.BuildHash, game.ReviewID, game.ListingReviewID); err != nil {
+		if err := markSignedPublication(ctx, tx, game, dispatches); err != nil {
 			return err
 		}
 	}
-	return nil
+	return tx.Commit()
 }
 
-func markNativeV2Publication(ctx context.Context, tx *sql.Tx, g catalogGame) error {
-	if g.ReviewID > 0 {
+func markSignedPublication(ctx context.Context, tx interface {
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+}, g catalogGame, dispatches map[int64]catalogDispatch) error {
+	if d, ok := dispatches[g.ReviewID]; ok && d.project == g.ID {
 		// The catalog binds the original developer hash and the published
 		// package separately. Only the exact version and dispatch may close
 		// a review. Observing the signed edition does not grant approval.
@@ -185,28 +189,24 @@ func markNativeV2Publication(ctx context.Context, tx *sql.Tx, g catalogGame) err
 		version := a<<16 | b<<8 | c
 		if _, err := tx.ExecContext(ctx, `UPDATE developer_submissions s SET status='published' FROM developer_builds b
  WHERE s.status='approved' AND NOT s.listing_only AND s.id=$1 AND s.project=$2 AND s.sha512=$3
- AND s.dispatch_at IS NOT NULL AND s.workflow_run IS NOT NULL AND NOT s.workflow_failed
+ AND s.dispatch_at=$6 AND s.workflow_run=$7 AND NOT s.workflow_failed
  AND b.project=s.project AND b.sha512=s.sha512 AND b.version=$4
  AND (s.archive_source_bytes IS NULL OR (s.archive_source_bytes=b.bytes AND s.archive_final_bytes=$5))`,
-			g.ReviewID, g.ID, g.BuildHash, version, g.Size); err != nil {
+			g.ReviewID, g.ID, g.BuildHash, version, g.Size, d.at, d.run); err != nil {
 			return err
 		}
 	}
-	if g.ListingReviewID > 0 {
+	if d, ok := dispatches[g.ListingReviewID]; ok && d.project == g.ID {
 		_, err := tx.ExecContext(ctx, `UPDATE developer_submissions SET status='published'
- WHERE status='approved' AND listing_only AND dispatch_at IS NOT NULL AND workflow_run IS NOT NULL AND NOT workflow_failed
- AND id=$1 AND project=$2`, g.ListingReviewID, g.ID)
+ WHERE status='approved' AND listing_only AND dispatch_at=$3 AND workflow_run=$4 AND NOT workflow_failed
+ AND id=$1 AND project=$2`, g.ListingReviewID, g.ID, d.at, d.run)
 		return err
 	}
 	return nil
 }
 
 func reconcileDeveloperReleases(db *sql.DB) {
-	modern := storeNativeV2ReconcileEnabled()
-	client := &http.Client{Timeout: 15 * time.Second}
-	if modern {
-		client = strictStoreCatalogClient()
-	}
+	client := strictStoreCatalogClient()
 	root, _ := hex.DecodeString(storeRoot)
 	get := func(ctx context.Context, path string, limit int) ([]byte, error) {
 		return storeFetch(ctx, client, path, limit)
@@ -215,7 +215,7 @@ func reconcileDeveloperReleases(db *sql.DB) {
 	defer ticker.Stop()
 	for {
 		ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
-		if err := syncDeveloperReleases(ctx, db, root, get, modern); err != nil {
+		if err := syncDeveloperReleases(ctx, db, root, get); err != nil {
 			log.Print("developer release reconciliation: ", err)
 		}
 		cancel()
@@ -226,22 +226,4 @@ func reconcileDeveloperReleases(db *sql.DB) {
 		cancel()
 		<-ticker.C
 	}
-}
-
-// Called only after the catalog signature has been verified.
-func markCatalogPublication(ctx context.Context, db interface {
-	ExecContext(context.Context, string, ...any) (sql.Result, error)
-}, game, digest string, buildReview, listingReview int64) error {
-	if buildReview > 0 && buildHash.MatchString(digest) {
-		if _, err := db.ExecContext(ctx, `UPDATE developer_submissions SET status='published'
-		 WHERE status='approved' AND NOT listing_only AND id=$1 AND project=$2 AND sha512=$3 AND archive_source_bytes IS NULL`, buildReview, game, digest); err != nil {
-			return err
-		}
-	}
-	if listingReview > 0 {
-		_, err := db.ExecContext(ctx, `UPDATE developer_submissions SET status='published'
-		 WHERE status='approved' AND listing_only AND dispatch_at IS NOT NULL AND id=$1 AND project=$2`, listingReview, game)
-		return err
-	}
-	return nil
 }

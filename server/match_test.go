@@ -2,21 +2,22 @@ package main
 
 import (
 	"context"
-	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha512"
 	"database/sql"
 	"encoding/hex"
 	"net"
 	"os"
+	"strings"
 	"testing"
 	"time"
 )
 
 func TestSignedCatalog(t *testing.T) {
-	pub, key, _ := ed25519.GenerateKey(rand.Reader)
+	f := newSignedCatalogFixture(t, 0, 0)
+	pub := f.root
 	data := []byte("catalog")
-	sig := append(append([]byte("ARSG"), pub[:4]...), ed25519.Sign(key, data)...)
+	sig := f.certificate(data)
 	if !verifyCatalog(pub, data, sig) || verifyCatalog(pub, []byte("modified"), sig) {
 		t.Fatal("catalog signature")
 	}
@@ -73,7 +74,18 @@ func TestDevCatalog(t *testing.T) {
 	if os.Getenv("ARCLET_TEST_STORE") != "1" {
 		t.Skip("requires disposable Compose DB and signed SDK catalog")
 	}
-	root, _ := hex.DecodeString("d6c25379baa83bbec745415700bdaa2ecff773b2627c6dd00475cf6ac43be06c")
+	key, err := os.ReadFile("/site/root.pub")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fields := strings.Fields(string(key))
+	if len(fields) == 0 {
+		t.Fatal("missing disposable Store root")
+	}
+	root, err := hex.DecodeString(fields[0])
+	if err != nil || len(root) != 32 {
+		t.Fatal("bad disposable Store root")
+	}
 	get := func(_ context.Context, path string, limit int) ([]byte, error) {
 		b, err := os.ReadFile("/site/" + path)
 		if os.IsNotExist(err) {

@@ -10,6 +10,8 @@ export async function consoleApi(op:string,body:object={}){
    :op==='storage-preference'
    ?r.status===409?t('The storage setting changed. Refresh the console and try again.','Налаштування сховища змінилося. Онови дані консолі й спробуй ще раз.'):
     t('The console must sync before the setting can be changed.','Щоб змінити налаштування, спершу синхронізуй консоль.')
+   :op==='enqueue'&&r.status===412?t('The Store catalog changed. Reopen this listing before installing.','Каталог Store змінився. Відкрий сторінку гри ще раз перед встановленням.')
+   :op==='enqueue'&&r.status===503?t('The signed Store catalog is unavailable. Try again later.','Підписаний каталог Store недоступний. Спробуй пізніше.')
    :op==='enqueue'&&r.status===422?t('The console cannot use this storage or already has this game.','Консоль не може використати це сховище або вже має цю гру.')
    :r.status===409?t('This game already has an active job.','Для цієї гри вже є активне завдання.'):t('Check your session and the job queue.','Перевірте сеанс і чергу завдань.'))
  return r.json()

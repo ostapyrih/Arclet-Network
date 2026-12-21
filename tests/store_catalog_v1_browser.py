@@ -4,7 +4,7 @@ import os
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from catalog_browser_fixture import base as store, v1_documents
+from catalog_browser_fixture import proxy_path, proxy_headers, base as store, v1_documents
 from playwright.sync_api import expect, sync_playwright
 
 base = 'http://127.0.0.1:8787'
@@ -33,12 +33,12 @@ device = dict(number=7, name='Desk', owner=True, online=True, firmware='0.1.42',
 
 def serve(route):
     url = route.request.url
-    if url.startswith(store):
-        path = url.removeprefix(store)
+    if proxy_path(url) or url.startswith(store):
+        path = proxy_path(url) or url.removeprefix(store)
         if path.startswith('media/'):
             return route.fulfill(content_type='image/svg+xml', body='<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"/>')
         catalog_reads.append(path)
-        headers = {'access-control-allow-origin':'*'}
+        headers = proxy_headers
         mode = temporary['mode']
         assert path in docs, path
         if mode=='missing' and path==index:
@@ -118,7 +118,7 @@ with sync_playwright() as pw:
             if width==320:
                 p.get_by_role('button',name=update,exact=True).click()
                 expect(p.locator('.product-banner [role=status]')).to_be_visible()
-                assert commands[-1]==dict(console=7,operation='update',game='orbit')
+                assert commands[-1]==dict(console=7,operation='update',game='orbit',catalog_revision=revision,version=0x010203)
             p.goto(base+'/?lang='+locale+'#%6frbit')
             expect(p).to_have_url(base+'/store/#orbit')
             expect(p.locator('.product-title h1')).to_have_text(name)

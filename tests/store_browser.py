@@ -1,8 +1,8 @@
-"""Companion against local Compose with an offline catalog fixture."""
+"""Companion against local Compose with fixture artwork and a live verified install identity."""
 import base64
 import os
 import secrets
-from catalog_browser_fixture import use_v1_catalog
+from catalog_browser_fixture import use_v1_catalog, verified_listing
 from playwright.sync_api import sync_playwright
 from identity import PORT, send
 
@@ -14,12 +14,13 @@ guest = dict(nick="Guest"+secrets.token_hex(4), password=secrets.token_hex(12))
 send("register", guest | dict(device=device, slot=1))
 cookie = send("login", guest)["cookie"]
 number = send("devices", {}, cookie=cookie)["devices"][0]["number"]
-send("enqueue", dict(console=number, game="blocks", operation="install"), cookie=cookie)
+game_id, game_version, proof=verified_listing(PORT)
+send("enqueue",dict(console=number,game=game_id,operation="install",**proof),cookie=cookie)
 sync = console | dict(games={}, firmware="0.1.13", free=500000)
 assert not send("sync", sync)["command"]
 icon = base64.b64encode(bytes([0xE0]) * 256).decode()
 catalog = {"games": [
-    dict(id="blocks", name={"en": "Blocks"}, version="1.0.0", genre="Puzzle",
+    dict(id=game_id, name={"en": "Blocks"}, version=game_version, genre="Puzzle",
          description={"en": "Stack the blocks."}, author="Arclet", size=1024, icon_base64=icon),
     dict(id="fallback", name={"en": "Fallback"}, version="1.0.0", genre="Arcade",
          description={"en": "Cover placeholder."}, author="Arclet", size=2048),
@@ -31,7 +32,7 @@ with sync_playwright() as pw:
     page.add_init_script("localStorage.setItem('arclet-language','uk')")
     origin = f"http://127.0.0.1:{PORT}"
     home = origin + "/store/"
-    use_v1_catalog(page, catalog['games'])
+    use_v1_catalog(page, catalog['games'], proof['catalog_revision'])
     page.goto(home)
     banner_icon = page.locator(".banner .icon-art svg.game-icon")
     banner_icon.wait_for()
@@ -46,14 +47,14 @@ with sync_playwright() as pw:
     assert page.locator(".product-banner .icon-art, .product-details svg.game-icon").count() == 0
     assert page.locator(".product-banner-no-cover").count() == 1
     page.get_by_role("link", name="Увійти, щоб встановити").click()
-    page.wait_for_url(origin+"/id/?game=blocks")
+    page.wait_for_url(origin+"/id/?game="+game_id)
     assert not page.get_by_role("searchbox").count()
     for name,value in login.items():
         page.locator(f'input[name="{name}"]').fill(value)
     def click(label):
         page.get_by_role("button", name=label, exact=True).click()
     click("Увійти")
-    page.wait_for_url(home+"#blocks")
+    page.wait_for_url(home+"#"+game_id)
     assert page.get_by_label("Консоль", exact=True).count() == 0
     page.get_by_role("link", name="Консолі", exact=True).click()
     click("Підтвердити")
@@ -61,8 +62,8 @@ with sync_playwright() as pw:
     page.get_by_role("button", name="Скасувати").wait_for()
     assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
     task = send("sync", sync)["command"]
-    assert task["game"] == "blocks"
-    send("sync", sync | dict(job=task["id"], outcome="done", games={"blocks":1}))
+    assert task["game"] == game_id
+    send("sync", sync | dict(job=task["id"], outcome="done", games={game_id:1}))
     page.set_viewport_size({"width":1280,"height":800})
     page.goto(home)
     page.get_by_role("searchbox").fill("Blocks")
@@ -83,7 +84,7 @@ with sync_playwright() as pw:
     owner_cookie = send("login", login)["cookie"]
     second_number = next(d["number"] for d in send("devices", {}, cookie=owner_cookie)["devices"]
                          if d["number"] != number)
-    page.goto(home+"#blocks")
+    page.goto(home+"#"+game_id)
     click("Встановити")
     chooser = page.get_by_role("dialog", name="Виберіть консоль")
     chooser.wait_for()

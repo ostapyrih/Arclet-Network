@@ -1,7 +1,7 @@
 """Render public Store details against a fixture of the signed catalog, without writes."""
 import os
 from pathlib import Path
-from catalog_browser_fixture import base as store_base, v1_documents
+from catalog_browser_fixture import proxy_path, proxy_headers, v1_documents
 from playwright.sync_api import expect, sync_playwright
 
 base = 'http://127.0.0.1:8787'
@@ -31,11 +31,11 @@ with sync_playwright() as pw:
             r.fulfill(path=web/'index.html')
         elif url in (base+'/id/app.js',base+'/id/app.css'):
             r.fulfill(path=web/'dist'/url.split('/')[-1])
-        elif url.startswith(store_base):
+        elif proxy_path(url):
             docs=v1_documents(dict(games=[fixture]))
-            path=url.removeprefix(store_base)
+            path=proxy_path(url)
             assert path in docs,path
-            r.fulfill(json=docs[path],headers={'access-control-allow-origin':'*'})
+            r.fulfill(json=docs[path],headers=proxy_headers)
         else:
             r.fulfill(status=401)
     page.route('**/*',route)

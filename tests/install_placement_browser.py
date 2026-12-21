@@ -177,7 +177,7 @@ def run(browser):
     modal.get_by_role('radio',name='SD',exact=True).check()
     modal.get_by_role('button',name='Install').click()
     queue_status()
-    assert writes[-1][1]==dict(console=number,game=NATIVE,operation='install',storage_target='sd'),writes
+    assert writes[-1][1]==dict(console=number,game=NATIVE,catalog_revision='1'*64,version=65536,operation='install',storage_target='sd'),writes
     cancel(current(NATIVE,'install','sd'))
 
     # Fixed Flash after the console acknowledges it. Exact package preflight first.
@@ -212,7 +212,7 @@ def run(browser):
     # Update doesn't consult SD readiness or send a destination.
     sync(storage=disconnected,games={NATIVE:1})
     plain_install(game_button('Update'));queue_status()
-    assert writes[-1][1]==dict(console=number,game=NATIVE,operation='update'),writes
+    assert writes[-1][1]==dict(console=number,game=NATIVE,catalog_revision='1'*64,version=65536,operation='update'),writes
     cancel(current(NATIVE,'update'))
     sync(storage=plenty)
 
@@ -238,13 +238,13 @@ def run(browser):
     api(host,'sync',phone|dict(firmware='0.2.6',free=2048,games={}))
     trigger=game_button();trigger.click();chooser.get_by_role('button',name='Install · Travel Console').click()
     expect(dialog()).to_have_count(0);queue_status()
-    assert writes[-1][1]==dict(console=other['number'],game=NATIVE,operation='install'),writes
+    assert writes[-1][1]==dict(console=other['number'],game=NATIVE,catalog_revision='1'*64,version=65536,operation='install'),writes
     assert not errors,errors
     print('ok  real Console/Store: Ask only, keyboard/cancel, pending vs confirmed, capacity/no fallback, update and legacy payloads')
 
 
 with sync_playwright() as pw:
     browser=pw.chromium.launch(executable_path=os.environ.get('CHROMIUM','/usr/bin/chromium'),
-        args=['--no-sandbox','--disable-gpu','--no-zygote','--single-process','--ignore-certificate-errors-spki-list='+PIN])
+        args=['--no-sandbox','--disable-gpu','--disable-software-rasterizer','--ignore-certificate-errors-spki-list='+PIN])
     try: run(browser)
     finally: browser.close()

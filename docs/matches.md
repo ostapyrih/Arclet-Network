@@ -48,22 +48,12 @@ the room. See [the SDK server API and online-race example](https://github.com/os
 
 ## Disposable local integration
 
-Run `MATCH_BIND=127.0.0.1 ./deploy.sh`. In Arclet build online-race and
-tap-race with os/tools/build_game.py and os/tools/sim_build.py. Generate
-a development catalog from the Arclet root with
+Run `MATCH_BIND=127.0.0.1 ./deploy.sh`. On a disposable database, run the signed catalog, real reconciler and authenticated Store-browser tests from Arclet-Network:
 
-    python3 os/tools/arccatalog.py --key keys/dev.key --out /tmp/site84 build/toolchain/sdk/sdk/examples/online-race=build/games/online-race.arc build/toolchain/sdk/sdk/examples/tap-race=build/games/tap-race.arc
+    npm --prefix web ci && npm --prefix web run build
+    ARCLET_ISOLATED_CATALOG=1 ARCLET_CATALOG_BROWSER=1 CHROMIUM=/path/to/chromium go test -count=1 -run 'TestSignedCatalog' ./server
 
-The command above generates an intermediate catalog. Sign its v1 projection
-before testing Network (set `ARCLET_STORE` to a checkout of Arclet-Store from
-the Arclet root):
-
-    PYTHONPATH="$ARCLET_STORE/tools:os/tools" python3 -c 'import json; from pathlib import Path; import arcrelease, catalog_v1; site=Path("/tmp/site84"); catalog_v1.write(site, json.loads((site/"catalog.json").read_bytes()), Path("keys/dev.key"), b"", arcrelease.sign)'
-
-Network reads only the signed v1 catalog.
-
-From Arclet-Network use the test-only dev key path on a disposable DB.
-This registers a development module and must never target production.
+These tests generate a local Store root and publisher certificate and start loopback PostgreSQL (initdb and pg_ctl must be on PATH). To exercise the separate SDK online-race and tap-race modules, build them in Arclet, use the Arclet-Store publisher to produce a certified v1 fixture in `/tmp/site84` with those modules, their original build hashes and game payloads, and copy its disposable root public key to `/tmp/site84/root.pub`. Only the test reads this public key; the running Network service never accepts test trust.
 
     docker run --rm --network arclet-network_default --env-file .env -e ARCLET_TEST_STORE=1 -e PGHOST=db -e PGUSER=arclet -e PGDATABASE=arclet -v "$PWD:/src:ro" -v /tmp/site84:/site:ro -w /src golang:1.25-alpine sh -c 'export PGPASSWORD="$POSTGRES_PASSWORD"; go test -count=1 ./...'
 

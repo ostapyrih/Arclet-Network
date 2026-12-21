@@ -3,8 +3,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
-	"crypto/rand"
 	"crypto/sha512"
 	"database/sql"
 	"encoding/json"
@@ -57,14 +55,12 @@ func TestAchievementBuildDeclarationBindsPackage(t *testing.T) {
 
 func achievementCatalogFixture(t *testing.T, game, digest string, id int64, unsigned bool) achievementCatalogReader {
 	t.Helper()
-	root, signer, err := ed25519.GenerateKey(rand.Reader)
-	if err != nil {
-		t.Fatal(err)
-	}
+	f := newSignedCatalogFixture(t, 0, 0)
+	root := f.root
 	rev := strings.Repeat("a", 64)
-	index := fmt.Sprintf(`{"format":1,"revision":%q,"pages":1,"total":1}`, rev)
-	page := fmt.Sprintf(`{"format":1,"revision":%q,"page":1,"games":[{"id":%q,"version":"0.1.1"}]}`, rev, game)
-	detail := fmt.Sprintf(`{"format":1,"revision":%q,"game":{"id":%q,"version":"0.1.1","build_sha512":%q,"sha512":%q,"review_id":%d}}`, rev, game, digest, strings.Repeat("c", 128), id)
+	index := fmt.Sprintf(`{"format":1,"revision":%q,"max_game_package_bytes":134217728,"date":"2026-12-20","pages":1,"total":1}`, rev)
+	page := fmt.Sprintf(`{"format":1,"revision":%q,"page":1,"games":[{"id":%q,"version":"0.1.1","size":100}]}`, rev, game)
+	detail := fmt.Sprintf(`{"format":1,"revision":%q,"game":{"id":%q,"version":"0.1.1","size":100,"url":"https://ostapyrih.github.io/Arclet-Store/games/fixture.arc","build_sha512":%q,"sha512":%q,"review_id":%d}}`, rev, game, digest, strings.Repeat("c", 128), id)
 	docs := map[string]string{"v1/index.json": index, "v1/" + rev + "/pages/1.json": page, "v1/" + rev + "/games/" + game + ".json": detail}
 	return func(ctx context.Context, g string) (catalogGame, error) {
 		return verifiedAchievementCatalog(ctx, g, root, func(_ context.Context, path string, limit int) ([]byte, error) {
@@ -76,11 +72,11 @@ func achievementCatalogFixture(t *testing.T, game, digest string, id int64, unsi
 			if name == path {
 				return []byte(data), nil
 			}
-			suffix := ed25519.Sign(signer, []byte(data))
+			suffix := f.certificate([]byte(data))
 			if unsigned && strings.Contains(name, "/games/") {
 				suffix[4] ^= 1
 			}
-			return append(append([]byte("ARSG"), root[:4]...), suffix...), nil
+			return suffix, nil
 		})
 	}
 }
@@ -414,7 +410,8 @@ func TestAchievementReleasePublisherHTTP(t *testing.T) {
 		t.Fatal(err)
 	}
 	do("UPDATE developer_achievement_drafts SET description_en='Later draft' WHERE project=$1 AND code='first'", game)
-	if err := markCatalogPublication(t.Context(), db, game, buildHash, next, 0); err != nil {
+	do("UPDATE developer_submissions SET workflow_run=$2,dispatch_at=now() WHERE id=$1", next, next)
+	if err := markFixturePublication(t.Context(), db, catalogGame{ID: game, BuildHash: buildHash, ReviewID: next, Version: "0.1.1"}); err != nil {
 		t.Fatal(err)
 	}
 	var desc string

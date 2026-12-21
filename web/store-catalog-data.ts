@@ -5,7 +5,7 @@ import {iconPaths,mediaURL,screenshotURLs} from './store-media'
 
 type Copy={en:string;uk:string}
 export type CatalogGame={
- id:string; name:Copy;description:Copy;genre:string;author:string;size:number
+ catalogRevision?:string; id:string; name:Copy;description:Copy;genre:string;author:string;size:number
  version?:string;versionCode?:number;cover?:string;icon_base64?:string;screenshots:string[]
  publisher?:string;license?:string;source_url?:string;systemVersion?:string;compatibility?:BuildCompatibility
  display:string[];requires?:{axes?:number;features:string[]};uses?:{features:string[]};match?:string
@@ -45,7 +45,7 @@ function sourceURL(value:unknown){
   if(url.protocol==='https:'&&!url.username&&!url.password)return url.href
  }catch{}
 }
-export function parseCatalog(payload:unknown):ReadonlyMap<string,CatalogGame>{
+export function parseCatalog(payload:unknown,catalogRevision?:string):ReadonlyMap<string,CatalogGame>{
  const entries=record(payload)?.games
  if(!Array.isArray(entries))throw Error('Invalid Store catalog')
  const result=new Map<string,CatalogGame>()
@@ -55,7 +55,7 @@ export function parseCatalog(payload:unknown):ReadonlyMap<string,CatalogGame>{
   const requires=record(g.requires),uses=record(g.uses),versionCode=parseGameVersion(g.version),icon=str(g.icon_base64)
   const name=copy(g.name)
   result.set(id,{
-   id,name:name.en||name.uk?name:{en:id,uk:id},...storeSystemVersion(g,copy(g.description)),
+   catalogRevision,id,name:name.en||name.uk?name:{en:id,uk:id},...storeSystemVersion(g,copy(g.description)),
    genre:str(g.genre)??'',author:str(g.author)??'',size:nums(g.size)??0,
    version:versionCode===undefined?undefined:str(g.version),versionCode,
    cover:mediaURL(str(g.cover)),icon_base64:iconPaths(icon)?icon:undefined,screenshots:screenshotURLs(strings(g.screenshots)),

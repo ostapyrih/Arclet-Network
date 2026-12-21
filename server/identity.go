@@ -35,6 +35,7 @@ var errDenied = errors.New("invalid credentials")
 var errConflict = errors.New("profile conflict")
 
 type request struct {
+	CatalogRevision                            string `json:"catalog_revision,omitempty"`
 	Environment                                string `json:"environment,omitempty"` // optional Developer Console view, never an auth realm
 	ServiceBuild                               string `json:"buildSHA512,omitempty"`
 	serviceOp                                  string
@@ -443,6 +444,11 @@ func identity(db *sql.DB, matches *hub, cloudRPC ...func(context.Context, reques
 }
 
 func identityWithBuildStorage(db *sql.DB, matches *hub, publish storeDispatcher, store nativeBuildStorage, cloudRPC ...func(context.Context, request) (result, error)) http.Handler {
+	return identityWithCatalog(db, matches, publish, store, configuredSignedCatalogReader().admitInstall, cloudRPC...)
+}
+
+func identityWithCatalog(db *sql.DB, matches *hub, publish storeDispatcher, store nativeBuildStorage, admitInstall func(context.Context, request) error, cloudRPC ...func(context.Context, request) (result, error)) http.Handler {
+	catalogSlots := make(chan struct{}, 4)
 	nativeLimit := effectiveNativeUploadLimit(store)
 	matchHost := os.Getenv("MATCH_HOST")
 	var budget, joins, calls limiter
@@ -610,6 +616,41 @@ func identityWithBuildStorage(db *sql.DB, matches *hub, publish storeDispatcher,
 				fail(422, "module unavailable")
 			}
 			return
+		}
+		if op == "enqueue" && (in.Operation == "install" || in.Operation == "update") {
+			// Do not fetch catalog documents for strangers or hold a database lock
+			// across upstream I/O. action() rechecks the session and link under lock.
+			if in.Device != "" || !keyRE.MatchString(in.Token) {
+				fail(401, "denied")
+				return
+			}
+			var linked bool
+			err := db.QueryRowContext(ctx, `SELECT EXISTS (SELECT FROM sessions s JOIN profile_links l ON l.account_id=s.account_id JOIN consoles c ON c.device=l.device
+    WHERE s.digest=$1 AND s.slot IS NULL AND s.device IS NULL AND s.expires>now() AND c.number=$2)`, digest(in.Token), in.Console).Scan(&linked)
+			if err != nil {
+				fail(503, "unavailable")
+				return
+			}
+			if !linked {
+				fail(401, "denied")
+				return
+			}
+			select {
+			case catalogSlots <- struct{}{}:
+			default:
+				fail(429, "busy")
+				return
+			}
+			err = admitInstall(ctx, in)
+			<-catalogSlots
+			if errors.Is(err, errCatalogEditionChanged) {
+				fail(http.StatusPreconditionFailed, err.Error())
+				return
+			}
+			if err != nil {
+				fail(503, "The signed Store catalog is unavailable.")
+				return
+			}
 		}
 		tx, err := db.BeginTx(ctx, nil)
 		var out result

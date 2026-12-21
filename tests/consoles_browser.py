@@ -1,7 +1,7 @@
 """After web/npm run build: offline Chromium test using the real /id/ SPA and fixture API."""
 import base64
 import os
-from catalog_browser_fixture import base as store_base, fulfill_v1, v1_documents
+from catalog_browser_fixture import proxy_path, fulfill_v1, v1_documents
 from pathlib import Path
 from urllib.parse import urlparse
 from playwright.sync_api import sync_playwright, expect
@@ -32,7 +32,7 @@ def handle(route):
     req = route.request
     url = urlparse(req.url)
     path = url.path
-    if req.url.startswith(store_base):
+    if proxy_path(req.url):
         catalog_reads.append(path)
         return fulfill_v1(route, catalog, catalog_status)
     if url.hostname != 'arclet.test':

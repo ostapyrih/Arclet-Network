@@ -4,6 +4,7 @@ import secrets
 import struct
 import zlib
 from identity import PORT, send
+from catalog_browser_fixture import verified_listing
 
 def account(device, slot):
     login = dict(nick="A"+secrets.token_hex(6), password=secrets.token_hex(12))
@@ -53,7 +54,8 @@ assert send("console-name", console | dict(action="rename", text="Pocket Arclet"
 for bad in (" ", "ї"*25, "bad\nname"):
     send("console-name", console | dict(action="rename", text=bad), 409)
 assert view()["name"] == view(guest)["name"] == "Pocket Arclet"
-request = dict(console=number, game="snake", operation="install")
+native_game,_,proof=verified_listing(PORT)
+request = dict(console=number, game=native_game, operation="install",**proof)
 send("enqueue", request, 401, stranger)
 send("enqueue", request, cookie=guest)
 send("enqueue", request, 409, owner)
@@ -84,13 +86,13 @@ send("enqueue", request, cookie=guest)
 cmd["job"] = view()["queue"][0]["id"]
 send("accept", cmd | console)
 assert send("sync", sync)["command"]["id"] == cmd["job"]
-send("sync", sync | cmd | dict(outcome="done", games={"snake":257}, titles={"snake":"Змійка","extra":"Not installed"}))
-assert view()["games"] == {"snake":257} and view()["online"]
-assert view()["titles"] == {"snake":"Змійка"}
+send("sync", sync | cmd | dict(outcome="done", games={native_game:257}, titles={native_game:"Змійка","extra":"Not installed"}))
+assert view()["games"] == {native_game:257} and view()["online"]
+assert view()["titles"] == {native_game:"Змійка"}
 assert view()["queue"][0]["state"] == "done"
 assert not send("pending", console)["command"]
-send("sync", sync | dict(games={"snake":257}))
-assert view()["titles"] == {"snake":"Змійка"}
+send("sync", sync | dict(games={native_game:257}))
+assert view()["titles"] == {native_game:"Змійка"}
 send("sync", sync)
 assert view()["titles"] == {}
 

@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/ed25519"
-	"crypto/rand"
 	"crypto/sha256"
 	"crypto/sha512"
 	"database/sql"
@@ -264,16 +263,16 @@ func verifyPrimaryGameCloud(t *testing.T, db *sql.DB) {
 
 	// Verified index/page/detail, signed by the separate catalog publisher.
 	// The actual public digest differs from the private uploaded file.
-	storeRoot, storeSigning, e := ed25519.GenerateKey(rand.Reader)
-	must(e)
+	storeFixture := newSignedCatalogFixture(t, 0, 0)
+	storeRoot := storeFixture.root
 	storeHash := strings.Repeat("a", 128)
 	variant := strings.Repeat("b", 128)
 	catalogRev := strings.Repeat("1", 64)
 	path := "v1/" + catalogRev
 	docs := map[string]string{
-		"v1/index.json":                   fmt.Sprintf(`{"format":1,"revision":%q,"date":"2026-12-17","pages":1,"total":1}`, catalogRev),
-		path + "/pages/1.json":            fmt.Sprintf(`{"format":1,"revision":%q,"page":1,"games":[{"id":%q,"version":%q}]}`, catalogRev, game, storeVersionText),
-		path + "/games/" + game + ".json": fmt.Sprintf(`{"format":1,"revision":%q,"game":{"id":%q,"version":%q,"sha512":%q,"size":512,"build_sha512":%q,"review_id":%d,"downloads":{"esp32s3":{"sha512":%q,"size":512}}}}`, catalogRev, game, storeVersionText, storeHash, storePrivate, review, variant),
+		"v1/index.json":                   fmt.Sprintf(`{"format":1,"revision":%q,"date":"2026-12-17","max_game_package_bytes":134217728,"pages":1,"total":1}`, catalogRev),
+		path + "/pages/1.json":            fmt.Sprintf(`{"format":1,"revision":%q,"page":1,"games":[{"id":%q,"version":%q,"size":512}]}`, catalogRev, game, storeVersionText),
+		path + "/games/" + game + ".json": fmt.Sprintf(`{"format":1,"revision":%q,"game":{"id":%q,"version":%q,"sha512":%q,"url":"https://ostapyrih.github.io/Arclet-Store/games/fixture.arc","size":512,"build_sha512":%q,"review_id":%d,"downloads":{"esp32s3":{"sha512":%q,"url":"https://ostapyrih.github.io/Arclet-Store/games/fixture.arc","size":512}}}}`, catalogRev, game, storeVersionText, storeHash, storePrivate, review, variant),
 	}
 	cfg := gameCloudConfig{db: db, signer: ed25519.NewKeyFromSeed(attestation).Public().(ed25519.PublicKey)}
 	moduleV := v + 2
@@ -308,7 +307,7 @@ func verifyPrimaryGameCloud(t *testing.T, db *sql.DB) {
 				return nil, errStoreNotFound
 			}
 			if strings.HasSuffix(name, ".sig") {
-				body := append(append([]byte("ARSG"), storeRoot[:4]...), ed25519.Sign(storeSigning, []byte(raw))...)
+				body := storeFixture.certificate([]byte(raw))
 				return body, nil
 			}
 			if len(raw) > limit {

@@ -4,7 +4,7 @@ import os
 from datetime import date, timedelta
 from pathlib import Path
 
-from catalog_browser_fixture import base as store_base, fulfill_v1, v1_documents
+from catalog_browser_fixture import proxy_path, fulfill_v1, v1_documents
 from playwright.sync_api import expect, sync_playwright
 
 web = Path(__file__).resolve().parents[1] / 'web'
@@ -75,7 +75,7 @@ def route(r):
                 *([dict(version=0x010000,installs=0,updates=0,plays=0,completed=0,avg_seconds=None,
                       timed_sessions=1,play_minutes=0)] if period==30 else [])])
         r.fulfill(json={'storeAnalytics': [g]})
-    elif url.startswith(store_base+'v1/'):
+    elif proxy_path(url):
         files=v1_documents(dict(games=[dict(id='microcity', version='1.1.0',
                                           name={'en':'MicroCity'}, icon_base64=icon)]))
         fulfill_v1(r, files, 200 if mode['catalog'] else 503)

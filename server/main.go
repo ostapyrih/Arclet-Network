@@ -169,7 +169,7 @@ func main() {
 	buildStorage := activeNativeBuildStorage()
 	handler.Handle("POST /api/v1/id/{op}", identityWithBuildStorage(db, matches, dispatchStore, buildStorage, cloudRPC))
 	handler.HandleFunc("GET /api/v1/id/java-cover", javaCoverHTTP(db))
-	handler.Handle("GET "+nativeV2Route+"{document...}", nativeV2HTTP(configuredNativeV2Reader(), storeNativeV2ReadEnabled()))
+	handler.Handle("GET "+signedCatalogRoute+"{document...}", signedCatalogHTTP(configuredSignedCatalogReader()))
 	builds := developerBuildsWithStore(db, make(chan struct{}, 1), buildStorage)
 	assets := developerAssets(db, make(chan struct{}, 6))
 	handler.Handle("POST /api/v1/developer/services/{game}", serviceSettings(db))

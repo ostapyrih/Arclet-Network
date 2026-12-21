@@ -73,8 +73,8 @@ func syncServiceStoreBuild(ctx context.Context, db *sql.DB, g catalogGame, v int
 		return errConflict
 	}
 	digest := g.BuildHash
-	if digest == "" {
-		digest = g.SHA512
+	if !buildHash.MatchString(digest) {
+		return errConflict
 	}
 	k := serviceBuildKey{g.ID, realmProduction, digest, v}
 	if !k.valid() {

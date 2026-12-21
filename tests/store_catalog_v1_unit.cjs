@@ -7,33 +7,29 @@ const compiled=new Module(path)
 compiled._compile(buildSync({entryPoints:[path],bundle:true,platform:'node',write:false}).outputFiles[0].text,path)
 const {readStoreCatalog,readStoreGame}=compiled.exports
 const root='https://ostapyrih.github.io/Arclet-Store/'
+const proxy='/api/v1/store/catalog/'
 const revision='1'.repeat(64),other='2'.repeat(64),indexPath='v1/index.json',prefix='v1/'+revision
 const first=prefix+'/pages/1.json',second=prefix+'/pages/2.json',full=prefix+'/games/orbit.json'
 const scope={format:1,revision}
-const orbit={id:'orbit',version:'1.2.3',name:{en:'Orbit',uk:'Орбіта'},icon_base64:Buffer.alloc(256).toString('base64')}
+const orbit={size:1024,id:'orbit',version:'1.2.3',name:{en:'Orbit',uk:'Орбіта'},icon_base64:Buffer.alloc(256).toString('base64')}
 const docs={
- [indexPath]:{...scope,date:'2026-12-16',pages:2,total:9},
- [first]:{...scope,page:1,games:Array.from({length:8},(_,i)=>({id:'lab'+i,version:'1.0.0'}))},
+ [indexPath]:{...scope,date:'2026-12-16',max_game_package_bytes:134217728,pages:2,total:9},
+ [first]:{...scope,page:1,games:Array.from({length:8},(_,i)=>({size:512,id:'lab'+i,version:'1.0.0'}))},
  [second]:{...scope,page:2,games:[orbit]},
  [full]:{...scope,game:{...orbit,description:{uk:'Довгий опис повної версії гри'},cover:'games/orbit/cover.png',
                        screenshots:['games/orbit/shot.png'],source_url:'https://example.com/arclet-demo'}},
 }
 let reads=[],edits={}
 global.fetch=async (url,options)=>{
- if(url==='/api/v1/store/native-v2/index.json'){
-  assert.equal(options.credentials,'omit')
-  assert.equal(options.redirect,'error')
-  return new Response(null,{status:204})
- }
- assert.ok(url.startsWith(root))
+ assert.ok(url.startsWith(proxy))
  assert.equal(options.credentials,'omit')
  assert.equal(options.redirect,'error')
- assert.equal(options.cache,url.startsWith(root+prefix+'/')?'default':'no-cache')
- const key=url.slice(root.length)
+ assert.equal(options.cache,url.startsWith(proxy+prefix+'/')?'default':'no-cache')
+ const key=url.slice(proxy.length)
  reads.push(key)
  const doc=Object.hasOwn(edits,key)?edits[key]:docs[key]
  return typeof doc==='number'||doc===undefined?new Response(null,{status:doc??404}):
-  new Response(typeof doc==='string'?doc:JSON.stringify(doc),{status:200})
+  new Response(typeof doc==='string'?doc:JSON.stringify(doc),{status:200,headers:{"X-Arclet-Store-Protocol":"1"}})
 }
 ;(async()=>{
  const catalog=await readStoreCatalog()
@@ -49,7 +45,7 @@ global.fetch=async (url,options)=>{
  assert.equal(game.cover,root+'games/orbit/cover.png')
  assert.equal(game.source_url,'https://example.com/arclet-demo')
  for(const patch of [
-  {[indexPath]:404},{[indexPath]:503},{[indexPath]:'no JSON'},{[indexPath]:JSON.stringify(docs[indexPath])+' '.repeat(1024)},
+  {[indexPath]:204},{[indexPath]:404},{[indexPath]:503},{[indexPath]:{...docs[indexPath],max_game_package_bytes:undefined}},{[indexPath]:{...docs[indexPath],format:2}},{[indexPath]:'no JSON'},{[indexPath]:JSON.stringify(docs[indexPath])+' '.repeat(1024)},
   {[indexPath]:{...docs[indexPath],total:4097}},{[indexPath]:{...docs[indexPath],total:8}},
   {[second]:404},{[second]:{...docs[second],revision:other}},{[second]:{...docs[second],page:1}},
   {[second]:{...docs[second],games:[docs[first].games[0]]}},
@@ -63,7 +59,7 @@ global.fetch=async (url,options)=>{
   await assert.rejects(readStoreGame(revision,catalog.games.get('orbit')))
   assert.deepEqual(reads,[full])
  }
- reads=[];edits={[indexPath]:{...scope,pages:0,total:0}}
+ reads=[];edits={[indexPath]:{...scope,max_game_package_bytes:134217728,pages:0,total:0}}
  assert.equal((await readStoreCatalog()).games.size,0)
  assert.deepEqual(reads,[indexPath])
  console.log('ok: v1 wire shape, ordered summaries, lazy full details, limits, edition consistency and missing-index error')

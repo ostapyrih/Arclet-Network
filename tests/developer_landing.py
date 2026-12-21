@@ -3,7 +3,7 @@ import base64
 import os
 from pathlib import Path
 
-from catalog_browser_fixture import base as store_base, v1_documents
+from catalog_browser_fixture import proxy_path, proxy_headers, v1_documents
 from playwright.sync_api import expect, sync_playwright
 
 web = Path(__file__).resolve().parents[1] / 'web'
@@ -51,12 +51,12 @@ with sync_playwright() as pw:
                 r.fulfill(json={})
             else:
                 r.fulfill(json=dict(reviewer=mode['reviewer'],developer=mode['projects'] if action=='list' else []))
-        elif url.startswith(store_base):
-            path=url.removeprefix(store_base)
+        elif proxy_path(url):
+            path=proxy_path(url)
             assert path in files and '/games/' not in path, path
             reads.append('catalog-index' if path=='v1/index.json' else 'catalog-page')
             r.fulfill(status=200 if mode['catalog'] else 503,json=files[path],
-                headers={'access-control-allow-origin':'*'})
+                headers=proxy_headers)
         else:
             r.fulfill(status=404,body='')
     page.route('**/*',route)

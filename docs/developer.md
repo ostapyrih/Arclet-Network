@@ -261,7 +261,7 @@ validated PNG/JPEG assets through the existing project asset endpoint with a
 CLI token. Only hashes staged for the same project or in its current gallery
 may be assigned. The listing and ordered gallery commit with the manifest,
 leaving existing submissions and published games unchanged. The optional
-`icon` slot holds a square game icon; publishing embeds it in `catalog.json`
+`icon` slot holds a square game icon; publishing embeds it in the revision-scoped signed v1 game detail
 as a 16×16 RGB332 `icon_base64` for launcher and web Store tiles. Keep GitHub
 private storage configured to transfer images. See sdk/docs/en/api.md in
 Arclet for fields and conflict handling.
@@ -471,33 +471,22 @@ separate limits.
 Native packages are stored only in the configured private GitHub build
 repository. PostgreSQL stores metadata, not build payloads.
 
-### Signed v2 Store catalog (two independent opt-ins; both off)
+### Signed Store catalog
 
-`ARCLET_STORE_V2_READ=1` makes the Store web UI a **read-only native catalog
-preview**. The browser reads v2 through the same-origin
-`/api/v1/store/native-v2/` route: Network verifies the Store-certified detached
-signature, current revision, native type and size bounds before returning each
-index, page or detail. The preview does not expose an Install or Update action,
-even for a console that reports storage placement support. It does not expose
-system or driver documents or proxy game payloads. The ordinary v1 workflow
-remains the default. A missing, invalid or mixed modern edition is an error,
-never a request to open the older catalog.
+Store publishes one edition at `/v1/index.json`. Its signed root has
+`format: 1` and `max_game_package_bytes: 134217728`. All pages and details
+belong to that immutable revision. The browser uses only the same-origin
+`/api/v1/store/catalog/v1/` proxy: the Network verifies the Store-certified
+signature, revision, game identity and size before returning documents. No
+client fetches another schema or origin on error. Browser installation requires
+the currently ready edition; a stale selection cannot enqueue a job. Placement
+and final device storage checks still apply.
 
-`ARCLET_STORE_V2_RECONCILE=1` makes Network reconcile reviewer-approved native
-releases and listings against v2 instead of v1. The verified signed catalog
-must mention the exact project, reviewer-approved build source hash, version
-and recorded workflow dispatch; failed or unregistered runs are not marked
-published. The final served package digest is separate from the uploaded
-source digest. v2 allows up to 128 MiB of **final signed bytes** in the main
-package and in each architecture-specific package. The legacy projection
-itself remains published and readable by old consumers. Neither flag approves,
-dispatches, publishes or installs a large build by itself.
-
-Before enabling an install workflow, use a verified compatibility/capability
-for the exact console and signed package variant, check mounted SD and at
-least the final signed bytes plus the staging reserve, then check again on
-the actual device. A storage-target preference or the old placement capability
-does not establish support for large native games.
+Reconciliation is transactional. For builds it requires a matching project,
+original source hash, version, approved review and recorded successful-or-pending
+dispatch, with separate checks for archived sizes. The final served digest
+does not replace the original digest. Listing approval is checked separately.
+Neither reading the catalog nor adding a target grants approval.
 
 ### Retiring the empty PostgreSQL build archive
 

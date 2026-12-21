@@ -30,7 +30,7 @@ func TestInstallPlacementBrowser(t *testing.T) {
 		t.Fatal(err)
 	}
 	mux := http.NewServeMux()
-	mux.Handle("POST /api/v1/id/{op}", identity(db, nil))
+	mux.Handle("POST /api/v1/id/{op}", identityWithCatalog(db, nil, dispatchStore, activeNativeBuildStorage(), placementFixtureAdmission))
 	publicPages(mux, web)
 	mux.Handle("GET /id/", http.StripPrefix("/id/", http.FileServer(http.Dir(web))))
 	site := httptest.NewTLSServer(mux)

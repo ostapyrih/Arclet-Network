@@ -1,6 +1,6 @@
 import {useEffect,useState,useSyncExternalStore} from 'react'
 import type {CatalogGame} from './store-catalog-data'
-import {readStoreCatalog,readStoreGame,NativeCatalogUnavailable,type CatalogEdition,type CatalogProtocol} from './store-catalog-read'
+import {readStoreCatalog,readStoreGame,type CatalogEdition} from './store-catalog-read'
 
 export {parseCatalog,type CatalogGame} from './store-catalog-data'
 
@@ -13,12 +13,10 @@ function publish(next:Snapshot){snapshot=next;for(const listener of listeners)li
 const subscribe=(listener:()=>void)=>{listeners.add(listener);return()=>{listeners.delete(listener)}}
 const getSnapshot=()=>snapshot
 
-// A v1 click may await a device refresh while the catalog transitions to a
-// signed read-only v2 edition, or v2 fails. Recheck the latest external store
-// at the write boundary instead of trusting an old render's protocol.
-export function canQueueStoreGame(game:Pick<CatalogGame,'id'|'versionCode'>){
- if(snapshot.status!=='ready'||snapshot.protocol!==1||!snapshot.games?.has(game.id))return false
- return snapshot.games.get(game.id)?.versionCode===game.versionCode
+// A modal or a pending device refresh can survive a catalog revision change.
+export function canQueueStoreGame(game:Pick<CatalogGame,'id'|'versionCode'|'catalogRevision'>){
+ return snapshot.status==='ready'&&!!snapshot.revision&&snapshot.revision===game.catalogRevision&&
+  game.versionCode!==undefined&&snapshot.games?.get(game.id)?.versionCode===game.versionCode
 }
 
 export function refreshStoreCatalog(force=true){
@@ -30,9 +28,9 @@ export function refreshStoreCatalog(force=true){
    const edition=await readStoreCatalog()
    freshUntil=Date.now()+30_000
    publish({...edition,status:'ready'})
-  }catch(error){
+  }catch{
    freshUntil=0
-   publish(error instanceof NativeCatalogUnavailable?{status:'error'}:{...snapshot,status:'error'})
+   publish({status:'error'})
   }finally{pending=undefined}
  })
  return pending
@@ -54,19 +52,24 @@ export function useStoreCatalog(enabled=true,revision=0){
 
 // The list, developer console and profile need only summaries. Fetch the
 // complete listing for the game being shown, never one request per card.
-export function useStoreGame(revision:string|undefined,summary:CatalogGame|undefined,protocol:CatalogProtocol=1){
+export function useStoreGame(revision:string|undefined,summary:CatalogGame|undefined){
  const [attempt,retry]=useState(0)
- const [result,set]=useState<{revision:string;summary:CatalogGame;attempt:number;protocol:CatalogProtocol;game?:CatalogGame}>()
+ const [result,set]=useState<{revision:string;summary:CatalogGame;attempt:number;game?:CatalogGame}>()
  useEffect(()=>{
   if(!revision||!summary)return
   const controller=new AbortController()
-  readStoreGame(revision,summary,controller.signal,protocol).then(game=>{
-   if(!controller.signal.aborted)set({revision,summary,attempt,protocol,game})
+  readStoreGame(revision,summary,controller.signal).then(game=>{
+   if(!controller.signal.aborted)set({revision,summary,attempt,game})
   }).catch(()=>{
-   if(!controller.signal.aborted)set({revision,summary,attempt,protocol})
+   if(!controller.signal.aborted){
+    set({revision,summary,attempt})
+    if(snapshot.status==='ready'&&snapshot.revision===revision&&snapshot.games?.get(summary.id)===summary){
+     publish({status:'error'});freshUntil=0
+    }
+   }
   })
   return ()=>controller.abort()
- },[revision,summary,attempt,protocol])
- const selected=result?.revision===revision&&result?.summary===summary&&result?.attempt===attempt&&result?.protocol===protocol?result:undefined
+ },[revision,summary,attempt])
+ const selected=result?.revision===revision&&result?.summary===summary&&result?.attempt===attempt?result:undefined
  return {game:selected?.game,failed:!!selected&&!selected.game,retry:()=>retry(n=>n+1)}
 }

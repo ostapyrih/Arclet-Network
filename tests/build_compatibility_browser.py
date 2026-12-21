@@ -1,7 +1,7 @@
 """Render developer upload/build, reviewer queue and Store facts with local HTTP fixtures."""
 import os
 from pathlib import Path
-from catalog_browser_fixture import base as store_base, v1_documents
+from catalog_browser_fixture import proxy_path, proxy_headers, v1_documents
 from playwright.sync_api import expect, sync_playwright
 
 base = 'http://127.0.0.1:8787'
@@ -64,12 +64,12 @@ def fixture(r):
         else:
             show_new = True
             r.fulfill(status=200,json=dict(sha512=sha,compatibility=abi1_compatibility,package_inspection=inspection))
-    elif url.startswith(store_base):
+    elif proxy_path(url):
         docs=v1_documents(dict(games=[dict(id='jumper',name=dict(en='Jumper'),version='0.0.1',min_system='0.1.36',
                                           compatibility=compatibility)]))
-        path=url.removeprefix(store_base)
+        path=proxy_path(url)
         assert path in docs,path
-        r.fulfill(json=docs[path],headers={'access-control-allow-origin':'*'})
+        r.fulfill(json=docs[path],headers=proxy_headers)
     else:
         r.fulfill(status=404)
 

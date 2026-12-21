@@ -12,7 +12,6 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"net/http"
 	"runtime"
 	"time"
 
@@ -32,33 +31,28 @@ var (
 )
 var le = binary.LittleEndian
 
-// A catalog signed directly by the root or by the certified Store key
+// A catalog signed by the root-certified Store key
 // authenticates the SHA-512 of the complete .arc, including segment 128.
 func verifyCatalog(root ed25519.PublicKey, data, sig []byte) bool {
-	if len(root) != 32 {
+	if len(root) != 32 || len(sig) != 200 {
 		return false
 	}
-	if len(sig) == 200 {
-		if string(sig[:4]) != "ARCC" || !bytes.Equal(sig[4:8], root[:4]) || string(bytes.TrimRight(sig[40:64], "\x00")) != "store" || !ed25519.Verify(root, sig[:64], sig[64:128]) {
-			return false
-		}
-		root, sig = sig[8:40], sig[128:]
+	if string(sig[:4]) != "ARCC" || !bytes.Equal(sig[4:8], root[:4]) || string(bytes.TrimRight(sig[40:64], "\x00")) != "store" || !ed25519.Verify(root, sig[:64], sig[64:128]) {
+		return false
 	}
+	root, sig = sig[8:40], sig[128:]
 	return len(sig) == 72 && string(sig[:4]) == "ARSG" && bytes.Equal(sig[4:8], root[:4]) && ed25519.Verify(root, data, sig[8:])
 }
 
 type catalogGame struct {
-	Sessions            *sessionPolicy
-	World               json.RawMessage `json:"world,omitempty"`
-	ID, Version, SHA512 string
-	Server, Size        int
-	BuildHash           string `json:"build_sha512"`
-	ReviewID            int64  `json:"review_id"`
-	ListingReviewID     int64  `json:"listing_review_id"`
-	Downloads           map[string]struct {
-		SHA512 string
-		Size   int
-	} `json:"downloads"`
+	Sessions                 *sessionPolicy
+	World                    json.RawMessage `json:"world,omitempty"`
+	ID, Version, SHA512, URL string
+	Server, Size             int
+	BuildHash                string                          `json:"build_sha512"`
+	ReviewID                 int64                           `json:"review_id"`
+	ListingReviewID          int64                           `json:"listing_review_id"`
+	Downloads                map[string]signedCatalogPackage `json:"downloads"`
 }
 
 func extract(g catalogGame, b []byte) ([]byte, int, error) {
@@ -182,11 +176,11 @@ func syncModules(ctx context.Context, db *sql.DB, root ed25519.PublicKey, get fe
 
 func watchStore(db *sql.DB) {
 	root, _ := hex.DecodeString(storeRoot)
-	client := http.Client{Timeout: 15 * time.Second}
+	client := strictStoreCatalogClient()
 	for {
 		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 		get := func(ctx context.Context, path string, limit int) ([]byte, error) {
-			return storeFetch(ctx, &client, path, limit)
+			return storeFetch(ctx, client, path, limit)
 		}
 		err := syncModules(ctx, db, root, get)
 		cancel()
