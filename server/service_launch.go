@@ -103,25 +103,25 @@ func resolveServiceProof(ctx context.Context, tx *sql.Tx, in serviceLaunchReques
 	switch {
 	case in.Developer:
 		k.Environment = realmDevelopment
-		var ok bool
-		e = tx.QueryRowContext(ctx, `SELECT true FROM service_builds s
- JOIN developer_builds b ON b.project=s.game AND b.version=s.version AND b.sha512=s.build_sha512
+		e = tx.QueryRowContext(ctx, `SELECT b.release_digest FROM service_builds s
+ JOIN developer_builds b ON b.project=s.game AND b.version=s.version AND b.release_digest=s.build_sha512
  JOIN developer_projects p ON p.game=s.game AND p.owner_id=$4
- WHERE s.game=$1 AND s.version=$2 AND s.build_sha512=$3 AND s.environment='development' FOR SHARE OF s,b,p`,
-			k.Game, k.Version, k.SHA512, out.AccountID).Scan(&ok)
+ WHERE s.game=$1 AND s.version=$2 AND b.sha512=$3 AND s.environment='development' FOR SHARE OF s,b,p`,
+			k.Game, k.Version, k.SHA512, out.AccountID).Scan(&k.SHA512)
 	case in.LaunchID > 0:
 		k.Environment = realmTesters
 		var permit []byte
 		var start, end, jobEnd time.Time
 		var owner int64
-		e = tx.QueryRowContext(ctx, `SELECT b.test_permit,b.test_signed_at,b.test_expires_at,q.expires,p.owner_id
+		var release string
+		e = tx.QueryRowContext(ctx, `SELECT b.test_permit,b.test_signed_at,b.test_expires_at,q.expires,p.owner_id,b.release_digest
  FROM commands q JOIN consoles c ON c.device=q.device AND c.owner_id=$4
  JOIN developer_projects p ON p.game=q.game JOIN developer_builds b ON b.project=p.game AND b.sha512=q.build_hash
- JOIN service_builds s ON (s.game,s.version,s.build_sha512)=(b.project,b.version,b.sha512) AND s.environment='testers'
+ JOIN service_builds s ON (s.game,s.version,s.build_sha512)=(b.project,b.version,b.release_digest) AND s.environment='testers'
  WHERE q.game=$1 AND b.version=$2 AND b.sha512=$3 AND q.requester=$4 AND q.device=$5 AND q.id=$6
  AND q.operation='test' AND q.state='running' AND q.expires>statement_timestamp()
  AND (`+testPermitLive+`) FOR SHARE OF q,c,p,b,s`,
-			k.Game, k.Version, k.SHA512, out.AccountID, out.Device, out.Job).Scan(&permit, &start, &end, &jobEnd, &owner)
+			k.Game, k.Version, k.SHA512, out.AccountID, out.Device, out.Job).Scan(&permit, &start, &end, &jobEnd, &owner, &release)
 		if e != nil {
 			return zero, e
 		}
@@ -134,6 +134,8 @@ func resolveServiceProof(ctx context.Context, tx *sql.Tx, in serviceLaunchReques
  WHERE t.project=$1 AND b.sha512=$2 AND t.account_id=$3 AND b.test_shared FOR SHARE OF t,b`,
 				k.Game, k.SHA512, out.AccountID).Scan(&ok)
 		}
+		// Consoles of every target play in one lane; the permit stays per binary.
+		k.SHA512 = release
 		out.Until = minTime(out.Until, end, jobEnd)
 	default:
 		// A signed catalog's served digest is the only Store credential.

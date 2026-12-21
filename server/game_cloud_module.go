@@ -28,12 +28,18 @@ func (cfg gameCloudConfig) moduleBytes(ctx context.Context, launch clouddata.Lau
 	if cfg.moduleFetch == nil || !projectID.MatchString(launch.Game) || !buildHash.MatchString(launch.SourceSHA512) {
 		return nil, clouddata.ErrDenied
 	}
-	blob, e := cfg.moduleFetch(ctx, launch.Game+"/"+launch.SourceSHA512+".arc", 2<<20)
+	// Every binary of a release carries the same server module.
+	var hash string
+	if e := cfg.db.QueryRowContext(ctx, `SELECT sha512 FROM public.developer_builds
+ WHERE project=$1 AND $2 IN (sha512,release_digest) ORDER BY target LIMIT 1`, launch.Game, launch.SourceSHA512).Scan(&hash); e != nil {
+		return nil, e
+	}
+	blob, e := cfg.moduleFetch(ctx, launch.Game+"/"+hash+".arc", 2<<20)
 	if e != nil {
 		return nil, e
 	}
 	v := launch.Version
-	code, version, e := extract(catalogGame{ID: launch.Game, Version: fmt.Sprintf("%d.%d.%d", v>>16, v>>8&255, v&255), SHA512: launch.SourceSHA512, Size: int64(len(blob))}, blob)
+	code, version, e := extract(catalogGame{ID: launch.Game, Version: fmt.Sprintf("%d.%d.%d", v>>16, v>>8&255, v&255), SHA512: hash, Size: int64(len(blob))}, blob)
 	if e != nil || version != v {
 		return nil, invalidModule
 	}

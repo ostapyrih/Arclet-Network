@@ -10,6 +10,7 @@ import (
 
 const testBuildLifetime = 28 * 24 * time.Hour
 
+var errTestTarget = errors.New("This release has no build for that console. Update Arclet OS on it, or check the build status.")
 var errTestBuildSigning = errors.New("test build signing is missing or expired")
 
 // This seed is a distinct, optional deployment secret. Never use a Store,

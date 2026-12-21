@@ -10,8 +10,8 @@ import (
 
 // Common b alias for listing, download, firmware and Development checks.
 const storeReleasedBuild = `b.original_release OR EXISTS(
- SELECT FROM developer_submissions s WHERE s.project=b.project AND s.sha512=b.sha512
- AND NOT s.listing_only AND s.status='published')`
+ SELECT FROM developer_submissions s JOIN developer_submission_builds f ON f.submission_id=s.id
+ WHERE f.project=b.project AND f.sha512=b.sha512 AND s.status='published')`
 const groupVisibleBuild = `b.test_shared OR ` + storeReleasedBuild
 const testPermitLive = `b.test_permit IS NOT NULL AND b.test_signed_at<=statement_timestamp()
  AND b.test_expires_at>statement_timestamp()`
@@ -36,8 +36,8 @@ func privateBuildAccess(game, account, hash string, requirePermit bool) string {
  p.owner_id=` + account + ` OR ((` + groupDownloadableBuild + `) AND
  EXISTS(SELECT FROM developer_testers t WHERE t.project=b.project AND t.account_id=` + account + `))
  OR (EXISTS(SELECT FROM developer_reviewers r WHERE r.account_id=` + account + `) AND
- EXISTS(SELECT FROM developer_submissions s WHERE s.project=b.project AND s.sha512=b.sha512
- AND NOT s.listing_only AND s.status IN ('review','approved')))))`
+ EXISTS(SELECT FROM developer_submissions s JOIN developer_submission_builds f ON f.submission_id=s.id
+ WHERE f.project=b.project AND f.sha512=b.sha512 AND s.status IN ('review','approved')))))`
 }
 
 var testAccess = buildTestAccess("$1", "$2", "$3")
@@ -46,6 +46,15 @@ var testFirmwareAccess = firmwareTestAccess("$1", "$2", "$3")
 func queueTest(ctx context.Context, tx *sql.Tx, uid int64, in request, out *result) error {
 	if !projectID.MatchString(in.Game) || !buildHash.MatchString(in.Code) {
 		return errConflict
+	}
+	// The author picks a release; its binary depends on the console.
+	err := tx.QueryRowContext(ctx, `SELECT b.sha512 FROM developer_builds b JOIN consoles c ON c.number=$3 AND c.owner_id=$4
+ WHERE b.project=$1 AND b.release_digest=$2 AND (b.target IS NULL OR b.target=c.target)`, in.Game, in.Code, in.Console, uid).Scan(&in.Code)
+	if err == sql.ErrNoRows {
+		return errTestTarget
+	}
+	if err != nil {
+		return err
 	}
 	var authorized, signed bool
 	if err := tx.QueryRowContext(ctx, `SELECT `+testAccess+`,EXISTS(SELECT FROM developer_builds b
@@ -126,7 +135,8 @@ func activateTest(ctx context.Context, tx *sql.Tx, uid int64, in request, fetch 
 		return err
 	}
 	if flags&4 != 0 {
-		for i := 284; i < 284+int(le.Uint32(blob[20:]))*32; i += 32 {
+		table := int(le.Uint32(blob[16:]))
+		for i := table; i < table+int(le.Uint32(blob[20:]))*32; i += 32 {
 			if blob[i] != 128 {
 				continue
 			}

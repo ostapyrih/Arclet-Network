@@ -172,25 +172,31 @@ func developerProject(ctx context.Context, tx *sql.Tx, uid int64, in request, ou
 		 'listing_has_changes',owner_id=$2 AND (`+listingHasChanges+`),
 		 'listing_changes',CASE WHEN owner_id=$2 AND (baseline.id IS NOT NULL OR $3::integer>0) THEN diff.changes END,'legacy_version',$3::integer,
 		 'cover_removed',owner_id=$2 AND 'cover'=ANY(p.listing_removed_assets) AND NOT (p.assets ? 'cover'),
-		 'listing_revision',p.services_revision,'native_upload_bytes',CASE WHEN p.owner_id=$2 THEN $6::integer ELSE 0 END,
+		 'listing_revision',p.services_revision,'source_upload_bytes',CASE WHEN p.owner_id=$2 THEN $6::integer ELSE 0 END,
 		 'icon_removed',owner_id=$2 AND 'icon'=ANY(p.listing_removed_assets),
 		 'test_group',CASE WHEN owner_id=$2 THEN `+testerGroupView+` END,
 		 'testers',CASE WHEN owner_id=$2 THEN COALESCE((SELECT json_agg(a.nick ORDER BY a.nick)
 		   FROM developer_testers t JOIN accounts a ON a.id=t.account_id WHERE t.project=p.game),'[]') ELSE '[]' END,
-		 'builds',COALESCE((SELECT json_agg(b ORDER BY b.created_at DESC) FROM
-		   (SELECT b.sha512,b.version,b.bytes,b.architectures,b.policy,b.created_at,b.original_release,b.compatibility,b.package_inspection,b.test_shared,
+		 'uploads',CASE WHEN owner_id=$2 THEN COALESCE((SELECT json_agg(u ORDER BY u.version DESC) FROM
+		   (SELECT r.version,r.source_digest,r.source_bytes,r.sdk,r.created_at,(SELECT json_agg(json_build_object(
+		     'target',t.target,'status',t.status,'error',t.error,'compiler',t.compiler,'sha512',t.sha512) ORDER BY t.target)
+		     FROM developer_release_targets t WHERE (t.project,t.version)=(r.project,r.version)) AS targets
+		    FROM developer_releases r WHERE r.project=$1) u),'[]') ELSE '[]' END,
+		 'builds',COALESCE((SELECT json_agg(b ORDER BY b.created_at DESC,b.target) FROM
+		   (SELECT b.sha512,b.release_digest,b.target,b.version,b.bytes,b.architectures,b.policy,b.created_at,b.original_release,b.compatibility,b.package_inspection,b.test_shared,
 		      CASE WHEN NOT (`+storeReleasedBuild+`) THEN to_char(b.test_expires_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS"Z"') END AS test_expires_at,
 		      CASE WHEN NOT (`+storeReleasedBuild+`) THEN NOT (`+testPermitLive+`) END AS test_expired,
 		      (`+storeReleasedBuild+`) AS published
 		    FROM developer_builds b WHERE b.project=$1 AND (p.owner_id=$2 OR (`+groupVisibleBuild+`))) b),'[]'),
 		 'submissions',CASE WHEN owner_id=$2 THEN COALESCE((SELECT json_agg(s ORDER BY s.id DESC) FROM
-		   (SELECT s.id,s.sha512,s.listing_only,s.status,s.comment,s.dispatch_at,s.workflow_run,s.workflow_failed,CASE WHEN strpos(b.architectures,'WASM')>0 THEN
+		   (SELECT s.id,s.sha512,s.listing_only,s.status,s.comment,s.dispatch_at,s.workflow_run,s.workflow_failed,CASE WHEN b.wasm THEN
 		    EXISTS(SELECT FROM match_modules WHERE game=s.project AND version=b.version) END AS wasm_registered
-		    FROM developer_submissions s LEFT JOIN developer_builds b ON b.project=s.project AND b.sha512=s.sha512
+		    FROM developer_submissions s LEFT JOIN LATERAL (SELECT b.version,strpos(b.architectures,'WASM')>0 AS wasm
+		     FROM developer_builds b WHERE b.project=s.project AND b.release_digest=s.sha512 LIMIT 1) b ON true
 		    WHERE s.project=$1) s),'[]') ELSE '[]' END)
 		 FROM developer_projects p `+listingBaselineJoin+` CROSS JOIN (SELECT $4::jsonb AS legacy) initial `+listingDiffJoin+`
 		 WHERE game=$1 AND (owner_id=$2 OR
-		   EXISTS(SELECT FROM developer_testers WHERE project=p.game AND account_id=$2))`, in.Game, uid, legacyVersion(in.Game), legacyListingBaseline(in.Game), testGroupLimit, in.nativeUploadLimit).Scan(&data)
+		   EXISTS(SELECT FROM developer_testers WHERE project=p.game AND account_id=$2))`, in.Game, uid, legacyVersion(in.Game), legacyListingBaseline(in.Game), testGroupLimit, in.sourceUploadLimit).Scan(&data)
 	case "create":
 		if legacyGame(in.Game) || in.Game == "pixel-yard" {
 			return errConflict
@@ -298,7 +304,7 @@ func developerProject(ctx context.Context, tx *sql.Tx, uid int64, in request, ou
 			return errConflict
 		}
 		if err := requireCurrentBuildSDK(ctx, tx, `SELECT b.compatibility->>'sdk_version' FROM developer_builds b
-		 JOIN developer_projects p ON p.game=b.project WHERE p.game=$1 AND p.owner_id=$2 AND b.sha512=$3`,
+		 JOIN developer_projects p ON p.game=b.project WHERE p.game=$1 AND p.owner_id=$2 AND b.release_digest=$3 LIMIT 1`,
 			in.Game, uid, in.Code); err != nil {
 			return err
 		}
@@ -308,15 +314,16 @@ func developerProject(ctx context.Context, tx *sql.Tx, uid int64, in request, ou
 		}
 		var id int64
 		err = tx.QueryRowContext(ctx, `INSERT INTO developer_submissions(project,sha512,title,description,title_en,description_en,assets,genre)
-		 SELECT p.game,b.sha512,p.title,p.description,p.title_en,p.description_en,p.assets,p.genre
-		  FROM developer_projects p JOIN developer_builds b ON b.project=p.game
-		 WHERE p.game=$1 AND p.owner_id=$2 AND b.sha512=$3 AND b.version>$4 AND p.genre IS NOT NULL
-		  AND b.bytes<=$5
+		 SELECT p.game,b.source_digest,p.title,p.description,p.title_en,p.description_en,p.assets,p.genre
+		  FROM developer_projects p JOIN developer_releases b ON b.project=p.game
+		 WHERE p.game=$1 AND p.owner_id=$2 AND b.source_digest=$3 AND b.version>$4 AND p.genre IS NOT NULL
+		  AND EXISTS(SELECT FROM developer_builds built WHERE built.project=b.project AND built.source_digest=b.source_digest)
+		  AND NOT EXISTS(SELECT FROM developer_release_targets t WHERE t.project=b.project AND t.version=b.version AND t.status IN ('queued','building'))
 		  AND (SELECT count(DISTINCT value) FROM jsonb_each_text(p.assets)
 		       WHERE key ~ '^screen[1-6]$')>=2 AND NOT EXISTS(
-		  SELECT FROM developer_submissions s JOIN developer_builds old ON old.project=s.project AND old.sha512=s.sha512
+		  SELECT FROM developer_submissions s JOIN developer_builds old ON old.project=s.project AND old.release_digest=s.sha512
 		  WHERE s.project=p.game AND s.status='published' AND old.version>=b.version) RETURNING id`,
-			in.Game, uid, in.Code, legacyVersion(in.Game), githubFileLimit).Scan(&id)
+			in.Game, uid, in.Code, legacyVersion(in.Game)).Scan(&id)
 		if err == sql.ErrNoRows {
 			return errConflict
 		}
@@ -358,9 +365,12 @@ func developerProject(ctx context.Context, tx *sql.Tx, uid int64, in request, ou
 		}
 		err = tx.QueryRowContext(ctx, `SELECT COALESCE(json_agg(s ORDER BY s.id),'[]') FROM
 		 (SELECT s.id,s.project,s.sha512,s.listing_only,s.title,s.description,s.title_en,s.description_en,s.assets,s.status,s.dispatch_at,s.workflow_run,s.workflow_failed,s.removed_assets,s.genre,
-		  b.version,b.bytes,b.architectures,b.policy,b.compatibility,b.package_inspection,a.nick
+		  b.version,b.builds,a.nick
 		  FROM developer_submissions s JOIN developer_projects p ON p.game=s.project
-		  LEFT JOIN developer_builds b ON b.project=s.project AND b.sha512=s.sha512
+		  LEFT JOIN LATERAL (SELECT max(b.version) AS version,json_agg(json_build_object('sha512',b.sha512,'release_digest',b.release_digest,'target',b.target,
+		    'bytes',b.bytes,'architectures',b.architectures,'policy',b.policy,'compatibility',b.compatibility,
+		    'package_inspection',b.package_inspection) ORDER BY b.target) AS builds
+		   FROM developer_submission_builds f JOIN developer_builds b USING(project,sha512) WHERE f.submission_id=s.id) b ON NOT s.listing_only
 		  JOIN accounts a ON a.id=p.owner_id WHERE s.status='review' OR (s.status='approved' AND
 		   (NOT s.listing_only OR NOT EXISTS(SELECT FROM developer_submissions newer WHERE newer.project=s.project
 		    AND newer.id>s.id AND (newer.status='published' OR newer.listing_only AND newer.status='approved'))))) s`).Scan(&data)
@@ -372,20 +382,10 @@ func developerProject(ctx context.Context, tx *sql.Tx, uid int64, in request, ou
 			return errPublishUnavailable
 		}
 		if err := requireCurrentBuildSDK(ctx, tx, `SELECT b.compatibility->>'sdk_version' FROM developer_submissions s
-		 JOIN developer_builds b ON b.project=s.project AND b.sha512=s.sha512
-		 WHERE s.id=$1 AND NOT s.listing_only AND s.status IN ('review','approved')`, in.Job); err != nil {
+		 JOIN developer_releases r ON r.project=s.project AND r.source_digest=s.sha512
+		 JOIN developer_submission_builds f ON f.submission_id=s.id JOIN developer_builds b ON (b.project,b.sha512)=(f.project,f.sha512)
+		 WHERE s.id=$1 AND NOT s.listing_only AND s.status IN ('review','approved') LIMIT 1`, in.Job); err != nil {
 			return err
-		}
-		// A historical archive-bound review cannot be redispatched as if
-		// its source were an ordinary private GitHub Contents build.
-		var ordinary bool
-		if err := tx.QueryRowContext(ctx, `SELECT s.archive_source_bytes IS NULL AND b.bytes<=$2
-		 FROM developer_submissions s JOIN developer_builds b ON b.project=s.project AND b.sha512=s.sha512
-		 WHERE s.id=$1 AND NOT s.listing_only AND s.status IN ('review','approved') FOR UPDATE OF s`, in.Job, githubFileLimit).Scan(&ordinary); err != nil {
-			return err
-		}
-		if !ordinary {
-			return errConflict
 		}
 		if err := checkAchievementReview(ctx, tx, in.Job); err != nil {
 			return err
@@ -394,9 +394,11 @@ func developerProject(ctx context.Context, tx *sql.Tx, uid int64, in request, ou
 		 decided_at=coalesce(decided_at,now()),dispatch_at=now(),workflow_failed=false,workflow_run=NULL
 		 WHERE id=$1 AND NOT listing_only AND (status='review' OR status='approved' AND
 		  (workflow_failed OR workflow_run IS NULL AND dispatch_at<now()-interval '5 minutes'))
-		 RETURNING json_strip_nulls(json_build_object('id',id,'game',project,'sha512',sha512,'title',title,'description',description,'genre',genre,
+		 RETURNING json_strip_nulls(json_build_object('id',id,'game',project,'source_digest',sha512,'title',title,'description',description,'genre',genre,
 		  'title_en',title_en,'description_en',description_en,'assets',assets,
-		  'compatibility',(SELECT b.compatibility FROM developer_builds b WHERE b.project=developer_submissions.project AND b.sha512=developer_submissions.sha512),'publisher',
+		  'version',(SELECT r.version FROM developer_releases r WHERE r.project=developer_submissions.project AND r.source_digest=developer_submissions.sha512),
+		  'builds',(SELECT json_object_agg(b.target,json_build_object('sha512',b.sha512,'bytes',b.bytes,'compatibility',b.compatibility) ORDER BY b.target)
+		   FROM developer_submission_builds f JOIN developer_builds b ON (b.project,b.sha512)=(f.project,f.sha512) WHERE f.submission_id=developer_submissions.id),'publisher',
 		  (SELECT a.nick FROM developer_projects p JOIN accounts a ON a.id=p.owner_id WHERE p.game=developer_submissions.project))),dispatch_at`,
 			in.Job, uid).Scan(&data, &out.storeDispatchAt)
 		if err == sql.ErrNoRows {

@@ -105,7 +105,7 @@ func TestTesterGroupsHTTP(t *testing.T) {
 	defer store.Close()
 	mux := http.NewServeMux()
 	mux.Handle("POST /api/v1/id/{op}", identity(db, nil))
-	mux.Handle("GET /api/v1/developer/builds/{game}/{hash}", developerBuildsWithStore(db, make(chan struct{}, 2), githubBuilds{api: store.URL, token: "test-only", client: store.Client()}))
+	mux.Handle("GET /api/v1/developer/builds/{game}/{hash}", developerBuildDownload(db, make(chan struct{}, 2), githubBuilds{api: store.URL, token: "test-only", client: store.Client()}))
 	send := func(method, path, token string, body any) *httptest.ResponseRecorder {
 		b, _ := json.Marshal(body)
 		req := httptest.NewRequest(method, path, bytes.NewReader(b))

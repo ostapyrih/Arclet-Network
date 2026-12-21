@@ -88,7 +88,7 @@ func compatibilityFixture(certified bool, mutate func([]byte)) []byte {
 
 func TestBuildCompatibilityUpload(t *testing.T) {
 	fixture := compatibilityFixture(true, nil)
-	pkg, err := inspectNewBuildUpload("test-game", fixture)
+	pkg, err := inspectBuiltPackageForTest("test-game", fixture)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -134,7 +134,7 @@ func TestBuildCompatibilityUpload(t *testing.T) {
 	}{"tampered certified signature", "signature does not match", sig})
 	for _, tt := range cases {
 		t.Run(tt.name, func(t *testing.T) {
-			_, err := inspectNewBuildUpload("test-game", tt.blob)
+			_, err := inspectBuiltPackageForTest("test-game", tt.blob)
 			if err == nil || !strings.Contains(err.Error(), tt.want) {
 				t.Fatalf("got %v; wanted %q", err, tt.want)
 			}
@@ -144,7 +144,7 @@ func TestBuildCompatibilityUpload(t *testing.T) {
 
 func TestBuildCompatibilityPermissions(t *testing.T) {
 	b := compatibilityFixture(true, func(b []byte) { le.PutUint32(b[fxPermits:], 7) })
-	p, err := inspectNewBuildUpload("test-game", b)
+	p, err := inspectBuiltPackageForTest("test-game", b)
 	if err != nil || strings.Join(p.compatibility.Permissions, ",") != "net,cloud-database,cloud-files" ||
 		!p.compatibility.permits("cloud-files") {
 		t.Fatalf("%+v %v", p.compatibility, err)
@@ -161,7 +161,7 @@ func TestSignedSDKCompatibilityFixture(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pkg, err := inspectNewBuildUpload("jumper", blob)
+	pkg, err := inspectBuiltPackageForTest("jumper", blob)
 	if err != nil || pkg.compatibility == nil || pkg.compatibility.SDKVersion != currentGameSDK {
 		t.Fatalf("real SDK artifact did not satisfy upload contract: %+v %v", pkg, err)
 	}

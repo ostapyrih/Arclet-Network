@@ -145,8 +145,8 @@ func (h *hub) runtimeProfile(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	err := h.db.QueryRowContext(ctx, `SELECT p.owner_id FROM developer_projects p
  JOIN developer_cli_tokens t ON t.account_id=p.owner_id AND t.digest=$1 AND t.expires>now()
- JOIN developer_builds b ON b.project=p.game AND b.version=$3 AND b.sha512=$4
- JOIN service_builds s ON s.game=p.game AND s.environment='development' AND s.version=b.version AND s.build_sha512=b.sha512 AND s.wasm IS NOT NULL
+ JOIN developer_builds b ON b.project=p.game AND b.version=$3 AND b.release_digest=$4
+ JOIN service_builds s ON s.game=p.game AND s.environment='development' AND s.version=b.version AND s.build_sha512=b.release_digest AND s.wasm IS NOT NULL
  WHERE p.game=$2`, digest(token), k.Game, k.Version, k.SHA512).Scan(&uid)
 	if err != nil {
 		deny()

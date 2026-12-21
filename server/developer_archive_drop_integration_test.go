@@ -113,6 +113,6 @@ func TestDropRetiredBuildArchiveMigration(t *testing.T) {
 		// Isolate the ordinary review test's queue from the earlier fixture.
 		exec(`UPDATE developer_submissions SET status='changes' WHERE project='archive-fixture'`)
 		t.Setenv("ARCLET_LISTING_TEST_DSN", dsn)
-		t.Run("stage1_handlers_after_drop", TestDeveloperBuildUploadCompatibility)
+		t.Run("stage1_handlers_after_drop", TestSourceReleaseFlow)
 	})
 }

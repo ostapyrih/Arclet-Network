@@ -1,0 +1,79 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"database/sql"
+	"encoding/json"
+	"testing"
+)
+
+func inspectBuiltPackageForTest(game string, blob []byte) (developerPackage, error) {
+	return inspectBuiltPackage(context.Background(), game, blob)
+}
+
+// recordBuiltFixture stores one release whose single target is this exact
+// package, through the same code as a finished worker result.
+func recordBuiltFixture(t *testing.T, db *sql.DB, owner int64, game string, blob []byte, declarations ...draftDeclaration) (source string) {
+	t.Helper()
+	pkg, err := inspectBuiltPackageForTest(game, blob)
+	if err != nil {
+		t.Fatal(err)
+	}
+	source = hashHex([]byte("sources of " + hashHex(blob)))
+	release := sourcePackage{Game: game, Version: pkg.version, SDK: pkg.compatibility.SDKVersion, Digest: source, Declarations: declarations}
+	if declarations == nil {
+		release.Declarations = []draftDeclaration{}
+	}
+	if err := recordRelease(t.Context(), db, owner, release, 100); err != nil {
+		t.Fatal(err)
+	}
+	target := pkg.inspection.Targets[0].Architecture
+	if _, err := db.Exec(`UPDATE developer_release_targets SET status='building' WHERE project=$1 AND version=$2 AND target=$3`, game, pkg.version, target); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`DELETE FROM developer_release_targets WHERE project=$1 AND version=$2 AND target<>$3`, game, pkg.version, target); err != nil {
+		t.Fatal(err)
+	}
+	job := releaseJob{Game: game, Digest: source, Target: target, Attempt: 1, version: pkg.version, sdk: release.SDK}
+	if err := recordReleaseBuild(t.Context(), db, job, releaseResult{SHA512: hashHex(blob), Compiler: "fixture"}, blob); err != nil {
+		t.Fatal(err)
+	}
+	return source
+}
+
+func releaseRow(t *testing.T, db *sql.DB, game string, version int) (out struct {
+	SourceDigest string `json:"source_digest"`
+	Targets      []struct{ Target, Status, Error, SHA512 string }
+}) {
+	t.Helper()
+	var raw []byte
+	if err := db.QueryRow(releaseStatusSQL, game, version).Scan(&raw); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(raw, &out); err != nil {
+		t.Fatal(err)
+	}
+	return
+}
+
+// renamedPackage gives an unsigned-content fixture another Game ID.
+func renamedPackage(blob []byte, game string) []byte {
+	id := blob[fxManifest+abiIDAt : fxManifest+abiIDAt+28]
+	clear(id)
+	copy(id, game)
+	return blob
+}
+
+func TestServerModuleFromPackage(t *testing.T) {
+	code := serviceWASMFixture(true, false)
+	blob := inspectedPackageFixture(0, code, packagePermitNet, 0x53010404, nil)
+	game := catalogGame{ID: "test-game", Version: "1.0.0", Size: int64(len(blob)), SHA512: hashHex(blob)}
+	if got, version, err := extract(game, blob); err != nil || version != 0x10000 || !bytes.Equal(got, code) {
+		t.Fatalf("current package has no readable server module: %v", err)
+	}
+	game.ID = "other"
+	if _, _, err := extract(game, blob); err == nil {
+		t.Fatal("wrong game accepted")
+	}
+}

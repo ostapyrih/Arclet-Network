@@ -187,12 +187,11 @@ func markSignedPublication(ctx context.Context, tx interface {
 		var a, b, c int
 		_, _ = fmt.Sscanf(g.Version, "%d.%d.%d", &a, &b, &c)
 		version := a<<16 | b<<8 | c
-		if _, err := tx.ExecContext(ctx, `UPDATE developer_submissions s SET status='published' FROM developer_builds b
+		if _, err := tx.ExecContext(ctx, `UPDATE developer_submissions s SET status='published' FROM developer_releases b
  WHERE s.status='approved' AND NOT s.listing_only AND s.id=$1 AND s.project=$2 AND s.sha512=$3
- AND s.dispatch_at=$6 AND s.workflow_run=$7 AND NOT s.workflow_failed
- AND b.project=s.project AND b.sha512=s.sha512 AND b.version=$4
- AND (s.archive_source_bytes IS NULL OR (s.archive_source_bytes=b.bytes AND s.archive_final_bytes=$5))`,
-			g.ReviewID, g.ID, g.BuildHash, version, g.Size, d.at, d.run); err != nil {
+ AND s.dispatch_at=$5 AND s.workflow_run=$6 AND NOT s.workflow_failed
+ AND b.project=s.project AND b.source_digest=s.sha512 AND b.version=$4`,
+			g.ReviewID, g.ID, g.BuildHash, version, d.at, d.run); err != nil {
 			return err
 		}
 	}

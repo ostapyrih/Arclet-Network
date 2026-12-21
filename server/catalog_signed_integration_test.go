@@ -44,7 +44,8 @@ func TestSignedCatalogReconcilesOnlyExactApprovedDispatch(t *testing.T) {
 	}
 	exec("INSERT INTO developer_reviewers(account_id) VALUES($1)", reviewer)
 	exec("INSERT INTO developer_projects(game,owner_id,title) VALUES($1,$2,'Big Native Game')", nativeFixtureID, owner)
-	exec("INSERT INTO developer_builds(project,sha512,version,bytes,architectures) VALUES($1,$2,520,$3,'ESP32-S3')", nativeFixtureID, nativeFixtureSource, nativeFixtureBytes)
+	exec("INSERT INTO developer_releases(project,version,source_digest,source_bytes,sdk,declarations) VALUES($1,520,$2,100,'0.2.1','[]')", nativeFixtureID, nativeFixtureSource)
+	exec("INSERT INTO developer_builds(project,sha512,version,bytes,architectures,source_digest,target) VALUES($1,$2,520,$3,'ESP32-S3',$4,'esp32s3')", nativeFixtureID, strings.Repeat("9", 128), nativeFixtureBytes, nativeFixtureSource)
 	if err := db.QueryRow(`INSERT INTO developer_submissions(project,sha512,title,description,title_en,description_en,assets,
  status,reviewer_id,dispatch_at,workflow_run) VALUES($1,$2,'Big Native Game','','','','{}','approved',$3,now(),123)
  RETURNING id`, nativeFixtureID, nativeFixtureSource, reviewer).Scan(&review); err != nil {
@@ -86,10 +87,10 @@ func TestSignedCatalogReconcilesOnlyExactApprovedDispatch(t *testing.T) {
 	reconcile(fixture)
 	status(review, "approved")
 	fixture.objects[detail] = raw
-	exec("UPDATE developer_builds SET version=521 WHERE project=$1", nativeFixtureID)
+	exec("UPDATE developer_releases SET version=521 WHERE project=$1", nativeFixtureID)
 	reconcile(fixture)
 	status(review, "approved")
-	exec("UPDATE developer_builds SET version=520 WHERE project=$1", nativeFixtureID)
+	exec("UPDATE developer_releases SET version=520 WHERE project=$1", nativeFixtureID)
 	exec("UPDATE developer_submissions SET workflow_failed=true WHERE id=$1", review)
 	reconcile(fixture)
 	status(review, "approved")
@@ -108,21 +109,8 @@ func TestSignedCatalogReconcilesOnlyExactApprovedDispatch(t *testing.T) {
 		t.Fatal(err)
 	}
 	status(review, "approved")
-	// An archive snapshot additionally binds source and final byte counts.
-	exec("UPDATE developer_submissions SET archive_source_bytes=$2,archive_final_bytes=$2 WHERE id=$1", review, nativeFixtureBytes-128)
-	reconcile(fixture)
-	status(review, "approved")
-	exec("UPDATE developer_submissions SET archive_source_bytes=$2,archive_final_bytes=$2 WHERE id=$1", review, nativeFixtureBytes)
 	reconcile(fixture)
 	status(review, "published")
-	// The database must keep full size metadata, even on a narrower device.
-	exec("UPDATE developer_builds SET bytes=$2 WHERE project=$1", nativeFixtureID, arcPackageMaxBytes)
-	exec("UPDATE developer_submissions SET archive_source_bytes=$2::bigint-128,archive_final_bytes=$2 WHERE id=$1", review, arcPackageMaxBytes)
-	for _, q := range []string{"UPDATE developer_builds SET bytes=4294967296", "UPDATE developer_submissions SET archive_source_bytes=4294967296,archive_final_bytes=4294967296"} {
-		if _, err := db.Exec(q); err == nil {
-			t.Fatal("database accepted package size outside ARC format")
-		}
-	}
 	var listing int64
 	if err := db.QueryRow(`INSERT INTO developer_submissions(project,listing_only,title,description,title_en,description_en,assets,
  status,reviewer_id,dispatch_at,workflow_run) VALUES($1,true,'Big Native Game','','','','{}','approved',$2,now(),124)
@@ -184,7 +172,7 @@ func TestSignedCatalogBrowsingThroughStore(t *testing.T) {
 	mux.HandleFunc("POST /api/v1/id/devices", func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprintf(w, `{"devices":[{"number":%d,"name":"Fixture Console","owner":true,"online":true,"firmware":"0.2.7","canPlace":true,"gameStorage":{"policy":"ask","revision":1},"games":{},"queue":[],"storage":{"sd":{"state":"mounted","total":1073741824,"free":1073741824}}}]}`, console)
 	})
-	mux.Handle("POST /api/v1/id/{op}", identityWithCatalog(db, nil, dispatchStore, activeNativeBuildStorage(), reader.admitInstall))
+	mux.Handle("POST /api/v1/id/{op}", identityWithCatalog(db, nil, dispatchStore, privateBuildStore(), reader.admitInstall))
 	mux.HandleFunc("POST /test/change", func(w http.ResponseWriter, r *http.Request) {
 		second.Store(r.URL.Query().Get("edition") == "second")
 		badIndex.Store(r.URL.Query().Get("index") == "bad")

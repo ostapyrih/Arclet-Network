@@ -39,7 +39,7 @@ type request struct {
 	Environment                                string `json:"environment,omitempty"` // optional Developer Console view, never an auth realm
 	ServiceBuild                               string `json:"buildSHA512,omitempty"`
 	serviceOp                                  string
-	nativeUploadLimit                          int64
+	sourceUploadLimit                          int64
 	Play                                       *playReport
 	Period                                     int
 	Limit                                      int
@@ -72,6 +72,7 @@ type request struct {
 
 	FactoryMAC string `json:"factoryMac"`
 	Board      string `json:"board"`
+	Target     string `json:"target"` // the binaries this console runs
 
 	javaIcon, javaCover []byte
 	javaIcons           bool
@@ -440,16 +441,19 @@ func writeWebSessionCookie(w http.ResponseWriter, token string, age int) {
 type storeDispatcher func(context.Context, json.RawMessage) (int64, error)
 
 func identity(db *sql.DB, matches *hub, cloudRPC ...func(context.Context, request) (result, error)) http.Handler {
-	return identityWithBuildStorage(db, matches, dispatchStore, activeNativeBuildStorage(), cloudRPC...)
+	return identityWithBuildStorage(db, matches, dispatchStore, privateBuildStore(), cloudRPC...)
 }
 
-func identityWithBuildStorage(db *sql.DB, matches *hub, publish storeDispatcher, store nativeBuildStorage, cloudRPC ...func(context.Context, request) (result, error)) http.Handler {
+func identityWithBuildStorage(db *sql.DB, matches *hub, publish storeDispatcher, store githubBuilds, cloudRPC ...func(context.Context, request) (result, error)) http.Handler {
 	return identityWithCatalog(db, matches, publish, store, configuredSignedCatalogReader().admitInstall, cloudRPC...)
 }
 
-func identityWithCatalog(db *sql.DB, matches *hub, publish storeDispatcher, store nativeBuildStorage, admitInstall func(context.Context, request) error, cloudRPC ...func(context.Context, request) (result, error)) http.Handler {
+func identityWithCatalog(db *sql.DB, matches *hub, publish storeDispatcher, store githubBuilds, admitInstall func(context.Context, request) error, cloudRPC ...func(context.Context, request) (result, error)) http.Handler {
 	catalogSlots := make(chan struct{}, 4)
-	nativeLimit := effectiveNativeUploadLimit(store)
+	uploadLimit := int64(0)
+	if store.buildStorageReady() {
+		uploadLimit = sourceBlobLimit
+	}
 	matchHost := os.Getenv("MATCH_HOST")
 	var budget, joins, calls limiter
 	workers := make(chan struct{}, 4)
@@ -561,7 +565,7 @@ func identityWithCatalog(db *sql.DB, matches *hub, publish storeDispatcher, stor
 			return
 		}
 		in.serviceOp = serviceOp
-		in.nativeUploadLimit = nativeLimit
+		in.sourceUploadLimit = uploadLimit
 		in.java = r.URL.Query().Get("java") == "1"
 		in.placement = r.URL.Query().Get("placement") == "1"
 		in.gamePrefs = r.URL.Query().Get("gameprefs") == "1"
@@ -674,7 +678,7 @@ func identityWithCatalog(db *sql.DB, matches *hub, publish storeDispatcher, stor
 				fail(400, err.Error())
 			case errors.Is(err, errPlacementUnsupported), errors.Is(err, errPlacementVolume), errors.Is(err, errAlreadyInstalled), errors.Is(err, errGameStorageUnavailable):
 				fail(422, err.Error())
-			case errors.Is(err, errJavaMediaCapacity), errors.Is(err, errTesterCapacity), errors.Is(err, errTesterInvite), errors.Is(err, errTestInviteLimit), errors.Is(err, errTestBuildSigning):
+			case errors.Is(err, errJavaMediaCapacity), errors.Is(err, errTesterCapacity), errors.Is(err, errTesterInvite), errors.Is(err, errTestInviteLimit), errors.Is(err, errTestBuildSigning), errors.Is(err, errTestTarget):
 				fail(409, err.Error())
 			case errors.Is(err, currentGameSDKRequired), errors.Is(err, errAchievementReviewManifest), errors.Is(err, errAchievementReviewGoal), errors.As(err, &awardGate):
 				fail(422, err.Error())

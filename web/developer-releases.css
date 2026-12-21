@@ -93,3 +93,5 @@ main:has(.dev-release-header){width:min(1196px,100%)}
 .dev-release-header .dev-project-identity:not(:has(.dev-game-icon)){grid-template-columns:minmax(0,1fr)}
 .dev-release-header .dev-project-identity:not(:has(.dev-game-icon)) .dev-project-name :is(h1,.dev-id){grid-column:1}
 .dev-release-header .dev-game-icon{grid-area:1/1}
+.release-target+.release-target{border-top:1px solid #ffffff14;padding-top:8px}
+.release-build-log{max-height:240px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px;margin:0 0 8px}

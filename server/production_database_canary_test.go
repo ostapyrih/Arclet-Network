@@ -58,8 +58,7 @@ func verifyProductionCanaryFixture(t *testing.T, db, wrongDB *sql.DB, original [
 	}
 
 	blob := append([]byte(nil), original...)
-	clear(blob[76:108])
-	copy(blob[76:108], game)
+	blob = renamedPackage(blob, game)
 	file := os.Getenv("ARCLET_PRODUCTION_CANARY_FIXTURE")
 	if file != "" {
 		blob, err = os.ReadFile(file)
@@ -76,44 +75,7 @@ func verifyProductionCanaryFixture(t *testing.T, db, wrongDB *sql.DB, original [
 		// The operator upload must pass the real current SDK inspection and AT28
 		// issuer. The only substitute is THIS loopback private artifact store.
 		t.Setenv("ARCLET_TEST_SIGNING_SEED", fmt.Sprintf("%x", seed))
-		private := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			switch {
-			case r.Method == http.MethodGet && r.URL.Path == "/":
-				_, _ = w.Write([]byte(`{"private":true}`))
-			case r.Method == http.MethodPut && r.URL.Path == "/contents/builds/"+game+"/"+hash+".arc":
-				var entry struct{ Content []byte }
-				if e := json.NewDecoder(r.Body).Decode(&entry); e != nil || !bytes.Equal(entry.Content, blob) {
-					t.Error("private fixture storage received different bytes")
-					w.WriteHeader(http.StatusBadRequest)
-					return
-				}
-				w.WriteHeader(http.StatusCreated)
-			default:
-				t.Error("unexpected private fixture storage operation")
-				w.WriteHeader(http.StatusBadRequest)
-			}
-		}))
-		defer private.Close()
-		handler := developerBuildsWithStore(db, make(chan struct{}, 1), githubBuilds{api: private.URL, token: "fixture-only", client: private.Client()})
-		upload := httptest.NewRequest(http.MethodPost, "/api/v1/developer/builds/"+game, bytes.NewReader(blob))
-		upload.SetPathValue("game", game)
-		upload.Header.Set("Content-Type", "application/octet-stream")
-		upload.AddCookie(&http.Cookie{Name: cookieName, Value: ownerWeb})
-		rec := httptest.NewRecorder()
-		handler.ServeHTTP(rec, upload)
-		if rec.Code != 200 {
-			t.Fatalf("real Testers upload rejected candidate: %d %s", rec.Code, rec.Body.String())
-		}
-		var capability struct {
-			SHA512        string
-			Compatibility *buildCompatibility
-			Inspection    *packageInspection `json:"package_inspection"`
-		}
-		must(json.Unmarshal(rec.Body.Bytes(), &capability))
-		if capability.SHA512 != hash || capability.Compatibility == nil ||
-			capability.Compatibility.SDKVersion != currentGameSDK || capability.Inspection == nil || capability.Inspection.NativeABI != "0.1" {
-			t.Fatal("real upload accepted different digest, SDK or ABI")
-		}
+		recordBuiltFixture(t, db, 1, game, blob)
 		var begin, end time.Time
 		must(db.QueryRow("SELECT test_permit,test_signed_at,test_expires_at FROM developer_builds WHERE project=$1 AND sha512=$2", game, hash).Scan(&permit, &begin, &end))
 		_, err = verifyScopedPermit(pub, game, hash, permit, begin, end)

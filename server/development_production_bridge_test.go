@@ -41,9 +41,8 @@ func verifyProdBridge(t *testing.T, prod, dev *sql.DB, source []byte, testSeed [
 	const game = "bridgefield"
 	v++
 	blob := append([]byte(nil), source...)
-	clear(blob[76:108])
-	copy(blob[76:108], game)
-	le.PutUint32(blob[36:], uint32(v))
+	blob = renamedPackage(blob, game)
+	le.PutUint32(blob[fxManifest+8:], uint32(v))
 	pkg, err := inspectDeveloperPackage(game, blob)
 	must(err)
 	hash := fmt.Sprintf("%x", sha512.Sum512(blob))

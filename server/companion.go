@@ -202,8 +202,8 @@ func companion(ctx context.Context, tx *sql.Tx, uid int64, device []byte, op str
 		}
 		if _, err = tx.ExecContext(ctx, `UPDATE consoles SET seen=now(),firmware=$2,available=$3,games=$4,
   game_titles=coalesce((SELECT jsonb_object_agg(key,value) FROM jsonb_each(game_titles) WHERE $4::jsonb ? key),'{}') || $5::jsonb,
-  emulator=emulator OR $6, storage_snapshot=$7::jsonb, placement_v1=$8
-  WHERE device=$1`, device, in.Firmware, in.Free, string(games), string(names), uid == owner && in.Board == "studio-s3", storage, in.placement); err != nil {
+  emulator=emulator OR $6, storage_snapshot=$7::jsonb, placement_v1=$8, target=coalesce(nullif($9,''),target)
+  WHERE device=$1`, device, in.Firmware, in.Free, string(games), string(names), uid == owner && in.Board == "studio-s3", storage, in.placement, in.Target); err != nil {
 			return err
 		}
 		if in.GameStorage != nil && in.Action != "home" {

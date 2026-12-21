@@ -176,7 +176,7 @@ func verifyPrimaryGameCloud(t *testing.T, db *sql.DB) {
 		}
 		packageBytes = fromDisk
 	}
-	inspected, e := inspectNewBuildUpload(game, packageBytes)
+	inspected, e := inspectBuiltPackageForTest(game, packageBytes)
 	must(e)
 	if inspected.version != v || inspected.compatibility.SDKVersion != sdkFixture ||
 		inspected.compatibility.Floor != "0.2.0" || inspected.arches != "ESP32, ESP32-S3" && fixture != "" {
@@ -196,70 +196,16 @@ func verifyPrimaryGameCloud(t *testing.T, db *sql.DB) {
 	digestBuild := fmt.Sprintf("%x", sha512.Sum512(packageBytes))
 	storeV := v + 1
 	storePkg := native(uint32(storeV))
-	storeInspected, e := inspectNewBuildUpload(game, storePkg)
+	_, e = inspectBuiltPackageForTest(game, storePkg)
 	must(e)
 	storeVersionText := fmt.Sprintf("%d.%d.%d", storeV>>16, storeV>>8&255, storeV&255)
-	storePrivate := fmt.Sprintf("%x", sha512.Sum512(storePkg))
-	artifact := map[string][]byte{
-		"/contents/builds/" + game + "/" + digestBuild + ".arc":  packageBytes,
-		"/contents/builds/" + game + "/" + storePrivate + ".arc": storePkg,
-	}
-	privateSink := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == "GET" && r.URL.Path == "/" {
-			_, _ = w.Write([]byte(`{"private":true}`))
-			return
-		}
-		raw, known := artifact[r.URL.Path]
-		if r.Method == "PUT" && known {
-			var upload struct{ Content []byte }
-			if e := json.NewDecoder(r.Body).Decode(&upload); e != nil || !bytes.Equal(upload.Content, raw) {
-				t.Error("private fixture storage got different bytes")
-				w.WriteHeader(400)
-				return
-			}
-			w.WriteHeader(201)
-			return
-		}
-		t.Error("unexpected private fixture storage operation")
-		w.WriteHeader(400)
-	}))
-	defer privateSink.Close()
 	ownerCookie, testCookie := secret(32), secret(32)
 	exec(`INSERT INTO sessions(digest,account_id,expires) VALUES($1,1,now()+interval '1 hour'),($2,2,now()+interval '1 hour')`, digest(ownerCookie), digest(testCookie))
-	h := developerBuildsWithStore(db, make(chan struct{}, 1), githubBuilds{api: privateSink.URL, token: "fixture-only", client: privateSink.Client()})
-	upload := func(blob []byte, digest string, pkg developerPackage) {
-		t.Helper()
-		req := httptest.NewRequest("POST", "/api/v1/developer/builds/"+game, bytes.NewReader(blob))
-		req.SetPathValue("game", game)
-		req.Header.Set("Content-Type", "application/octet-stream")
-		req.AddCookie(&http.Cookie{Name: cookieName, Value: ownerCookie})
-		w := httptest.NewRecorder()
-		h.ServeHTTP(w, req)
-		if w.Code != 200 {
-			t.Fatalf("actual owner upload did not accept exact SDK package bytes: %d %s", w.Code, w.Body.String())
-		}
-		var receipt struct {
-			SHA512        string
-			Compatibility *buildCompatibility
-			Inspection    *packageInspection `json:"package_inspection"`
-		}
-		must(json.Unmarshal(w.Body.Bytes(), &receipt))
-		if receipt.SHA512 != digest || receipt.Compatibility == nil || receipt.Compatibility.SDKVersion != sdkFixture ||
-			receipt.Compatibility.Floor != "0.2.0" || receipt.Inspection == nil || receipt.Inspection.NativeABI != "1.0" {
-			t.Fatal("actual upload receipt did not confirm exact build")
-		}
-		var permit []byte
-		var start, end time.Time
-		must(db.QueryRow("SELECT test_permit,test_signed_at,test_expires_at FROM developer_builds WHERE project=$1 AND sha512=$2 AND version=$3", game, digest, pkg.version).Scan(&permit, &start, &end))
-		_, e := verifyScopedPermit(ed25519.NewKeyFromSeed(attestation).Public().(ed25519.PublicKey), game, digest, permit, start, end)
-		must(e)
-	}
-	upload(packageBytes, digestBuild, inspected)
-	upload(storePkg, storePrivate, storeInspected)
-	t.Logf("real owner upload handler accepted exact SDK %s bytes and issued verifiable fixture AT28; private artifact sink remained local", sdkFixture)
+	buildSource := recordBuiltFixture(t, db, 1, game, packageBytes)
+	storeSource := recordBuiltFixture(t, db, 1, game, storePkg)
 	var review int64
 	must(db.QueryRow(`INSERT INTO developer_submissions(project,sha512,title,description,title_en,description_en,assets,status)
- VALUES($1,$2,'test','','test','','{}','published') RETURNING id`, game, storePrivate).Scan(&review))
+ VALUES($1,$2,'test','','test','','{}','published') RETURNING id`, game, storeSource).Scan(&review))
 
 	// Verified index/page/detail, signed by the separate catalog publisher.
 	// The actual public digest differs from the private uploaded file.
@@ -272,23 +218,14 @@ func verifyPrimaryGameCloud(t *testing.T, db *sql.DB) {
 	docs := map[string]string{
 		"v1/index.json":                   fmt.Sprintf(`{"format":1,"revision":%q,"date":"2026-12-17","schema":"arclet-store-v1","pages":1,"total":1}`, catalogRev),
 		path + "/pages/1.json":            fmt.Sprintf(`{"format":1,"revision":%q,"page":1,"games":[{"id":%q,"version":%q,"size":512}]}`, catalogRev, game, storeVersionText),
-		path + "/games/" + game + ".json": fmt.Sprintf(`{"format":1,"revision":%q,"game":{"id":%q,"version":%q,"sha512":%q,"url":"https://ostapyrih.github.io/Arclet-Store/games/fixture.arc","size":512,"build_sha512":%q,"review_id":%d,"downloads":{"esp32s3":{"sha512":%q,"url":"https://ostapyrih.github.io/Arclet-Store/games/fixture.arc","size":512}}}}`, catalogRev, game, storeVersionText, storeHash, storePrivate, review, variant),
+		path + "/games/" + game + ".json": fmt.Sprintf(`{"format":1,"revision":%q,"game":{"id":%q,"version":%q,"sha512":%q,"url":"https://ostapyrih.github.io/Arclet-Store/games/fixture.arc","size":512,"build_sha512":%q,"review_id":%d,"downloads":{"esp32s3":{"sha512":%q,"url":"https://ostapyrih.github.io/Arclet-Store/games/fixture.arc","size":512}}}}`, catalogRev, game, storeVersionText, storeHash, storeSource, review, variant),
 	}
 	cfg := gameCloudConfig{db: db, signer: ed25519.NewKeyFromSeed(attestation).Public().(ed25519.PublicKey)}
 	moduleV := v + 2
 	moduleCode := mailboxWasm(fixtureModuleOperation)
-	modulePkg := make([]byte, 132+len(moduleCode)+72)
-	copy(modulePkg, "ACL0")
-	le.PutUint32(modulePkg[8:], 24)
-	le.PutUint32(modulePkg[16:], 100)
-	le.PutUint32(modulePkg[20:], 1)
-	copy(modulePkg[24:], "ARCM")
-	le.PutUint32(modulePkg[32:], uint32(moduleV))
-	copy(modulePkg[72:100], game)
-	modulePkg[100] = 128
-	le.PutUint32(modulePkg[108:], 132)
-	le.PutUint32(modulePkg[112:], uint32(len(moduleCode)))
-	copy(modulePkg[132:], moduleCode)
+	modulePkg := renamedPackage(inspectedPackageFixture(0, moduleCode, packagePermitNet, 0, func(b []byte) {
+		le.PutUint32(b[fxManifest+8:], uint32(moduleV))
+	}), game)
 	moduleDigest := fmt.Sprintf("%x", sha512.Sum512(modulePkg))
 	exec(`INSERT INTO developer_builds(project,sha512,version,bytes,architectures,policy,original_release,compatibility)
  VALUES($1,$2,$3,$4,'ESP32',0,false,$5)`, game, moduleDigest, moduleV, len(modulePkg), string(comp))
@@ -427,9 +364,10 @@ func verifyPrimaryGameCloud(t *testing.T, db *sql.DB) {
 		}
 		call("POST", "/api/v1/developer/cloud-data/"+game, ownerCLI, "", []byte(fmt.Sprintf(`{"environment":%q,"action":"enable"}`, realm)), "", 200)
 	}
-	id(ownerCookie, "developer", request{Action: "publishTestBuild", Game: game, Code: digestBuild}, 200)
+	id(ownerCookie, "developer", request{Action: "publishTestBuild", Game: game, Code: buildSource}, 200)
 	id(ownerCookie, "developer", request{Action: "invite", Game: game, Text: "GardenTester"}, 200)
-	testJob := id(testCookie, "developer", request{Action: "testConsole", Console: console, Game: game, Code: digestBuild}, 200).Next
+	exec("UPDATE consoles SET target='esp32s3'")
+	testJob := id(testCookie, "developer", request{Action: "testConsole", Console: console, Game: game, Code: buildSource}, 200).Next
 	if testJob <= 0 {
 		t.Fatal("no Testers job")
 	}
@@ -453,7 +391,7 @@ func verifyPrimaryGameCloud(t *testing.T, db *sql.DB) {
 	broken.SHA512 = storeHash
 	launch(broken, session, 403)
 	storeOnly := base
-	storeOnly.SHA512 = storePrivate
+	storeOnly.SHA512 = hashHex(storePkg)
 	launch(storeOnly, session, 403) // Public signed digest differs from private upload.
 	if file := os.Getenv("ARCLET_GAME_CLOUD_NATIVE_HARNESS"); file != "" {
 		runGameCloudNative(t, file, srv, test, session)
@@ -613,7 +551,8 @@ func verifyPrimaryGameCloud(t *testing.T, db *sql.DB) {
 	id(ownerCookie, "developer", request{Action: "uninvite", Game: game, Text: "GardenTester"}, 200)
 	call("GET", key, testLease, "", nil, "", 403)
 	launch(test, session, 403)
-	ownerJob := id(ownerCookie, "developer", request{Action: "testConsole", Console: ownerConsole, Game: game, Code: digestBuild}, 200).Next
+	exec("UPDATE consoles SET target='esp32s3'")
+	ownerJob := id(ownerCookie, "developer", request{Action: "testConsole", Console: ownerConsole, Game: game, Code: buildSource}, 200).Next
 	sync.Device, sync.Token = ownerDevice, ownerSession
 	id("", "sync?tests=1&testlease=1", sync, 200)
 	ownTest := test
@@ -652,7 +591,7 @@ func verifyPrimaryGameCloud(t *testing.T, db *sql.DB) {
 			le.PutUint32(b[fxManifest+8:], uint32(fileV))
 			le.PutUint32(b[fxPermits:], le.Uint32(b[fxPermits:])|4) // cloud-files
 		})
-		fileInfo, e := inspectNewBuildUpload(game, filePkg)
+		fileInfo, e := inspectBuiltPackageForTest(game, filePkg)
 		must(e)
 		fileMeta, e := json.Marshal(fileInfo.compatibility)
 		must(e)

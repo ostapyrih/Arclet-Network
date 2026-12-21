@@ -172,22 +172,9 @@ func TestPrivateServiceFlow(t *testing.T) {
 	sqlRun(control, "INSERT INTO game_records(game,owner_id,collection,key,value,public) VALUES('garden',2,'inventory','slot1',decode('ee','hex'),false)")
 	// Structurally valid relay metadata only. Never executed, shared online or
 	// treated as a release. The artifact fetch function reads a local byte slice.
-	blob := make([]byte, 320)
-	copy(blob, "ACL0")
-	le.PutUint16(blob[6:], 28)
-	le.PutUint32(blob[8:], 28)
-	le.PutUint32(blob[12:], 256)
-	le.PutUint32(blob[16:], 284)
-	le.PutUint32(blob[20:], 1)
-	le.PutUint32(blob[24:], 0x53010403)
-	copy(blob[28:], "ARCM")
-	le.PutUint16(blob[34:], 256)
-	le.PutUint32(blob[36:], uint32(v))
-	le.PutUint32(blob[52:], 256)
-	copy(blob[76:], game)
-	blob[284] = 1
-	le.PutUint32(blob[292:], 316)
-	le.PutUint32(blob[296:], 4)
+	blob := renamedPackage(inspectedPackageFixture(0, nil, packagePermitNet, 0x53010403, func(b []byte) {
+		le.PutUint32(b[fxManifest+8:], uint32(v))
+	}), game)
 	pkg, err := inspectDeveloperPackage(game, blob)
 	must(err)
 	hash := fmt.Sprintf("%x", sha512.Sum512(blob))
@@ -364,7 +351,7 @@ func TestPrivateServiceFlow(t *testing.T) {
 	defer uploadLab.Close()
 	t.Run("latest-only-upload-and-review", func(t *testing.T) {
 		t.Setenv("ARCLET_LISTING_TEST_DSN", "host=127.0.0.1 port=58478 user=arclet_dev_fixture sslmode=disable password="+pw+" dbname=arclet_upload_lab")
-		TestDeveloperBuildUploadCompatibility(t)
+		TestSourceReleaseFlow(t)
 	})
 
 }

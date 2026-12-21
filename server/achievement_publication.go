@@ -60,7 +60,7 @@ func (in achievementPublishIntent) valid() bool {
 
 const reviewAchievementBuild = `SELECT s.id,s.sha512,b.version,f.declarations
  FROM developer_submissions s
- JOIN developer_builds b ON b.project=s.project AND b.sha512=s.sha512
+ JOIN LATERAL (SELECT b.version FROM developer_builds b WHERE b.project=s.project AND b.release_digest=s.sha512 LIMIT 1) b ON true
  JOIN developer_review_achievement_declarations f ON f.submission_id=s.id
  WHERE s.project=$1 AND s.status='published' AND NOT s.listing_only
   AND NOT EXISTS(SELECT FROM developer_submissions newer WHERE newer.project=s.project

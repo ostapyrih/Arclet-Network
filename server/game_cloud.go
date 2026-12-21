@@ -426,8 +426,8 @@ func (cfg gameCloudConfig) gameCloudPublication(ctx context.Context, tx *sql.Tx,
 	}
 	if a.realm == "production" && !a.job.Valid && a.review.Valid {
 		var ok bool
-		return tx.QueryRowContext(ctx, `SELECT true FROM public.developer_builds b JOIN public.developer_submissions s ON s.project=b.project AND s.sha512=b.sha512
- WHERE b.project=$1 AND b.version=$2 AND b.sha512=$3 AND s.id=$4 AND NOT s.listing_only AND s.status='published' AND `+feature+lock, a.game, a.version, a.private, a.review).Scan(&ok)
+		return tx.QueryRowContext(ctx, `SELECT true FROM public.developer_builds b JOIN public.developer_submissions s ON s.project=b.project AND s.sha512=b.release_digest
+ WHERE b.project=$1 AND b.version=$2 AND b.release_digest=$3 AND s.id=$4 AND NOT s.listing_only AND s.status='published' AND `+feature+lock, a.game, a.version, a.private, a.review).Scan(&ok)
 	}
 	if a.realm != "testers" || a.review.Valid || !a.job.Valid || a.public != a.private {
 		return errDenied

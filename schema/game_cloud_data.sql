@@ -77,7 +77,6 @@ CREATE TABLE arclet_game_cloud.game_leases (
  job bigint REFERENCES public.commands(id) ON DELETE CASCADE,
  valid_until timestamptz NOT NULL,
  FOREIGN KEY(environment,game) REFERENCES arclet_game_cloud.game_access,
- FOREIGN KEY(game,private_sha512) REFERENCES public.developer_builds(project,sha512) ON DELETE CASCADE,
  CHECK ((environment='production' AND review IS NOT NULL AND job IS NULL)
  OR (environment='testers' AND review IS NULL AND job IS NOT NULL AND sha512=private_sha512)
  OR (environment='development' AND review IS NULL AND job IS NULL AND sha512=private_sha512))

@@ -27,8 +27,8 @@ import {useEffect, useRef, useState} from 'react'
 import type {DragEvent, FormEvent, ReactNode} from 'react'
 import {Services,PolicyLabel} from './services'
 import {t} from './language'
-import {inReview,ProjectOverview,ReleaseChip,reviewState} from './developer-releases'
-import type {Build,State,Submission} from './developer-releases'
+import {groupReleases,inReview,ProjectOverview,ReleaseChip,releaseWorking,reviewState,targetName} from './developer-releases'
+import type {Build,Release,State,Submission,Upload} from './developer-releases'
 import './developer-releases.css'
 import './developer-listing.css'
 
@@ -37,12 +37,13 @@ const changeLabels = {
   title:t('Title','Назва'),description:t('Description','Опис'),genre:t('Category','Категорія'),
   cover:t('Cover','Обкладинка'),icon:t('Game icon','Іконка гри'),screenshots:t('Screenshots','Скріншоти')
 }
-type ProjectDetail = Project & Listing & {native_upload_bytes?:number;legacy_version?:number; listing_changes?:(keyof typeof changeLabels)[]; cover_removed?:boolean; icon_removed?:boolean; listing_review_allowed:boolean; listing_has_changes:boolean; listing_revision:number; builds:Build[]; submissions:Submission[]; testers:string[];test_group?:TestGroupState}
-type Review = (Build & {listing_only:false}|{listing_only:true;removed_assets?:('cover'|'icon')[]}) & Listing & {id:number; project:string; title:string; description:string; nick:string; status:'review'|'approved'; dispatch_at:string|null; workflow_run:number|null; workflow_failed:boolean}
+type ProjectDetail = Project & Listing & {source_upload_bytes?:number;uploads:Upload[];legacy_version?:number; listing_changes?:(keyof typeof changeLabels)[]; cover_removed?:boolean; icon_removed?:boolean; listing_review_allowed:boolean; listing_has_changes:boolean; listing_revision:number; builds:Build[]; submissions:Submission[]; testers:string[];test_group?:TestGroupState}
+type Review = ({version:number;sha512:string;builds:Build[];listing_only:false}|{listing_only:true;removed_assets?:('cover'|'icon')[]}) & Listing & {id:number; project:string; title:string; description:string; nick:string; status:'review'|'approved'; dispatch_at:string|null; workflow_run:number|null; workflow_failed:boolean}
 type Fields = Record<string, string | number>
 
 const projectURL = (game:string) => `/developer/games/${encodeURIComponent(game)}/`
 const buildURL = (game:string, hash='') => `/api/v1/developer/builds/${encodeURIComponent(game)}${hash?'/'+hash:''}`
+const releaseURL = (game:string, path='') => `/api/v1/developer/releases/${encodeURIComponent(game)}${path}`
 const assetURL = (game:string, key:string) => `/api/v1/developer/assets/${encodeURIComponent(game)}/${encodeURIComponent(key)}`
 const assetSlots = {
   cover:t('Cover','Обкладинка'),
@@ -147,12 +148,18 @@ export function DeveloperProjects({game,analytics,nick}:{game:string;nick:string
   const publicVersion=published?.versionCode
   const publishedVersion=publicVersion??recordedVersion
   const listingPublished=publishedVersion!==undefined||detail?.listing_review_allowed===true
-  const canSubmit=(build:Build)=>!!detail?.owned&&!reviewOpen&&!build.published&&build.version>Math.max(recordedVersion??0,publicVersion??0)
+  const canSubmit=(r:Release)=>!!detail?.owned&&!reviewOpen&&!!r.upload&&!!r.builds.length&&!releaseWorking(r)&&!r.builds.some(b=>b.published)&&r.version>Math.max(recordedVersion??0,publicVersion??0)
   const buildReviews=detail?.owned?detail.submissions.filter(s=>!s.listing_only):[]
   const overviewBuildReview=buildReviews.find(inReview)??buildReviews.find(s=>s.status==='changes'&&
-    detail?.builds.some(b=>b.sha512===s.sha512&&b.version>(publishedVersion??-1)&&
-      buildReviews.find(review=>review.sha512===b.sha512)?.id===s.id))
-  const overviewBuildVersion=detail?.builds.find(b=>b.sha512===overviewBuildReview?.sha512)?.version
+    detail?.builds.some(b=>b.release_digest===s.sha512&&b.version>(publishedVersion??-1)&&
+      buildReviews.find(review=>review.sha512===b.release_digest)?.id===s.id))
+  const overviewBuildVersion=detail?.builds.find(b=>b.release_digest===overviewBuildReview?.sha512)?.version
+  const building=!!detail?.uploads.some(u=>u.targets.some(x=>x.status==='queued'||x.status==='building'))
+  useEffect(()=>{
+    if(!building||busy)return
+    const timer=window.setTimeout(()=>setRevision(n=>n+1),10_000)
+    return ()=>window.clearTimeout(timer)
+  },[building,busy,revision])
   const storeURL=storeGamePath(game)
   const buildsURL=projectURL(game)+'?view=builds'
   const listingURL=projectURL(game)+'?view=listing'
@@ -248,7 +255,7 @@ export function DeveloperProjects({game,analytics,nick}:{game:string;nick:string
     :detail.listing_has_changes?{text:t('Saved changes','Збережені зміни'),tone:'wait'}
     :{text:t('No changes','Немає змін'),tone:'live'}
   const [progress,setProgress]=useState('')
-  const advertisedLimit=detail?.native_upload_bytes
+  const advertisedLimit=detail?.source_upload_bytes
   const buildStorageUnavailable=advertisedLimit===0
   const uploadLimit=typeof advertisedLimit==='number'&&Number.isSafeInteger(advertisedLimit)&&advertisedLimit>0?advertisedLimit:undefined
   const limitMiB=uploadLimit===undefined?undefined:new Intl.NumberFormat(undefined,{maximumFractionDigits:2}).format(uploadLimit/(1024*1024))
@@ -256,16 +263,16 @@ export function DeveloperProjects({game,analytics,nick}:{game:string;nick:string
   function upload(files:File[]){
     void perform(async()=>{
       const file=files[0]
-      if(files.length!==1||!file.size||!file.name.toLowerCase().endsWith('.arc'))
-        throw Error(t('Choose one .arc file.','Виберіть один файл .arc.'))
+      if(files.length!==1||!file.size||!file.name.toLowerCase().endsWith('.arcb'))
+        throw Error(t('Choose one .arcb source package.','Виберіть один пакет сорсів .arcb.'))
       if(uploadLimit!==undefined&&file.size>uploadLimit)
-        throw Error(t(`Choose one .arc file up to ${limitMiB} MiB.`,`Виберіть один файл .arc до ${limitMiB} МіБ.`))
+        throw Error(t(`Choose one .arcb package up to ${limitMiB} MiB.`,`Виберіть один пакет .arcb до ${limitMiB} МіБ.`))
       setProgress(file.name)
       try{
-        const response=await fetch(buildURL(game),{method:'POST',headers:{'Content-Type':'application/octet-stream'},body:file})
-        if(!response.ok)throw Error((await response.text()).trim()||t(`Could not upload this build (HTTP ${response.status}).`,`Не вдалося завантажити збірку (HTTP ${response.status}).`))
+        const response=await fetch(releaseURL(game),{method:'POST',headers:{'Content-Type':'application/vnd.arclet.source'},body:file})
+        if(!response.ok)throw Error((await response.text()).trim()||t(`Could not upload these sources (HTTP ${response.status}).`,`Не вдалося завантажити сорси (HTTP ${response.status}).`))
       }finally{setProgress('')}
-    },t('Build uploaded.','Збірку завантажено.'))
+    },t('Sources uploaded. Arclet is building the game.','Сорси завантажено. Arclet збирає гру.'))
   }
 
   function changeImages(action:()=>Promise<void>){
@@ -407,10 +414,12 @@ export function DeveloperProjects({game,analytics,nick}:{game:string;nick:string
       ))
       return <article className="dev-review" key={item.id}>
       <h3>{item.title_en||item.title} · {item.listing_only?t('Store listing','Сторінка в магазині'):version(item.version)}</h3>
-      <p>{item.project} · {item.nick}{item.listing_only?'':' · '+item.architectures}{isStoreGenre(item.genre)&&` · ${genreLabel(item.genre)}`}</p>
+      <p>{item.project} · {item.nick}{item.listing_only?'':' · '+item.builds.map(b=>targetName(b.target)).join(', ')}{isStoreGenre(item.genre)&&` · ${genreLabel(item.genre)}`}</p>
       {item.listing_only
         ?<p><a href={storeGamePath(item.project)}>{t('Compare with the published listing','Порівняти з опублікованою сторінкою')}</a></p>
-        :<><PolicyLabel flags={item.policy}/><BuildDetailsFacts compatibility={item.compatibility} inspection={item.package_inspection}/><TestBuild game={item.project} build={item}/></>}
+        :<><PolicyLabel flags={item.builds[0].policy}/>{item.builds.map(b=><section key={b.sha512}><h4>{targetName(b.target)}</h4>
+          <BuildDetailsFacts compatibility={b.compatibility} inspection={b.package_inspection}/></section>)}
+          <TestBuild game={item.project} digest={item.sha512} builds={item.builds}/></>}
       <p>{item.description_en||item.description}</p>
       {item.title_en&&item.title&&item.title!==item.title_en&&<p lang="uk">{item.title}</p>}
       {item.description_en&&item.description&&<p lang="uk">{item.description}</p>}
@@ -457,7 +466,7 @@ export function DeveloperProjects({game,analytics,nick}:{game:string;nick:string
     const entry=projects.find(p=>p.game===game)
     const tab=view==='services'&&(!entry||entry.owned)?'services':!entry||view==='analytics'?'analytics':entry.owned&&(view==='listing'||view==='access')?view:view==='builds'?'builds':'overview'
     const releaseTab=tab==='overview'||tab==='builds'||tab==='listing'||tab==='access'
-    const builds=detail?.owned?detail.builds:detail?.builds.filter(b=>b.test_shared)??[]
+    const builds=groupReleases(detail?.owned?detail.builds:detail?.builds.filter(b=>b.test_shared)??[],detail?.uploads)
     const tabs=[
       ['overview',t('Overview','Огляд')],
       ['builds',t('Builds','Збірки')],
@@ -587,10 +596,10 @@ export function DeveloperProjects({game,analytics,nick}:{game:string;nick:string
           {detail.owned&&<>
             <Dropzone build busy={busy||buildStorageUnavailable} onFiles={upload} className="release-upload"
               uploadAction={open=><BuildCLIUpload game={game} networkArg={networkArg} busy={busy||buildStorageUnavailable} onUpload={open}/>}
-              title={progress?t('Uploading…','Завантаження…'):t('Drop your .arc build here','Перетягніть збірку .arc сюди')}
-              hint={progress||(buildStorageUnavailable?t('Private build storage is unavailable','Приватне сховище збірок недоступне'):limitMiB===undefined?t('One .arc package built with the pinned SDK','Один пакет .arc, зібраний зафіксованою версією SDK'):
-                t(`One .arc package built with the pinned SDK, up to ${limitMiB} MiB`,`Один пакет .arc до ${limitMiB} МіБ, зібраний зафіксованою версією SDK`))}/>
-            <p className="release-info">{t('An upload stays private. Share it from Testers or submit it separately for Store review.','Завантажена збірка лишається приватною. Надішліть її у вкладці «Тестувальники» або окремо подайте на перевірку в магазин.')}</p>
+              title={progress?t('Uploading…','Завантаження…'):t('Drop your .arcb sources here','Перетягніть сорси .arcb сюди')}
+              hint={progress||(buildStorageUnavailable?t('Private build storage is unavailable','Приватне сховище збірок недоступне'):limitMiB===undefined?t('One .arcb package from Studio or arclet bundle','Один пакет .arcb зі Studio або команди arclet bundle'):
+                t(`One .arcb package up to ${limitMiB} MiB, from Studio or arclet bundle`,`Один пакет .arcb до ${limitMiB} МіБ зі Studio або команди arclet bundle`))}/>
+            <p className="release-info">{t('Arclet builds the game for every console. The sources and builds stay private. Share it from Testers or submit it separately for Store review.','Arclet збере гру для всіх консолей. Сорси та збірки лишаються приватними. Надішліть версію у вкладці «Тестувальники» або окремо подайте на перевірку в магазин.')}</p>
           </>}
         </section>
         <section className="release-card" id="service-test-builds">
@@ -600,50 +609,69 @@ export function DeveloperProjects({game,analytics,nick}:{game:string;nick:string
           </div>
           {!builds.length&&<p>{detail.owned?t('No uploaded builds yet.','Завантажених збірок ще немає.'):
             t('The project owner has not shared any test builds yet.','Власник проєкту ще не надіслав жодної тестової збірки.')}</p>}
-          {detail.owned&&detail.builds.some(canSubmit)&&(!isStoreGenre(savedGenre)||screenshotCount<2)&&
+          {detail.owned&&builds.some(canSubmit)&&(!isStoreGenre(savedGenre)||screenshotCount<2)&&
             <p className="release-info"><a href={listingURL}>{t('A category and two distinct screenshots are required to submit a build.','Щоб подати збірку, виберіть категорію та додайте два різні скріншоти.')}</a></p>}
           {!!builds.length&&<>
             <div className="release-build-row release-build-head" aria-hidden="true">
               <span>{t('Version','Версія')}</span><span>{t('Status','Стан')}</span>
               <span className="release-arch">{t('Build','Збірка')}</span><span>{t('Actions','Дії')}</span>
             </div>
-            {builds.map(build=>{
-              const submissions=buildReviews.filter(s=>s.sha512===build.sha512)
-              const published=build.published
-              const testAccess=testBuildAccess(build,testNow)
+            {builds.map(release=>{
+              const build:Build|undefined=release.builds[0]
+              const submissions=buildReviews.filter(s=>s.sha512===release.digest)
+              const published=release.builds.some(b=>b.published)
+              const testAccess=build&&testBuildAccess(build,testNow)
+              const failed=release.upload?.targets.filter(x=>x.status==='failed')??[]
+              const names=(release.upload?.targets.map(x=>x.target)??[]).map(targetName).join(', ')||build?.architectures
               const state:State=published
-                ?{text:build.version===publishedVersion?t('In Store','У магазині'):t('Previous release','Попередній реліз'),tone:'live'}
+                ?{text:release.version===publishedVersion?t('In Store','У магазині'):t('Previous release','Попередній реліз'),tone:'live'}
                 :submissions[0]?reviewState(submissions[0])
+                :releaseWorking(release)?{text:t('Building','Збирається'),tone:'wait'}
+                :failed.length?{text:t('Build failed','Помилка збірки'),tone:'wait'}
                 :testAccess==='expired'?{text:t('Test expired','Тест прострочено'),tone:'wait'}
-                :build.test_shared&&testAccess==='unavailable'?{text:t('Test signature unavailable','Тестовий підпис недоступний'),tone:'wait'}
-                :build.test_shared?{text:t('Shared with test group','Доступна тестовій групі'),tone:'live'}
+                :build?.test_shared&&testAccess==='unavailable'?{text:t('Test signature unavailable','Тестовий підпис недоступний'),tone:'wait'}
+                :build?.test_shared?{text:t('Shared with test group','Доступна тестовій групі'),tone:'live'}
                 :{text:t('Private build','Приватна збірка'),tone:'draft'}
-              const anchor='build-'+build.sha512
-              return <details className="release-build" key={build.sha512} id={anchor} open={location.hash==='#'+anchor||undefined}>
+              const anchor='build-'+release.digest
+              return <details className="release-build" key={release.digest} id={anchor} open={location.hash==='#'+anchor||failed.length>0||undefined}>
                 <summary className="release-build-row">
-                  <strong>v{version(build.version)}</strong><ReleaseChip state={state}/>
-                  <span className="release-arch">{build.architectures}</span>
+                  <strong>v{version(release.version)}</strong><ReleaseChip state={state}/>
+                  <span className="release-arch">{names}</span>
                   <span className="release-action">{t('Details','Деталі')}</span>
                 </summary>
                 <div className="release-build-details">
-                  <p className="release-build-meta"><span>{build.architectures}</span>
-                    <span>{Math.ceil(build.bytes/1024)} KiB</span><code title={build.sha512}>{build.sha512.slice(0,12)}</code>
-                    <PolicyLabel flags={build.policy}/>
-                  </p>
-                  <BuildDetailsFacts compatibility={build.compatibility} inspection={build.package_inspection}/>
-                  <TestBuildDeadline build={build} now={testNow}/>
+                  {release.upload&&<p className="release-build-meta"><span>SDK {release.upload.sdk}</span>
+                    <span>{t('Sources','Сорси')} {Math.ceil(release.upload.source_bytes/1024)} KiB</span><code title={release.digest}>{release.digest.slice(0,12)}</code></p>}
+                  {release.upload?.targets.filter(x=>x.status!=='built').map(x=><div key={x.target} className="release-target">
+                    <p className="release-build-meta"><strong>{targetName(x.target)}</strong><span>{x.status==='failed'?t('Build failed','Помилка збірки')
+                      :x.status==='building'?t('Building','Збирається'):t('Waiting to build','Чекає на збірку')}</span></p>
+                    {x.error&&<pre className="release-build-log">{x.error}</pre>}
+                  </div>)}
+                  {release.builds.map(b=><section key={b.sha512} className="release-target">
+                    <p className="release-build-meta"><strong>{targetName(b.target)||b.architectures}</strong>
+                      <span>{Math.ceil(b.bytes/1024)} KiB</span><code title={b.sha512}>{b.sha512.slice(0,12)}</code>
+                      <PolicyLabel flags={b.policy}/>
+                      {(detail.owned||testAccess==='active'||published)&&<a className="release-action" href={buildURL(game,b.sha512)}>{t('Download','Завантажити')}</a>}
+                    </p>
+                    <BuildDetailsFacts compatibility={b.compatibility} inspection={b.package_inspection}/>
+                  </section>)}
+                  {build&&<TestBuildDeadline build={build} now={testNow}/>}
                   <div className="release-actions">
                     {published&&<a className="release-action" href={storeURL}>{t('Open in Store','Відкрити в магазині')} →</a>}
-                    {(detail.owned||testAccess==='active'||published)&&<a className="release-action" href={buildURL(game,build.sha512)}>{t('Download','Завантажити')}</a>}
-                    {canSubmit(build)&&<button type="button" className="release-action primary" disabled={busy||screenshotCount<2||!isStoreGenre(savedGenre)}
-                      onClick={()=>void perform(async()=>{await project('submit',{game,code:build.sha512})},t('Build submitted for review.','Збірку подано на перевірку.'))}>{t('Submit for review','Подати на перевірку')}</button>}
+                    {detail.owned&&failed.length>0&&<button type="button" className="release-action" disabled={busy}
+                      onClick={()=>void perform(async()=>{
+                        const response=await fetch(releaseURL(game,'/'+version(release.version)+'/rebuild'),{method:'POST'})
+                        if(!response.ok)throw Error((await response.text()).trim())
+                      },t('Build started again.','Збірку запущено знову.'))}>{t('Build again','Зібрати ще раз')}</button>}
+                    {canSubmit(release)&&<button type="button" className="release-action primary" disabled={busy||screenshotCount<2||!isStoreGenre(savedGenre)}
+                      onClick={()=>void perform(async()=>{await project('submit',{game,code:release.digest})},t('Build submitted for review.','Збірку подано на перевірку.'))}>{t('Submit for review','Подати на перевірку')}</button>}
                   </div>
                   {!!submissions.length&&<ul className="release-reviews">{submissions.map(s=><li key={s.id}>
                     <strong>{t('Submission','Заявка')} #{s.id}</strong> · {reviewState(s).text}
                     {s.comment&&<p>{s.comment}</p>}
                     {s.status==='published'&&s.wasm_registered!=null&&<p>WASM: {s.wasm_registered?t('registered','зареєстровано'):t('registration pending','очікує реєстрації')}</p>}
                   </li>)}</ul>}
-                  {testAccess==='active'&&<TestBuild game={game} build={build} development={dev&&detail.owned}/>}
+                  {testAccess==='active'&&<TestBuild game={game} digest={release.digest} builds={release.builds} development={dev&&detail.owned}/>}
                 </div>
               </details>})}
           </>}
@@ -674,7 +702,8 @@ export function DeveloperProjects({game,analytics,nick}:{game:string;nick:string
 
 type Console={number:number;name?:string;owner:boolean;online:boolean;free:number;queue:{id:number;state:string;detail:string}[]}
 
-function TestBuild({game,build,development=false}:{game:string;build:Build;development?:boolean}){
+function TestBuild({game,digest,builds,development=false}:{game:string;digest:string;builds:Build[];development?:boolean}){
+  const bytes=Math.max(...builds.map(b=>b.bytes)), policy=builds[0].policy
   const [devices,setDevices]=useState<Console[]>()
   const [message,setMessage]=useState('')
   const [busy,wait]=useState(false)
@@ -693,7 +722,7 @@ function TestBuild({game,build,development=false}:{game:string;build:Build;devel
   async function send(number?:number){
     wait(true)
     try{
-      const result=await project(number?'testConsole':'activateTest',{game,code:build.sha512,console:number||0})
+      const result=await project(number?'testConsole':'activateTest',{game,code:number?digest:builds[0].sha512,console:number||0})
       setJob(result.next)
       setMessage(number?t('Queued for 30 minutes. Confirm on the console.','У черзі на 30 хв. Підтвердьте на консолі.'):t('Version registered in Development.','Версію зареєстровано в Development.'))
     }catch(e){setMessage(String(e))}
@@ -705,10 +734,10 @@ function TestBuild({game,build,development=false}:{game:string;build:Build;devel
     <p>{t('Download and run in offline Studio','Завантажте й запустіть у Studio офлайн')}</p>
     <code>./arclet run {game}.arc --test-build</code>
     <p>{t('Run once on your own console. Only run trusted native code. A test can access device memory.','Одноразовий запуск на власній консолі. Запускайте лише довірений нативний код, він має доступ до пам’яті пристрою.')}</p>
-    {build.bytes>2097152?<p>{t('Console tests support up to 2 MiB.','Для консолі доступні збірки до 2 МіБ.')}</p>:devices?.map(d=>
+    {bytes>2097152?<p>{t('Console tests support up to 2 MiB.','Для консолі доступні збірки до 2 МіБ.')}</p>:devices?.map(d=>
       <button key={d.number} disabled={busy} onClick={()=>send(d.number)}>{t('Send to','Надіслати на')} {consoleLabel(d)} · {d.online?t('Online','У мережі'):t('Offline','Офлайн')}</button>)}
     {devices?.length===0&&<a href="/id/">{t('Link a console you own','Прив’язати власну консоль')}</a>}
-    {development&&!!build.policy&&build.bytes<=2097152&&<button disabled={busy} onClick={()=>send()}>{t('Register version in Development','Зареєструвати версію в Development')}</button>}
+    {development&&!!policy&&bytes<=2097152&&<button disabled={busy} onClick={()=>send()}>{t('Register version in Development','Зареєструвати версію в Development')}</button>}
     <button className="dev-secondary" disabled={busy} onClick={load}>{t('Refresh','Оновити')}</button>
     <p role="status">{message||status&&[status.state,status.detail].join(' ')}</p>
   </details>

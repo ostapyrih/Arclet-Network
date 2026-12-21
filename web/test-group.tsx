@@ -1,7 +1,7 @@
 import {useRef,useState} from 'react'
 import {AsyncState} from './async-state'
 import {Dropdown} from './dropdown'
-import {ReleaseChip,type Build} from './developer-releases'
+import {groupReleases,ReleaseChip,type Build} from './developer-releases'
 import {formatGameVersion} from './game-version'
 import {language,t} from './language'
 import {ModalFrame} from './modal-frame'
@@ -18,7 +18,7 @@ const nickPattern=/^[a-zA-Z0-9_]{3,20}$/
 const version=(b:Build)=>'v'+formatGameVersion(b.version)
 const errorText=(e:unknown)=>e instanceof Error?e.message:t('Request failed.','Запит не вдався.')
 
-export function TestGroup({game,group,members,builds,now,refresh}:{game:string;group?:TestGroupState;members:string[];builds:Build[];now:number;refresh:()=>void}){
+export function TestGroup({game,group,members,builds:targets,now,refresh}:{game:string;group?:TestGroupState;members:string[];builds:Build[];now:number;refresh:()=>void}){
  const [nick,setNick]=useState('')
  const [dialog,setDialog]=useState<Dialog>()
  const [selected,setSelected]=useState('')
@@ -31,10 +31,12 @@ export function TestGroup({game,group,members,builds,now,refresh}:{game:string;g
  const opener=useRef<HTMLElement|null>(null)
  const urlField=useRef<HTMLInputElement>(null)
  const full=!!group&&group.members>=group.limit
+ // Members get the whole release: show one row per version, not per console.
+ const builds=groupReleases(targets).map(r=>r.builds[0])
  const shared=builds.filter(b=>b.test_shared&&testBuildAccess(b,now)==='active')
  const inactive=builds.filter(b=>b.test_shared&&!b.published&&testBuildAccess(b,now)!=='active')
  const eligible=builds.filter(b=>!b.test_shared&&testBuildAccess(b,now)==='active')
- const selectedBuild=eligible.find(b=>b.sha512===selected)
+ const selectedBuild=eligible.find(b=>b.release_digest===selected)
  const actionArgs=useRef(false)
  function open(next:Dialog,trigger:HTMLElement){
   opener.current=trigger
@@ -63,7 +65,7 @@ export function TestGroup({game,group,members,builds,now,refresh}:{game:string;g
  function confirm(){
   if(!dialog)return
   if(dialog.kind==='share'&&selectedBuild){
-   void mutate('publishTestBuild',{code:selectedBuild.sha512},()=>{
+   void mutate('publishTestBuild',{code:selectedBuild.release_digest},()=>{
     setDialog(undefined);setNotice(t('Build shared with the test group.','Збірку надіслано в тестову групу.'))
    })
   }else if(dialog.kind==='member'){
@@ -105,7 +107,7 @@ export function TestGroup({game,group,members,builds,now,refresh}:{game:string;g
       </div>:<p>{t('No active private build shared.','Немає активних приватних збірок для групи.')}</p>}
      </div>
      <button type="button" className={actionClass+' primary'} disabled={pending||!eligible.length} onClick={e=>{
-      setSelected(eligible[0].sha512);open({kind:'share'},e.currentTarget)
+      setSelected(eligible[0].release_digest);open({kind:'share'},e.currentTarget)
      }}>{send}</button>
     </div>
     <p>{t('Uploaded builds are hidden from testers until you share them. Sharing does not publish to the Store.','Завантажені збірки приховані від тестувальників, доки ви не надішлете їх групі. У магазині вони не з’являться.')}</p>
@@ -183,7 +185,7 @@ export function TestGroup({game,group,members,builds,now,refresh}:{game:string;g
     {dialog.kind==='share'&&<div className="test-group-dialog-field">
      <span>{buildLabel}</span>
      <Dropdown label={buildLabel} value={selected} onChange={setSelected} disabled={pending}
-      options={eligible.map(b=>({value:b.sha512,label:version(b)+' · '+t('Not shared','Ще не надіслано')}))}/>
+      options={eligible.map(b=>({value:b.release_digest,label:version(b)+' · '+t('Not shared','Ще не надіслано')}))}/>
      {selectedBuild?<TestBuildDeadline build={selectedBuild} now={now}/>:
       <p role="status">{t('This build can no longer be shared. Select another newly signed build.','Цю збірку вже не можна надіслати. Виберіть іншу підписану збірку.')}</p>}
     </div>}

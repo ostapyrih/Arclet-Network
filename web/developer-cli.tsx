@@ -98,15 +98,15 @@ export function BuildCLIUpload({game,networkArg,busy,onUpload}:{game:string;netw
   const [copy,setCopy]=useState<'ready'|'copied'|'failed'>('ready')
   const id=useId()
   const network=networkArg?' --network '+JSON.stringify(location.origin):''
-  const command=`arclet login${network}\narclet upload build/${game}.arc${network}`
+  const command=`arclet login${network}\narclet upload .${network}`
   return <>
     <div className="cli-build-actions">
-      <button type="button" className="release-action primary" disabled={busy} onClick={onUpload}>{t('↑ Upload build','↑ Завантажити збірку')}</button>
+      <button type="button" className="release-action primary" disabled={busy} onClick={onUpload}>{t('↑ Upload sources','↑ Завантажити сорси')}</button>
       <button type="button" className="release-action" aria-controls={id} aria-expanded={open} onClick={()=>setOpen(!open)}><span aria-hidden="true">&gt;_ </span>{t('Upload via CLI','Завантажити через CLI')}</button>
     </div>
     <div className="cli-build-disclosure" id={id} hidden={!open}>
       <strong>{t('Upload from your terminal','Завантажте збірку з термінала')}</strong>
-      <p>{t('From your project directory, sign in and approve the code in the browser. Then upload the built package. Adjust the example path if your file is elsewhere.','У теці проєкту увійдіть і підтвердьте код у браузері. Потім завантажте готовий пакет. Якщо файл збережено в іншій теці, змініть шлях у прикладі.')}</p>
+      <p>{t('From your project directory, sign in and approve the code in the browser. Then upload: Arclet builds the game for every console.','У теці проєкту увійдіть і підтвердьте код у браузері. Потім завантажте сорси: Arclet збере гру для всіх консолей.')}</p>
       <pre><code>{command}</code></pre>
       <div className="cli-build-actions">
         <a href={cliShipURL}>{t('CLI upload guide','Як завантажити збірку через CLI')} <span aria-hidden="true">↗</span></a>

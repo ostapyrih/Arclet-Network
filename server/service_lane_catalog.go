@@ -13,9 +13,9 @@ FROM (
   ($3='production' AND EXISTS(SELECT FROM service_store_packages a
    WHERE (a.game,a.environment,a.version,a.build_sha512)=(s.game,s.environment,s.version,s.build_sha512)))
   OR ($3='development' AND EXISTS(SELECT FROM developer_builds b
-   WHERE (b.project,b.version,b.sha512)=(s.game,s.version,s.build_sha512)))
+   WHERE (b.project,b.version,b.release_digest)=(s.game,s.version,s.build_sha512)))
   OR ($3='testers' AND EXISTS(SELECT FROM developer_builds b
-   WHERE (b.project,b.version,b.sha512)=(s.game,s.version,s.build_sha512) AND (` + testPermitLive + `)
+   WHERE (b.project,b.version,b.release_digest)=(s.game,s.version,s.build_sha512) AND (` + testPermitLive + `)
     AND (b.test_shared OR EXISTS(SELECT FROM commands c
      WHERE c.game=b.project AND c.build_hash=b.sha512 AND c.operation='test'
       AND c.state IN ('queued','running') AND c.expires>statement_timestamp()))))

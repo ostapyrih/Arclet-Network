@@ -58,12 +58,12 @@ type catalogGame struct {
 
 func extract(g catalogGame, b []byte) ([]byte, int, error) {
 	sum := sha512.Sum512(b)
-	if len(b) < 100 || int64(len(b)) != g.Size || hex.EncodeToString(sum[:]) != g.SHA512 || string(b[:4]) != "ACL0" || le.Uint16(b[4:]) != 0 {
+	if len(b) < 100 || int64(len(b)) != g.Size || hex.EncodeToString(sum[:]) != g.SHA512 || string(b[:4]) != "ACL0" || le.Uint16(b[4:]) != abiPackageFormat {
 		return nil, 0, invalidModule
 	}
 	off := int(le.Uint32(b[8:]))
 	table, count := int(le.Uint32(b[16:])), int(le.Uint32(b[20:]))
-	if off < 24 || off+76 > len(b) || string(b[off:off+4]) != "ARCM" || string(bytes.TrimRight(b[off+48:off+76], "\x00")) != g.ID || count > 8 || table < off+76 || table+count*32 > len(b) {
+	if off < 24 || off+abiManifestBytes > len(b) || string(b[off:off+4]) != "ARCM" || string(bytes.TrimRight(b[off+abiIDAt:off+abiIDAt+28], "\x00")) != g.ID || count > 8 || table < off+abiManifestBytes || table+count*32 > len(b) {
 		return nil, 0, invalidModule
 	}
 	v := int(le.Uint32(b[off+8:]))

@@ -101,7 +101,7 @@ func inspectedPackageFixture(layout byte, wasm []byte, permits, policy uint32, a
 func TestServerPackageInspection(t *testing.T) {
 	wasm := serviceWASMFixture(true, false)
 	policy := uint32(0x53010807)
-	pkg, err := inspectNewBuildUpload("test-game", inspectedPackageFixture(3, wasm, packagePermitNet, policy, func(b []byte) {
+	pkg, err := inspectBuiltPackageForTest("test-game", inspectedPackageFixture(3, wasm, packagePermitNet, policy, func(b []byte) {
 		copy(b[fxHosts:], "example.test,assets.example.test")
 	}))
 	if err != nil {
@@ -133,7 +133,7 @@ func TestServerPackageInspection(t *testing.T) {
 			func(b []byte) { copy(b[fxHosts:], "https://example.test") })},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			_, err := inspectNewBuildUpload("test-game", c.blob)
+			_, err := inspectBuiltPackageForTest("test-game", c.blob)
 			if err == nil || !strings.Contains(err.Error(), c.want) {
 				t.Fatalf("got %v, want %q", err, c.want)
 			}
@@ -159,7 +159,7 @@ func TestRealSDKPackageInspections(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			p, err := inspectNewBuildUpload(id, b)
+			p, err := inspectBuiltPackageForTest(id, b)
 			if err != nil || p.inspection == nil || len(p.inspection.Targets) == 0 {
 				t.Fatal(err)
 			}

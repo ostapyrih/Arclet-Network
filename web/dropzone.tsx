@@ -25,7 +25,7 @@ export function Dropzone({title,hint,busy,build,accept,actionLabel,className,mul
     if(!busy&&files?.length)onFiles(Array.from(files))
   }
   return <>
-    <input hidden ref={picker} type="file" accept={accept??(build?'.arc':'image/png,image/jpeg')}
+    <input hidden ref={picker} type="file" accept={accept??(build?'.arcb':'image/png,image/jpeg')}
       multiple={multiple} disabled={busy} onChange={event=>{
         receive(event.currentTarget.files)
         event.currentTarget.value=''

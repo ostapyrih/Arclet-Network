@@ -47,12 +47,15 @@ func verifyServiceLaunchProvenance(t *testing.T, db *sql.DB) {
 	exec("INSERT INTO developer_projects(game,owner_id,title) VALUES($1,1,'Canary')", game)
 	private, e := compileUploadServiceBuilds(game, localHash, p, blob)
 	must(e)
-	insert := []any{game, localHash, p.version, len(blob), p.arches, p.policy, "{}", "{}", permit, begin, end}
-	if e := recordDeveloperBuild(ctx, db, 2, insert, nil, private...); !errors.Is(e, sql.ErrNoRows) {
-		t.Fatalf("non-owner could register private upload: %v", e)
-	}
+	exec(`INSERT INTO developer_builds(project,sha512,version,bytes,architectures,policy,compatibility,package_inspection,test_permit,test_signed_at,test_expires_at)
+ VALUES($1,$2,$3,$4,$5,$6,'{}','{}',$7,$8,$9)`, game, localHash, p.version, len(blob), p.arches, p.policy, permit, begin, end)
 	for i := 0; i < 2; i++ {
-		must(recordDeveloperBuild(ctx, db, 1, insert, nil, private...))
+		tx, e := db.BeginTx(ctx, nil)
+		must(e)
+		for _, build := range private {
+			must(recordServiceBuild(ctx, tx, build))
+		}
+		must(tx.Commit())
 	}
 	var privateCount int
 	must(db.QueryRow("SELECT count(*) FROM service_builds WHERE game=$1 AND build_sha512=$2", game, localHash).Scan(&privateCount))

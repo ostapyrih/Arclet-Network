@@ -58,7 +58,7 @@ func TestStudioDevelopment(t *testing.T) {
 		blob, err = os.ReadFile(file)
 		must(err)
 	}
-	pkg, err := inspectNewBuildUpload(game, blob)
+	pkg, err := inspectBuiltPackageForTest(game, blob)
 	must(err)
 	comp, err := json.Marshal(pkg.compatibility)
 	must(err)

@@ -4,12 +4,29 @@ import {formatGameVersion as version} from './game-version'
 import {t} from './language'
 
 export type Build = {
-  policy:number; sha512:string; version:number; bytes:number; architectures:string; published:boolean; test_shared?:boolean; test_expires_at?:string|null; test_expired?:boolean; compatibility?:BuildCompatibility|null; package_inspection?:PackageInspection|null
+  policy:number; sha512:string; release_digest:string; target?:string|null; version:number; bytes:number; architectures:string; published:boolean; test_shared?:boolean; test_expires_at?:string|null; test_expired?:boolean; compatibility?:BuildCompatibility|null; package_inspection?:PackageInspection|null
 }
 export type Submission = {
   id:number; sha512:string|null; listing_only:boolean; status:'review'|'changes'|'approved'|'published';
   comment:string; dispatch_at:string|null; wasm_registered:boolean|null; workflow_run:number|null; workflow_failed:boolean
 }
+export type Upload = {
+  version:number; source_digest:string; source_bytes:number; sdk:string;
+  targets:{target:string; status:'queued'|'building'|'built'|'failed'; error:string; compiler:string; sha512:string|null}[]
+}
+// One release is one upload: the same sources built for each console.
+export type Release = {digest:string; version:number; builds:Build[]; upload?:Upload}
+export function groupReleases(builds:Build[],uploads:Upload[]=[]):Release[]{
+  const releases=new Map<string,Release>(uploads.map(u=>[u.source_digest,{digest:u.source_digest,version:u.version,builds:[],upload:u}]))
+  for(const build of builds){
+    const known=releases.get(build.release_digest)
+    if(known)known.builds.push(build)
+    else releases.set(build.release_digest,{digest:build.release_digest,version:build.version,builds:[build]})
+  }
+  return [...releases.values()].sort((a,b)=>b.version-a.version)
+}
+export const targetName=(target?:string|null)=>target==='esp32'?'ESP32':target==='esp32s3'?'ESP32-S3':target??''
+export const releaseWorking=(r:Release)=>!!r.upload?.targets.some(x=>x.status==='queued'||x.status==='building')
 export type State = {text:string; tone:'live'|'wait'|'draft'}
 
 export const inReview = (s:Submission) => s.status==='review'||s.status==='approved'&&(!s.listing_only||!!s.dispatch_at)

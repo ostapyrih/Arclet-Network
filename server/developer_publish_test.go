@@ -38,6 +38,8 @@ func TestPrivateGitHubBuildsAfterArchiveReaderRetired(t *testing.T) {
 	}
 	_, dsn := isolatedLoopbackDSN(t)
 	t.Setenv("ARCLET_LISTING_TEST_DSN", dsn)
-	t.Run("owner_upload_and_reviewer_approval", TestDeveloperBuildUploadCompatibility)
+	t.Run("owner_upload_and_reviewer_approval", TestSourceReleaseFlow)
 	t.Run("listing_review_and_dispatch_generation", TestDeveloperListingReview)
+	t.Run("achievement_publication", TestAchievementReleasePublisherHTTP)
+	t.Run("tester_groups", TestTesterGroupsHTTP)
 }

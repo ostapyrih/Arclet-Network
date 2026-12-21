@@ -72,7 +72,7 @@ func TestConsolePlacementHTTP(t *testing.T) {
 		exec("INSERT INTO sessions(digest,account_id,device,slot,expires) VALUES($1,$2,$3,$4,now()+interval '1 hour')", digest(u.token), u.id, d, u.slot)
 	}
 	mux := http.NewServeMux()
-	mux.Handle("POST /api/v1/id/{op}", identityWithCatalog(db, nil, dispatchStore, activeNativeBuildStorage(), placementFixtureAdmission))
+	mux.Handle("POST /api/v1/id/{op}", identityWithCatalog(db, nil, dispatchStore, privateBuildStore(), placementFixtureAdmission))
 	type obj = map[string]any
 	call := func(op, content, cookie string, body []byte, expected int) []byte {
 		t.Helper()

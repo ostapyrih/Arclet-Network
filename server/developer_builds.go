@@ -3,7 +3,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"crypto/sha512"
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
@@ -13,7 +12,6 @@ import (
 	"net/http"
 	"os"
 	"regexp"
-	"strconv"
 	"strings"
 	"time"
 )
@@ -25,23 +23,8 @@ const githubFileLimit = 100 << 20
 // values. This is a format bound, not a product or provider byte quota.
 const arcPackageMaxBytes int64 = 1<<32 - 1
 
-// Only this capability describes today's upload backend to a caller. File
-// locations remain provider-specific rather than being part of the HTTP API.
-type nativeBuildStorage interface {
-	nativeUploadMaxBytes() int64
-	buildStorageReady() bool
-	putNativeBuild(context.Context, string, string, []byte) error
-	fetchNativeBuild(context.Context, string, string, int64) ([]byte, error)
-}
-
-func effectiveNativeUploadLimit(store nativeBuildStorage) int64 {
-	if store == nil || !store.buildStorageReady() {
-		return 0
-	}
-	return max(0, min(store.nativeUploadMaxBytes(), arcPackageMaxBytes, int64(^uint(0)>>1)))
-}
-
-func activeNativeBuildStorage() nativeBuildStorage { return privateBuildStore() }
+var errBuildObjectMissing = errors.New("private build object not found")
+var errBuildBytes = errors.New("private build bytes differ from their digest")
 
 var githubRepo = regexp.MustCompile(`^[a-zA-Z0-9-]+/[a-zA-Z0-9_.-]+$`)
 
@@ -71,6 +54,9 @@ func (g githubBuilds) fetch(ctx context.Context, path string, limit int64) ([]by
 		return nil, err
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode == http.StatusNotFound {
+		return nil, errBuildObjectMissing
+	}
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("GitHub build download: %d", resp.StatusCode)
 	}
@@ -171,18 +157,15 @@ func developerAccount(w http.ResponseWriter, r *http.Request, db *sql.DB) (int64
 	return uid, true
 }
 
-func inspectNewBuildUpload(game string, blob []byte) (developerPackage, error) {
-	return inspectNewBuildUploadContext(context.Background(), game, blob)
-}
-
-func inspectNewBuildUploadContext(ctx context.Context, game string, blob []byte) (developerPackage, error) {
+// inspectBuiltPackage applies the full admission policy to one exact binary.
+func inspectBuiltPackage(ctx context.Context, game string, blob []byte) (developerPackage, error) {
 	pkg, err := inspectDeveloperPackage(game, blob)
 	if err != nil {
 		var compatibilityErr buildCompatibilityError
 		if errors.As(err, &compatibilityErr) {
 			return pkg, err
 		}
-		return pkg, errors.New("Invalid game package or Game ID does not match.")
+		return pkg, buildCompatibilityError("Invalid game package or Game ID does not match.")
 	}
 	if pkg.compatibility == nil {
 		return pkg, missingCompatibility
@@ -191,192 +174,23 @@ func inspectNewBuildUploadContext(ctx context.Context, game string, blob []byte)
 		return pkg, currentGameSDKRequired
 	}
 	if pkg.version == 0 {
-		return pkg, errors.New("Missing game version. Set a nonzero version in game.json, rebuild and upload again.")
+		return pkg, buildCompatibilityError("Missing game version.")
 	}
 	pkg.inspection, err = inspectUploadedPackage(ctx, blob, pkg)
 	return pkg, err
 }
 
-func (g githubBuilds) nativeUploadMaxBytes() int64 { return githubFileLimit }
-func (g githubBuilds) buildStorageReady() bool     { return g.client != nil }
-func (g githubBuilds) putNativeBuild(ctx context.Context, game, hash string, blob []byte) error {
-	return g.put(ctx, "/contents/builds/"+game+"/"+hash+".arc", blob)
-}
-func (g githubBuilds) fetchNativeBuild(ctx context.Context, game, hash string, n int64) ([]byte, error) {
-	if n <= 0 || n > githubFileLimit {
-		return nil, &http.MaxBytesError{Limit: githubFileLimit}
+func (g githubBuilds) buildStorageReady() bool { return g.client != nil }
+
+// fetchBuild returns only bytes with the recorded size and digest.
+func (g githubBuilds) fetchBuild(ctx context.Context, game, hash string, size int64) ([]byte, error) {
+	if size <= 0 || size > githubFileLimit {
+		return nil, errBuildBytes
 	}
-	return g.fetch(ctx, "/contents/builds/"+game+"/"+hash+".arc", n)
-}
-
-func developerBuildsWithStore(db *sql.DB, slots chan struct{}, store nativeBuildStorage) http.Handler {
-	limit := effectiveNativeUploadLimit(store)
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var uid int64
-		if r.Method == http.MethodPost && r.Header.Get("Authorization") != "" {
-			w.Header().Set("Cache-Control", "no-store")
-			token := cliBearer(r)
-			if token == "" || r.Header.Get("Sec-Fetch-Site") == "cross-site" {
-				http.Error(w, "invalid CLI authorization", http.StatusUnauthorized)
-				return
-			}
-			err := db.QueryRowContext(r.Context(), `SELECT account_id FROM developer_cli_tokens
-			 WHERE digest=$1 AND expires>now()`, digest(token)).Scan(&uid)
-			if err == sql.ErrNoRows {
-				http.Error(w, "CLI session expired or revoked; run arclet login", http.StatusUnauthorized)
-				return
-			}
-			if err != nil {
-				http.Error(w, "unavailable", http.StatusServiceUnavailable)
-				return
-			}
-		} else {
-			var ok bool
-			uid, ok = developerAccount(w, r, db)
-			if !ok {
-				return
-			}
-		}
-		game, hash := r.PathValue("game"), r.PathValue("hash")
-		if !projectID.MatchString(game) || hash != "" && !buildHash.MatchString(hash) {
-			http.NotFound(w, r)
-			return
-		}
-		upload := r.Method == http.MethodPost
-		achievementUpload := r.Header.Get("Content-Type") == awardBuildContent
-		if upload && !achievementUpload && r.Header.Get("Content-Type") != "application/octet-stream" {
-			http.Error(w, "expected an .arc package", http.StatusUnsupportedMediaType)
-			return
-		}
-		ctx := r.Context()
-		var allowed bool
-		var err error
-		if upload {
-			err = db.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM developer_projects WHERE game=$1 AND owner_id=$2)`,
-				game, uid).Scan(&allowed)
-		} else {
-			err = db.QueryRowContext(ctx, `SELECT `+testAccess, game, uid, hash).Scan(&allowed)
-		}
-		if err != nil {
-			http.Error(w, "unavailable", http.StatusServiceUnavailable)
-			return
-		}
-		if !allowed {
-			http.NotFound(w, r)
-			return
-		}
-		var size int64
-		if !upload {
-			err = db.QueryRowContext(ctx, `SELECT bytes FROM developer_builds WHERE project=$1 AND sha512=$2`, game, hash).Scan(&size)
-			if err != nil {
-				http.Error(w, "unavailable", http.StatusServiceUnavailable)
-				return
-			}
-		}
-		if !store.buildStorageReady() || upload && limit <= 0 {
-			http.Error(w, "private build storage is not configured", http.StatusServiceUnavailable)
-			return
-		}
-		if upload {
-			w.Header().Set("X-Arclet-Native-Upload-Bytes", strconv.FormatInt(limit, 10))
-		}
-		select {
-		case slots <- struct{}{}:
-			defer func() { <-slots }()
-		default:
-			http.Error(w, "build storage busy; retry shortly", http.StatusTooManyRequests)
-			return
-		}
-
-		if !upload {
-			// Use the original bounded package length for existing downloads,
-			// not a new provider's current write capability.
-			if size <= 0 || size > arcPackageMaxBytes || size > int64(^uint(0)>>1) {
-				http.Error(w, "build unavailable", http.StatusBadGateway)
-				return
-			}
-			blob, err := store.fetchNativeBuild(ctx, game, hash, size)
-			if err != nil || int64(len(blob)) != size || fmt.Sprintf("%x", sha512.Sum512(blob)) != hash {
-				http.Error(w, "build unavailable", http.StatusBadGateway)
-				return
-			}
-			w.Header().Set("Content-Type", "application/octet-stream")
-			w.Header().Set("Content-Disposition", `attachment; filename="`+game+`.arc"`)
-			w.Write(blob)
-			return
-		}
-		var blob, sidecar []byte
-		if achievementUpload {
-			sidecar, blob, err = readAchievementBuild(r.Body, r.ContentLength, limit)
-		} else {
-			blob, err = readBuild(r.Body, r.ContentLength, limit)
-		}
-		var tooLarge *http.MaxBytesError
-		if errors.As(err, &tooLarge) {
-			http.Error(w, fmt.Sprintf("Native .arc uploads accept packages up to %.6g MiB (%d bytes)", float64(limit)/(1<<20), limit), http.StatusRequestEntityTooLarge)
-			return
-		}
-		if err != nil {
-			http.Error(w, "Could not read the uploaded package", http.StatusBadRequest)
-			return
-		}
-		pkg, err := inspectNewBuildUploadContext(ctx, game, blob)
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusUnprocessableEntity)
-			return
-		}
-		size = int64(len(blob))
-
-		compatibility, err := json.Marshal(pkg.compatibility)
-		if err != nil {
-			http.Error(w, "could not encode build compatibility", http.StatusInternalServerError)
-			return
-		}
-		inspection, err := json.Marshal(pkg.inspection)
-		if err != nil {
-			http.Error(w, "could not encode package inspection", http.StatusInternalServerError)
-			return
-		}
-		hash = fmt.Sprintf("%x", sha512.Sum512(blob))
-		private, err := compileUploadServiceBuilds(game, hash, pkg, blob)
-		if err != nil {
-			http.Error(w, "Invalid multiplayer server module in build", http.StatusUnprocessableEntity)
-			return
-		}
-		var declarations []byte
-		if achievementUpload {
-			declarations, err = validateReleaseDeclaration(sidecar, game, hash, pkg.version)
-			if err != nil {
-				http.Error(w, err.Error(), http.StatusUnprocessableEntity)
-				return
-			}
-		}
-		update := []any{game, hash, pkg.version, size, pkg.arches, pkg.policy, string(compatibility), string(inspection), nil, nil, nil}
-		testSeed, seedErr := testSigningSeed()
-		if seedErr != nil {
-			http.Error(w, "test signing unavailable", http.StatusServiceUnavailable)
-			return
-		}
-		if err := store.putNativeBuild(ctx, game, hash, blob); err != nil {
-			http.Error(w, "Could not store the private build; retry shortly", http.StatusBadGateway)
-			return
-		}
-		permit, signedAt, expiresAt, signErr := issueTestPermit(testSeed, game, hash, time.Now())
-		if signErr != nil {
-			http.Error(w, "test signing unavailable", http.StatusServiceUnavailable)
-			return
-		}
-		update[8], update[9], update[10] = permit, signedAt, expiresAt
-		err = recordDeveloperBuild(ctx, db, uid, update, declarations, private...)
-		if errors.Is(err, errAchievementConflict) {
-			http.Error(w, err.Error(), http.StatusConflict)
-			return
-		}
-		if err != nil {
-			http.Error(w, "could not record build; retry shortly", http.StatusServiceUnavailable)
-			return
-		}
-		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(map[string]any{"sha512": hash, "version": pkg.version, "architectures": pkg.arches, "compatibility": pkg.compatibility, "package_inspection": pkg.inspection})
-	})
+	blob, err := g.fetch(ctx, "/contents/builds/"+game+"/"+hash+".arc", size)
+	var tooLarge *http.MaxBytesError
+	if err == nil && (int64(len(blob)) != size || hashHex(blob) != hash) || errors.As(err, &tooLarge) {
+		return nil, errBuildBytes
+	}
+	return blob, err
 }
