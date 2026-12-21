@@ -44,7 +44,7 @@ func TestMatchProof(t *testing.T) {
 	copy(b, fingerprint[:8])
 	b[8] = 1
 	b[12] = 1
-	p := packet{&net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 12345}, b}
+	p := packet{now, &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 12345}, b}
 	h.handle(r, p, now)
 	if s.addr != nil {
 		t.Fatal("invalid tag")

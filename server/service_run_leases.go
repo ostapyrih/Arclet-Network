@@ -98,6 +98,10 @@ func (h *hub) roomSeatActive(r *match, s *seat, now time.Time) bool {
 // lanes must not enter the Store's legacy counters.
 func (h *hub) recordRoomUsage(r *match, players int, cost consumption) {
 	if r.serviceBuild.Environment != "" && r.instance != nil {
+		if h.sampling(r) {
+			r.profileIn += int64(cost.in)
+			r.profileOut += int64(cost.out)
+		}
 		h.runtimeUsage.record(r.serviceBuild, players, cost)
 		return
 	}

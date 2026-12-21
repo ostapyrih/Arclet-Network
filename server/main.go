@@ -161,6 +161,7 @@ func main() {
 		handler.Handle("PUT "+productionDatabaseCanaryPath, canary)
 	}
 	if exactServiceLanesOnPrimary() {
+		handler.HandleFunc("POST /api/v1/developer/runtime/{game}/profile", matches.runtimeProfile)
 		handler.Handle("POST "+gameServicesPath,
 			gameServicesHTTP(db, serviceTestSigner(), matches.gameServicesDispatch(os.Getenv("MATCH_HOST"), 8788,
 				matches.scopedQueueRequest, matches.scopedInstanceRequest)))

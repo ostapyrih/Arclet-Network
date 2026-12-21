@@ -198,6 +198,7 @@ func watchStore(db *sql.DB) {
 }
 
 type vm struct {
+	lastCPU    time.Duration
 	measure    func(time.Duration)
 	persistent bool
 	target     int
@@ -274,6 +275,12 @@ func newVM(code []byte) (*vm, error) {
 // Keep a wall-clock watchdog for non-returning code. A slow call never
 // publishes a result, even if it returns before the watchdog fires.
 func execute(parent context.Context, fn api.Function, args ...uint64) ([]uint64, time.Duration, error) {
+	return executeMeasured(parent, nil, fn, args...)
+}
+
+// Budget enforcement may use elapsed time when thread accounting is unavailable.
+// Only publish CPU when both readings succeeded on the same thread.
+func executeMeasured(parent context.Context, cpu *time.Duration, fn api.Function, args ...uint64) ([]uint64, time.Duration, error) {
 	ctx, cancel := context.WithTimeout(parent, 100*time.Millisecond)
 	defer cancel()
 	runtime.LockOSThread()
@@ -285,6 +292,9 @@ func execute(parent context.Context, fn api.Function, args ...uint64) ([]uint64,
 	cost := time.Since(start)
 	if before >= 0 && after >= before {
 		cost = after - before
+		if cpu != nil {
+			*cpu = cost
+		}
 	}
 	if ctx.Err() == context.DeadlineExceeded {
 		err = errRuntimeDeadline
@@ -296,6 +306,7 @@ func execute(parent context.Context, fn api.Function, args ...uint64) ([]uint64,
 
 // A trap or deadline closes only this match. The module has no WASI or host imports.
 func (v *vm) call(kind, seat int, data []byte) ([]byte, error) {
+	v.lastCPU = -1
 	if len(data) > 230 || !v.module.Memory().Write(v.ptr, data) {
 		return nil, invalidModule
 	}
@@ -307,7 +318,7 @@ func (v *vm) call(kind, seat int, data []byte) ([]byte, error) {
 	if v.spent >= 35*time.Millisecond {
 		return nil, errRuntimeBudget
 	}
-	result, cost, err := execute(context.Background(), v.event, uint64(kind), uint64(seat), uint64(len(data)))
+	result, cost, err := executeMeasured(context.Background(), &v.lastCPU, v.event, uint64(kind), uint64(seat), uint64(len(data)))
 	v.spent += cost
 	if v.measure != nil {
 		v.measure(cost)

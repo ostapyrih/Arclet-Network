@@ -353,6 +353,7 @@ func (h *hub) ensureRuntimeInstance(ctx context.Context, id int64, scoped bool) 
 		stop: make(chan struct{}, 1), done: make(chan struct{}),
 	}, sealed: true, room: lobbyView{Code: secret(6), Game: g, Version: v, Started: true}, machine: vm, queue: make(chan packet, 96)}
 	h.mu.Lock()
+	h.sample(r, "start", 0, false)
 	h.rooms[r.room.Code] = r
 	h.mu.Unlock()
 	h.active.Add(1)

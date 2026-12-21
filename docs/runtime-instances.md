@@ -99,3 +99,33 @@ instance key, not any game data.
 Raw Studio host compilation is not a verified Development build launch. It
 does not gain access to a live Arclet Runtime instance merely by using the
 same source version.
+
+## Studio Development profiler
+
+On the canonical service router, Studio uses
+`POST /api/v1/developer/runtime/{game}/profile` with an Arclet CLI bearer
+token. Every request checks token expiry, project ownership, the uploaded
+version and SHA-512 digest, and the matching WASM entry in the Development
+lane. The route has no environment selector. The Store and Testers lanes and
+the legacy version-only worker never contribute samples.
+
+Send JSON fields `action`, `version` (packed integer), `buildSHA512`.
+Use `start` once. For `read`, `pause`, `resume` and `stop`, include the
+returned `capture` and set `after` to the last received `cursor`. Read
+periodically. The in-memory ring holds 4096 measurements per build for
+five minutes and returns an explicit `lost` count. One capture can run per
+build and up to 16 builds per API process. A process restart clears them.
+
+The worker measures WASM event wall time, thread CPU where available,
+linear memory, connected seats, UDP bytes and packet queue time. Instance
+and generation identify the source. Times are relative to capture start.
+A value of -1 indicates unavailable telemetry. Runtime traffic is counted
+between samples. No game packets, access tokens or account identifiers
+enter the capture.
+
+An owner can issue `probe` with a method name during recording. It runs a
+fresh VM from the exact selected module with a synthetic caller, empty input
+and empty state. The API returns execution measurements and output length.
+It discards the reply and never opens RPC storage. Probe instance 0 is
+separate from live server events. This action grants no additional RPC rights
+to game clients.

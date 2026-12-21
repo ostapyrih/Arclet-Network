@@ -24,8 +24,9 @@ const tickPeriod = 100 * time.Millisecond
 var asleep = errors.New("empty session")
 
 type packet struct {
-	addr *net.UDPAddr
-	data []byte
+	entered time.Time
+	addr    *net.UDPAddr
+	data    []byte
 }
 type seat struct {
 	privateMatch bool
@@ -39,23 +40,26 @@ type seat struct {
 	received     int
 }
 type match struct {
-	serviceBuild serviceBuildKey // immutable; zero only for the legacy worker namespace
-	privateMatch bool
-	publicMatch  bool
-	instance     *liveInstance
-	queued       bool
-	readyBy      time.Time
-	config       *sessionConfig
-	sealed       bool
-	saved        []byte
-	room         lobbyView
-	players      [maxPlayers]*seat
-	queue        chan packet
-	machine      *vm
-	mu           sync.Mutex
-	closed       bool
+	profileIn, profileOut int64
+	entered               time.Time
+	serviceBuild          serviceBuildKey // immutable; zero only for the legacy worker namespace
+	privateMatch          bool
+	publicMatch           bool
+	instance              *liveInstance
+	queued                bool
+	readyBy               time.Time
+	config                *sessionConfig
+	sealed                bool
+	saved                 []byte
+	room                  lobbyView
+	players               [maxPlayers]*seat
+	queue                 chan packet
+	machine               *vm
+	mu                    sync.Mutex
+	closed                bool
 }
 type hub struct {
+	profiles       runtimeProfiles
 	runtimeUsage   scopedRuntimeMeter
 	servicePlay    serviceRunLeases
 	privatePlay    privateMatchLeases
@@ -98,8 +102,12 @@ func (h *hub) listen() {
 		r := h.routes[le.Uint64(buf[:8])]
 		h.mu.RUnlock()
 		if r != nil {
+			var entered time.Time
+			if h.sampling(r) {
+				entered = time.Now()
+			}
 			select {
-			case r.queue <- packet{addr, append([]byte(nil), buf[:n]...)}:
+			case r.queue <- packet{entered, addr, append([]byte(nil), buf[:n]...)}:
 			default:
 			}
 		}
@@ -242,7 +250,15 @@ func (h *hub) dispatch(r *match, kind, src int, data []byte) error {
 	target := -1
 	if r.machine != nil {
 		var err error
+		measure := h.sampling(r)
+		var start time.Time
+		if measure {
+			start = time.Now()
+		}
 		data, err = r.machine.call(kind, src, data)
+		if measure {
+			h.sample(r, [...]string{"", "join", "packet", "tick", "leave", "stop"}[kind], time.Since(start), err != nil && err != asleep)
+		}
 		if err != nil {
 			return err
 		}
@@ -441,6 +457,7 @@ func (h *hub) run(r *match) {
 			err = asleep
 		case p := <-r.queue:
 			r.mu.Lock()
+			r.entered = p.entered
 			err = h.handle(r, p, time.Now())
 		case now := <-ticks.C:
 			r.mu.Lock()

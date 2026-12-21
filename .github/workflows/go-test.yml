@@ -15,6 +15,6 @@ jobs:
         with:
           go-version-file: go.mod
       - run: CGO_ENABLED=0 go test ./...
-      - name: Verify Development Database grants and lease revocation
+      - name: Verify Development grants, lease revocation and Runtime profiling
         run: |
-          PATH="$(pg_config --bindir):$PATH" ARCLET_ISOLATED_SERVICES=1 CGO_ENABLED=0 go test -count=1 -run '^TestStudioDevelopment$' ./server
+          PATH="$(pg_config --bindir):$PATH" ARCLET_ISOLATED_SERVICES=1 CGO_ENABLED=0 go test -count=1 -run '^TestStudio(Development|RuntimeProfile)$' ./server
