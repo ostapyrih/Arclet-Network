@@ -27,7 +27,9 @@ const (
 	fxSegmentMinor = fxTable + 6
 )
 
-func setVersion3(b []byte, at int, major, minor, patch byte) { b[at], b[at+1], b[at+2] = major, minor, patch }
+func setVersion3(b []byte, at int, major, minor, patch byte) {
+	b[at], b[at+1], b[at+2] = major, minor, patch
+}
 
 // addInterface lists an interface in the manifest (required or optional, version 1.0).
 func addInterface(b []byte, id uint16, required bool) {
@@ -108,6 +110,12 @@ func TestBuildCompatibilityUpload(t *testing.T) {
 		{"pre-release ABI", "pre-release Arclet ABI", compatibilityFixture(false, func(b []byte) {
 			le.PutUint16(b[fxTable+4:], 0)
 			le.PutUint16(b[fxSegmentMinor:], 3)
+		})},
+		{"wrong current ABI", "Arclet ABI 1.1 is not 1.0", compatibilityFixture(true, func(b []byte) {
+			le.PutUint16(b[fxSegmentMinor:], 1)
+		})},
+		{"unknown required interface", "Unsupported required Arclet interface", compatibilityFixture(true, func(b []byte) {
+			addInterface(b, 17, true)
 		})},
 		{"minimum", "minimum Arclet OS", compatibilityFixture(false, func(b []byte) { setVersion3(b, fxMinOS, 0, 0, 0) })},
 		{"minimum below floor", "minimum Arclet OS", compatibilityFixture(false, func(b []byte) { setVersion3(b, fxMinOS, 0, 1, 99) })},

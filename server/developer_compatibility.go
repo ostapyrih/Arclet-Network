@@ -23,7 +23,6 @@ const (
 	abiRequired         = 0x8000
 	abiInterfaceOnline  = 12
 	abiInterfaceR3D     = 16
-	abiNative           = 1 // segment abi_major 1, abi_minor 0 as le.Uint32
 )
 
 // ArcManifest.permissions, in bit order: the names the review record and the Cloud Data
@@ -63,22 +62,11 @@ func (e buildCompatibilityError) Error() string {
 	return string(e) + " Rebuild with the current pinned Arclet SDK and upload the new .arc."
 }
 
-// SDK 0.2.0 brings ABI 1.0; every older SDK built pre-release packages that Arclet OS
-// 0.2.0 refuses to start.
-const currentGameSDK = "0.2.0"
-
-var supportedBuildSDK = map[string]struct{ floor uint32 }{
-	"0.2.1":        {2 << 8}, // Same ABI and OS floor, updated host tools.
-	currentGameSDK: {2 << 8}, // Arclet OS 0.2.0
-}
-
-const currentGameSDKRequired buildCompatibilityError = "New uploads and build releases require Arclet SDK 0.2.0 or 0.2.1."
 const preReleasePackage buildCompatibilityError = "This package was built for a pre-release Arclet ABI (before 1.0)."
 const missingCompatibility buildCompatibilityError = "Missing build compatibility metadata (minimum OS, SDK version, and capabilities)."
 
 func acceptedGameSDK(sdk string) bool {
-	_, ok := supportedBuildSDK[sdk]
-	return ok
+	return uploadAdmission.accepts(sdk)
 }
 
 func gameSDKSupportsFiles(sdk string) bool { return acceptedGameSDK(sdk) }
@@ -97,8 +85,13 @@ func readBuildCompatibility(blob []byte, end int, manifest []byte, abi uint32) (
 	if len(manifest) != abiManifestBytes {
 		return nil, buildCompatibilityError("Invalid package manifest.")
 	}
-	if abi != abiNative {
-		return nil, preReleasePackage
+	major, minor := uint16(abi), uint16(abi>>16)
+	if major != uploadAdmission.NativeABI[0] || minor != uploadAdmission.NativeABI[1] {
+		if major == 0 {
+			return nil, preReleasePackage
+		}
+		return nil, buildCompatibilityError(fmt.Sprintf("Package Arclet ABI %d.%d is not %d.%d.",
+			major, minor, uploadAdmission.NativeABI[0], uploadAdmission.NativeABI[1]))
 	}
 	s0, s1, s2 := le.Uint16(manifest[16:]), le.Uint16(manifest[18:]), le.Uint16(manifest[20:])
 	sdk := fmt.Sprintf("%d.%d.%d", s0, s1, s2)
@@ -107,18 +100,18 @@ func readBuildCompatibility(blob []byte, end int, manifest []byte, abi uint32) (
 	if s0|s1|s2 == 0 {
 		return nil, buildCompatibilityError("Missing or invalid pinned SDK version.")
 	}
-	supported, ok := supportedBuildSDK[sdk]
-	if !ok {
+	if !acceptedGameSDK(sdk) {
 		return nil, buildCompatibilityError("Unsupported pinned SDK version: " + sdk + ".")
 	}
 	if minimum == 0 || minimum < floor {
 		return nil, buildCompatibilityError("Invalid minimum Arclet OS version or compatibility floor.")
 	}
-	if floor < supported.floor {
-		return nil, buildCompatibilityError("Minimum Arclet OS compatibility floor is too low for the pinned SDK version.")
+	need, err := uploadAdmission.minimumFloor(manifest)
+	if err != nil {
+		return nil, err
 	}
-	if manifest[abiInterfaceCountAt] > abiMaxInterfaces {
-		return nil, buildCompatibilityError("Invalid interface list in the package manifest.")
+	if floor < need {
+		return nil, buildCompatibilityError("Minimum Arclet OS compatibility floor is too low for the pinned SDK version or required interfaces.")
 	}
 	permits := le.Uint32(manifest[abiPermissionsAt:])
 	if permits&^7 != 0 {
