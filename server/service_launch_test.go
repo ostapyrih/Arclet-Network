@@ -79,16 +79,19 @@ func verifyServiceLaunchProvenance(t *testing.T, db *sql.DB) {
 	revision := strings.Repeat("c", 64)
 	prefix := "v1/" + revision
 	version := fmt.Sprintf("%d.%d.%d", p.version>>16, p.version>>8&255, p.version&255)
-	detail := catalogGame{URL: storeSite + "games/" + game + ".arc", ID: game, Version: version, Server: 1, Size: int64(len(blob)), SHA512: localHash, BuildHash: baseDigest,
+	detail := catalogGame{ID: game, Version: version, Server: 1, SourceDigest: baseDigest, ReviewID: 1,
 		Sessions: &sessionPolicy{Max: int(p.policy >> 8 & 255), Create: p.policy&1 != 0, Relay: p.policy&2 != 0, WASM: true}}
-	detail.Downloads = map[string]signedCatalogPackage{"esp32s3": {URL: detail.URL, SHA512: variantDigest, Size: int64(len(blob))}}
+	served := storeSite + "games/" + game + "-" + version
+	detail.Targets = map[string]signedCatalogPackage{
+		"esp32":   {URL: served + ".esp32.arc", SHA512: localHash, Build: localHash, Size: int64(len(blob))},
+		"esp32s3": {URL: served + ".esp32s3.arc", SHA512: variantDigest, Build: variantDigest, Size: int64(len(blob))}}
 	jsonDoc := func(v any) []byte { t.Helper(); x, e := json.Marshal(v); must(e); return x }
 	files := map[string][]byte{
 		"v1/index.json": jsonDoc(map[string]any{"format": 1, "revision": revision, "date": "2026-12-20", "schema": signedCatalogSchema, "pages": 1, "total": 1}),
 		prefix + "/pages/1.json": jsonDoc(map[string]any{"format": 1, "revision": revision, "page": 1,
-			"games": []map[string]any{{"id": game, "version": version, "size": len(blob), "sessions": true, "server": 1}}}),
-		prefix + "/games/" + game + ".json":      jsonDoc(map[string]any{"format": 1, "revision": revision, "game": detail}),
-		"games/" + game + "-" + version + ".arc": blob,
+			"games": []map[string]any{{"id": game, "version": version, "targets": map[string]any{"esp32": map[string]int{"size": len(blob)}, "esp32s3": map[string]int{"size": len(blob)}}, "sessions": true, "server": 1}}}),
+		prefix + "/games/" + game + ".json":            jsonDoc(map[string]any{"format": 1, "revision": revision, "game": detail}),
+		"games/" + game + "-" + version + ".esp32.arc": blob,
 	}
 	signedFetch := func(_ context.Context, path string, n int) ([]byte, error) {
 		isSig := strings.HasSuffix(path, ".sig")

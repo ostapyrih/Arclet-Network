@@ -110,12 +110,13 @@ func TestDevCatalog(t *testing.T) {
 		t.Fatalf("expected signed v1 game details: %v", err)
 	}
 	for _, g := range games {
-		b, _ := get(context.Background(), "games/"+g.ID+"-"+g.Version+".arc", 0)
-		if _, _, err := extract(g, b); err != nil {
+		p, _ := g.serverPackage()
+		b, _ := get(context.Background(), p.path(), 0)
+		if _, _, err := extract(g, p, b); err != nil {
 			t.Fatal(err)
 		}
 		b[99] ^= 1
-		if _, _, err := extract(g, b); err == nil {
+		if _, _, err := extract(g, p, b); err == nil {
 			t.Fatal("accepted altered package")
 		}
 	}

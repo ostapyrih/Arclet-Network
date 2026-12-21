@@ -100,13 +100,13 @@ with sync_playwright() as pw:
             }""")
             with p.expect_file_chooser() as hit:
                 p.get_by_role('button',name=upload,exact=True).click()
-            assert hit.value.element.get_attribute('accept')=='.arc'
+            assert hit.value.element.get_attribute('accept')=='.arcb'
             toggle.focus()
             p.keyboard.press('Enter')
             expect(toggle).to_have_attribute('aria-expanded','true')
             expect(p.locator('.cli-build-disclosure a')).to_have_attribute('href',docs)
             p.get_by_role('button',name=copy,exact=True).click()
-            assert p.evaluate('navigator.clipboard.readText()')==f'arclet login --network "{base}"\narclet upload build/ardubreakout.arc --network "{base}"'
+            assert p.evaluate('navigator.clipboard.readText()')==f'arclet login --network "{base}"\narclet upload . --network "{base}"'
             assert p.evaluate('document.documentElement.scrollWidth <= innerWidth'),(locale,width)
             if os.getenv('ARCLET_CLI_SCREENSHOTS') and width in (390,1280):
                 p.screenshot(path=f'/tmp/arclet-cli-builds-{locale}-{width}.png',full_page=True)

@@ -98,8 +98,8 @@ with sync_playwright() as pw:
     def fake_upload(route):
         uploads.append(route.request.post_data_buffer)
         route.fulfill(status=200,json={})
-    page.route(f'**/api/v1/developer/builds/{game}',fake_upload)
-    page.locator('#build-upload input[type=file]').set_input_files(dict(name='test.arc',mimeType='application/octet-stream',buffer=b'fixture'))
+    page.route(f'**/api/v1/developer/releases/{game}',fake_upload)
+    page.locator('#build-upload input[type=file]').set_input_files(dict(name='test.arcb',mimeType='application/octet-stream',buffer=b'fixture'))
     expect(page.get_by_role('status').get_by_text('Build uploaded.')).to_be_visible()
     assert uploads==[b'fixture']
     page.locator('.release-help summary').click()
@@ -216,7 +216,7 @@ with sync_playwright() as pw:
     page.locator('#build-'+future+' > summary').click()
     expect(page.get_by_role('link',name='Download')).to_be_visible()
     expect(page.get_by_role('button',name='Submit for review')).to_have_count(0)
-    expect(page.locator('input[accept=".arc"]')).to_have_count(0)
+    expect(page.locator('input[accept=".arcb"]')).to_have_count(0)
     browser.close()
 
 print('ok   owner/tester Overview, release lifecycle, submit/refresh, upload UI, SDK, original routes, desktop/mobile')

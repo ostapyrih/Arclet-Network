@@ -21,8 +21,8 @@ func achievementCatalogFixture(t *testing.T, game, digest string, id int64, unsi
 	root := f.root
 	rev := strings.Repeat("a", 64)
 	index := fmt.Sprintf(`{"format":1,"revision":%q,"schema":"arclet-store-v1","date":"2026-12-20","pages":1,"total":1}`, rev)
-	page := fmt.Sprintf(`{"format":1,"revision":%q,"page":1,"games":[{"id":%q,"version":"0.1.1","size":100}]}`, rev, game)
-	detail := fmt.Sprintf(`{"format":1,"revision":%q,"game":{"id":%q,"version":"0.1.1","size":100,"url":"https://ostapyrih.github.io/Arclet-Store/games/fixture.arc","build_sha512":%q,"sha512":%q,"review_id":%d}}`, rev, game, digest, strings.Repeat("c", 128), id)
+	page := fmt.Sprintf(`{"format":1,"revision":%q,"page":1,"games":[{"id":%q,"version":"0.1.1","targets":{"esp32":{"size":100}}}]}`, rev, game)
+	detail := fmt.Sprintf(`{"format":1,"revision":%q,"game":{"id":%q,"version":"0.1.1","source_digest":%q,"targets":{"esp32":{"size":100,"url":"https://ostapyrih.github.io/Arclet-Store/games/fixture.arc","build_sha512":%q,"sha512":%q}},"review_id":%d}}`, rev, game, digest, strings.Repeat("b", 128), strings.Repeat("c", 128), id)
 	docs := map[string]string{"v1/index.json": index, "v1/" + rev + "/pages/1.json": page, "v1/" + rev + "/games/" + game + ".json": detail}
 	return func(ctx context.Context, g string) (catalogGame, error) {
 		return verifiedAchievementCatalog(ctx, g, root, func(_ context.Context, path string, limit int) ([]byte, error) {
@@ -332,7 +332,7 @@ func TestAchievementReleasePublisherHTTP(t *testing.T) {
 	}
 	do("UPDATE developer_achievement_drafts SET description_en='Later draft' WHERE project=$1 AND code='first'", game)
 	do("UPDATE developer_submissions SET workflow_run=$2,dispatch_at=now() WHERE id=$1", next, next)
-	if err := markFixturePublication(t.Context(), db, catalogGame{ID: game, BuildHash: sourceHash, ReviewID: next, Version: "0.1.1"}); err != nil {
+	if err := markFixturePublication(t.Context(), db, catalogGame{ID: game, SourceDigest: sourceHash, ReviewID: next, Version: "0.1.1"}); err != nil {
 		t.Fatal(err)
 	}
 	var desc string

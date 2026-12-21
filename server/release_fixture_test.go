@@ -68,12 +68,13 @@ func renamedPackage(blob []byte, game string) []byte {
 func TestServerModuleFromPackage(t *testing.T) {
 	code := serviceWASMFixture(true, false)
 	blob := inspectedPackageFixture(0, code, packagePermitNet, 0x53010404, nil)
-	game := catalogGame{ID: "test-game", Version: "1.0.0", Size: int64(len(blob)), SHA512: hashHex(blob)}
-	if got, version, err := extract(game, blob); err != nil || version != 0x10000 || !bytes.Equal(got, code) {
+	game := catalogGame{ID: "test-game", Version: "1.0.0"}
+	pkg := signedCatalogPackage{Size: int64(len(blob)), SHA512: hashHex(blob)}
+	if got, version, err := extract(game, pkg, blob); err != nil || version != 0x10000 || !bytes.Equal(got, code) {
 		t.Fatalf("current package has no readable server module: %v", err)
 	}
 	game.ID = "other"
-	if _, _, err := extract(game, blob); err == nil {
+	if _, _, err := extract(game, pkg, blob); err == nil {
 		t.Fatal("wrong game accepted")
 	}
 }

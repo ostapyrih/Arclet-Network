@@ -23,16 +23,14 @@ func TestVerifiedV1StoreSnapshot(t *testing.T) {
 	docs := map[string]json.RawMessage{
 		index: doc(`{"format":1,"revision":"REV","schema":"arclet-store-v1","date":"2026-12-16","pages":2,"total":3}`),
 		base + "/pages/1.json": doc(`{"format":1,"revision":"REV","page":1,"games":[
- {"id":"relay-game","size":1000,"version":"0.2.0","sessions":true},
- {"id":"wasm-world","size":1000,"version":"0.3.0","server":1}]}`),
+ {"id":"relay-game","targets":{"esp32":{"size":1000}},"version":"0.2.0","sessions":true},
+ {"id":"wasm-world","targets":{"esp32":{"size":1000}},"version":"0.3.0","server":1}]}`),
 		base + "/pages/2.json": doc(`{"format":1,"revision":"REV","page":2,"games":[
- {"id":"offline-game","size":1000,"version":"1.0.0"}]}`),
-		base + "/games/relay-game.json": doc(`{"format":1,"revision":"REV","game":{"id":"relay-game","size":1000,"version":"0.2.0",
- "sha512":"SHA","url":"https://ostapyrih.github.io/Arclet-Store/games/relay-game.arc","sessions":{"max_players":8,"player_create":true,"relay":true,"wasm":false,"save":false}}}`),
-		base + "/games/wasm-world.json": doc(`{"format":1,"revision":"REV","game":{"id":"wasm-world","size":1000,"version":"0.3.0",
- "sha512":"SHA","url":"https://ostapyrih.github.io/Arclet-Store/games/wasm-world.arc","server":1,"world":{"max_players":16,"player_servers":true}}}`),
+ {"id":"offline-game","targets":{"esp32":{"size":1000}},"version":"1.0.0"}]}`),
+		base + "/games/relay-game.json": doc(`{"format":1,"revision":"REV","game":{"id":"relay-game","version":"0.2.0","review_id":1,"source_digest":"BUILD","targets":{"esp32":{"size":1000,"sha512":"SHA","build_sha512":"BUILD","url":"https://ostapyrih.github.io/Arclet-Store/games/relay-game.arc"}},"sessions":{"max_players":8,"player_create":true,"relay":true,"wasm":false,"save":false}}}`),
+		base + "/games/wasm-world.json": doc(`{"format":1,"revision":"REV","game":{"id":"wasm-world","version":"0.3.0","review_id":1,"source_digest":"BUILD","targets":{"esp32":{"size":1000,"sha512":"SHA","build_sha512":"BUILD","url":"https://ostapyrih.github.io/Arclet-Store/games/wasm-world.arc"}},"server":1,"world":{"max_players":16,"player_servers":true}}}`),
 		base + "/games/offline-game.json": doc(`{"format":1,"revision":"REV","game":{
- "id":"offline-game","version":"1.0.0","review_id":12,"listing_review_id":13,"size":1000,"url":"https://ostapyrih.github.io/Arclet-Store/games/offline-game.arc","sha512":"SHA","build_sha512":"BUILD"}}`),
+ "id":"offline-game","version":"1.0.0","review_id":12,"listing_review_id":13,"source_digest":"BUILD","targets":{"esp32":{"size":1000,"url":"https://ostapyrih.github.io/Arclet-Store/games/offline-game.arc","sha512":"SHA","build_sha512":"BUILD"}}}}`),
 		"catalog.json": json.RawMessage(`{"games":[{"id":"legacy-only"}]}`),
 	}
 	makeFetcher := func(edit func(string, []byte) ([]byte, error)) fetchFile {
@@ -75,7 +73,7 @@ func TestVerifiedV1StoreSnapshot(t *testing.T) {
 	})
 	t.Run("publications", func(t *testing.T) {
 		games, err := readStoreGames(context.Background(), pub, makeFetcher(nil), func(s catalogSummary) bool { return s.ID == "offline-game" })
-		if err != nil || len(games) != 1 || games[0].ReviewID != 12 || games[0].ListingReviewID != 13 || games[0].BuildHash != nativeFixtureSource {
+		if err != nil || len(games) != 1 || games[0].ReviewID != 12 || games[0].ListingReviewID != 13 || games[0].SourceDigest != nativeFixtureSource {
 			t.Fatalf("catalog publication metadata: %+v %v", games, err)
 		}
 	})

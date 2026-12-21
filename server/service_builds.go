@@ -8,7 +8,9 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
+	"slices"
 	"time"
 )
 
@@ -67,13 +69,14 @@ func loadServiceBuild(ctx context.Context, db interface {
 
 // Call only with a game from readStoreGames (verified signed index/page/detail).
 // Reprove WASM from that exact served package even if a version-only legacy
-// module exists. Signed hardware variants map back to the same source build.
+// module exists. Every signed target maps back to the same release.
 func syncServiceStoreBuild(ctx context.Context, db *sql.DB, g catalogGame, v int, get fetchFile) error {
-	if g.Sessions == nil || !g.Sessions.valid(g) || !buildHash.MatchString(g.SHA512) {
+	if g.Sessions == nil || !g.Sessions.valid(g) {
 		return errConflict
 	}
-	digest := g.BuildHash
-	if !buildHash.MatchString(digest) {
+	digest := g.SourceDigest
+	pkg, readable := g.serverPackage()
+	if !readable || !buildHash.MatchString(digest) {
 		return errConflict
 	}
 	k := serviceBuildKey{g.ID, realmProduction, digest, v}
@@ -87,18 +90,18 @@ func syncServiceStoreBuild(ctx context.Context, db *sql.DB, g catalogGame, v int
 		// payload is immutable; only its additional signed aliases may change.
 		var old []byte
 		err := db.QueryRowContext(ctx, `SELECT b.wasm FROM service_builds b JOIN service_store_packages p USING(game,environment,version,build_sha512)
- WHERE b.game=$1 AND b.build_sha512=$2 AND b.version=$3 AND p.served_sha512=$4`, k.Game, k.SHA512, k.Version, g.SHA512).Scan(&old)
+ WHERE b.game=$1 AND b.build_sha512=$2 AND b.version=$3 AND p.served_sha512=$4`, k.Game, k.SHA512, k.Version, pkg.SHA512).Scan(&old)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
 		if err == nil {
 			out.WASM = old
 		} else {
-			raw, e := get(ctx, "games/"+g.ID+"-"+g.Version+".arc", int(g.Size))
+			raw, e := get(ctx, pkg.path(), int(pkg.Size))
 			if e != nil {
 				return e
 			}
-			module, parsed, e := extract(g, raw)
+			module, parsed, e := extract(g, pkg, raw)
 			if e != nil || parsed != v {
 				return errConflict
 			}
@@ -119,13 +122,8 @@ func syncServiceStoreBuild(ctx context.Context, db *sql.DB, g catalogGame, v int
 	if e := recordServiceBuild(ctx, tx, out); e != nil {
 		return e
 	}
-	aliases := []string{g.SHA512}
-	for _, arch := range []string{"esp32", "esp32s3", "riscv"} {
-		if a, ok := g.Downloads[arch]; ok && a.Size > 0 && a.Size <= 2<<20 && buildHash.MatchString(a.SHA512) {
-			aliases = append(aliases, a.SHA512)
-		}
-	}
-	for _, a := range aliases {
+	for _, target := range slices.Sorted(maps.Keys(g.Targets)) {
+		a := g.Targets[target].SHA512
 		if _, e := tx.ExecContext(ctx, `INSERT INTO service_store_packages(game,version,build_sha512,served_sha512)
  VALUES($1,$2,$3,$4) ON CONFLICT(game,served_sha512) DO NOTHING`, k.Game, k.Version, k.SHA512, a); e != nil {
 			return e

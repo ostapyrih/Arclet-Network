@@ -22,11 +22,11 @@ inspection = dict(
     sessions_policy=dict(max_players=8, player_create=True, relay=True, wasm=True),
     declared_network_hosts=['assets.example.test'],
 )
-build = dict(sha512=sha, version=256, architectures='ESP32, ESP32-S3', bytes=5444, published=False,
+build = dict(sha512=sha, release_digest='1'*128, target='esp32s3', version=256, architectures='ESP32, ESP32-S3', bytes=5444, published=False,
              policy=0, compatibility=abi1_compatibility, package_inspection=inspection)
-legacy = dict(build, sha512='c'*128, version=2, package_inspection=None,
+legacy = dict(build, sha512='c'*128, release_digest='2'*128, version=2, package_inspection=None,
               compatibility=dict(compatibility,sdk_version='0.1.2'))
-pre_compatibility = dict(legacy, sha512='d'*128, version=1, compatibility=None)
+pre_compatibility = dict(legacy, sha512='d'*128, release_digest='3'*128, version=1, compatibility=None)
 
 project = dict(game='jumper', title='Jumper', owned=True, title_en='Jumper', genre='arcade', assets={'screen1':'one','screen2':'two'}, submissions=[],
                testers=[], listing_review_allowed=False, listing_has_changes=False)
@@ -47,26 +47,26 @@ def fixture(r):
             rejected_review_actions.append(action)
             r.fulfill(status=422,json={'error':'New uploads and build releases require Arclet SDK 0.2.0. Rebuild with the current pinned Arclet SDK and upload the new .arc.'})
         elif action == 'get':
-            r.fulfill(json=dict(developer=dict(project, builds=[build, legacy, pre_compatibility] if show_new else [])))
+            r.fulfill(json=dict(developer=dict(project, uploads=[], builds=[build, legacy, pre_compatibility] if show_new else [])))
         elif action == 'queue':
-            r.fulfill(json=dict(developer=[dict(build,id=2,project='jumper',title='Jumper',nick='Example',
+            r.fulfill(json=dict(developer=[dict(sha512='1'*128,version=256,builds=[build],id=2,project='jumper',title='Jumper',nick='Example',
                                                listing_only=False,status='review',assets={})]))
         else:
             r.fulfill(json=dict(developer=[project],reviewer=True))
     elif url == base+'/api/v1/developer/services/jumper':
         r.fulfill(json=dict(revision=0,listing=dict(name=dict(en='Jumper',uk=''),description=dict(en='',uk=''),assets={})))
-    elif url == base+'/api/v1/developer/builds/jumper':
+    elif url == base+'/api/v1/developer/releases/jumper':
+        assert r.request.headers['content-type']=='application/vnd.arclet.source'
         uploads.append(r.request.post_data_buffer)
         if uploads[-1] == b'old':
-            r.fulfill(status=422,body='Missing build compatibility metadata. Rebuild with the current pinned Arclet SDK.')
+            r.fulfill(status=422,body='This game is pinned to SDK 0.1.9. Use a published SDK from 0.2.0.')
         elif uploads[-1] == b'contradiction':
-            r.fulfill(status=422,body='Package multiplayer capabilities do not match its WASM segment or session policy. Rebuild with the current pinned Arclet SDK and upload the new .arc.')
+            r.fulfill(status=422,body='The Game ID in game.json does not match this project.')
         else:
             show_new = True
-            r.fulfill(status=200,json=dict(sha512=sha,compatibility=abi1_compatibility,package_inspection=inspection))
+            r.fulfill(status=201,json={})
     elif proxy_path(url):
-        docs=v1_documents(dict(games=[dict(id='jumper',name=dict(en='Jumper'),version='0.0.1',min_system='0.1.36',
-                                          compatibility=compatibility)]))
+        docs=v1_documents(dict(games=[dict(id='jumper',name=dict(en='Jumper'),version='0.0.1',min_system='0.1.36')]))
         path=proxy_path(url)
         assert path in docs,path
         r.fulfill(json=docs[path],headers=proxy_headers)
@@ -84,13 +84,13 @@ with sync_playwright() as pw:
     page.add_init_script("localStorage.setItem('arclet-language',new URLSearchParams(location.search).get('test_language') ?? 'en')")
     page.goto(base+'/developer/games/jumper/?view=builds')
     uploader=page.locator('#build-upload input[type=file]')
-    uploader.set_input_files(dict(name='old.arc',mimeType='application/octet-stream',buffer=b'old'))
-    expect(page.get_by_role('alert')).to_contain_text('Rebuild with the current pinned Arclet SDK.')
+    uploader.set_input_files(dict(name='old.arcb',mimeType='application/octet-stream',buffer=b'old'))
+    expect(page.get_by_role('alert')).to_contain_text('Use a published SDK from 0.2.0.')
     expect(page.locator('.release-build')).to_have_count(0)
-    uploader.set_input_files(dict(name='bad.arc',mimeType='application/octet-stream',buffer=b'contradiction'))
-    expect(page.get_by_role('alert')).to_contain_text('do not match its WASM segment or session policy.')
+    uploader.set_input_files(dict(name='bad.arcb',mimeType='application/octet-stream',buffer=b'contradiction'))
+    expect(page.get_by_role('alert')).to_contain_text('The Game ID in game.json does not match this project.')
     expect(page.locator('.release-build')).to_have_count(0)
-    uploader.set_input_files(dict(name='new.arc',mimeType='application/octet-stream',buffer=b'new'))
+    uploader.set_input_files(dict(name='new.arcb',mimeType='application/octet-stream',buffer=b'new'))
     builds=page.locator('.release-build')
     expect(builds).to_have_count(3)
     builds.nth(0).locator('summary').first.click()
@@ -134,6 +134,7 @@ with sync_playwright() as pw:
     expect(page.locator('.dev-review .build-inspection-declared')).to_contain_text('0.2.0')
     expect(page.locator('.dev-review .build-inspection-declared')).to_contain_text('Заявлені дозволи')
     expect(page.locator('.dev-review .build-inspection-verified')).to_contain_text('Перевірено в пакеті')
+    expect(page.locator('.dev-review').get_by_role('link',name='Завантажити збірку')).to_have_attribute('href',f'/api/v1/developer/builds/jumper/{sha}')
     page.get_by_role('button',name='Опублікувати в магазині').click()
     expect(page.get_by_role('alert')).to_contain_text('Для цієї збірки потрібен Arclet SDK 0.2.0.')
     page.goto(base+'/developer/games/jumper/?view=builds&test_language=uk')
@@ -141,12 +142,7 @@ with sync_playwright() as pw:
     expect(page.locator('.build-inspection-verified')).to_contain_text('Перевірено в пакеті')
     expect(page.locator('.release-build .build-inspection-declared').first).to_contain_text('Заявлена сумісність')
     page.goto(base+'/store/?test_language=uk#jumper')
-    info=page.locator('.product-details')
-    expect(info).to_contain_text('Версія SDK')
-    expect(info).to_contain_text('Arclet OS 0.1.36 або новіша')
-    expect(info).to_contain_text('Звук · Кнопки: A, B')
-    expect(info).to_contain_text('Додаткові можливості')
-    expect(info).to_contain_text('Немає')
+    expect(page.locator('.product-details')).to_contain_text('Arclet OS 0.1.36 або новіша')
     assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
     expect(page.locator('.build-inspection')).to_have_count(0)
     assert not crashes, crashes

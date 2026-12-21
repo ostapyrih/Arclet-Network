@@ -31,7 +31,7 @@ func verifiedAchievementCatalog(ctx context.Context, game string, root []byte, g
 		return catalogGame{}, err
 	}
 	for _, g := range games {
-		if g.ID == game && buildHash.MatchString(g.BuildHash) && g.ReviewID > 0 && buildHash.MatchString(g.SHA512) {
+		if g.ID == game && g.ReviewID > 0 {
 			return g, nil
 		}
 	}
@@ -198,7 +198,7 @@ func achievementPublication(db *sql.DB, readCatalog achievementCatalogReader) ht
 			unavail()
 			return
 		}
-		if catalog.ID != game || catalog.BuildHash != in.Digest || catalog.ReviewID != in.ReviewID {
+		if catalog.ID != game || catalog.SourceDigest != in.Digest || catalog.ReviewID != in.ReviewID {
 			conflict()
 			return
 		}

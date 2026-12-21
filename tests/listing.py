@@ -28,7 +28,7 @@ with sync_playwright() as pw:
         else:
             route.fulfill(content_type='image/svg+xml',body='<svg xmlns="http://www.w3.org/2000/svg" width="160" height="120"><rect width="160" height="120" fill="#334455"/></svg>')
     page.route('**/api/v1/developer/assets/**',fixture)
-    page.route('**/api/v1/developer/builds/**',fixture)
+    page.route('**/api/v1/developer/releases/**',fixture)
     url = f'http://127.0.0.1:{PORT}/developer/games/{game}/'
     for view in ['builds','listing']:
         page.goto(url+'?view='+view)
@@ -44,9 +44,9 @@ with sync_playwright() as pw:
             if os.getenv('ARCLET_SCREENSHOTS'):
                 page.screenshot(path=f'/tmp/editor-{view}{width}.png',full_page=True)
         if view=='builds':
-            page.locator('input[accept=".arc"] + button.file-drop').evaluate("""button=>{
+            page.locator('input[accept=".arcb"] + button.file-drop').evaluate("""button=>{
               const dt=new DataTransfer()
-              dt.items.add(new File(['build'],'demo.arc'))
+              dt.items.add(new File(['build'],'demo.arcb'))
               button.dispatchEvent(new DragEvent('drop',{dataTransfer:dt,bubbles:true}))
             }""")
             page.locator('[role=status]').wait_for()

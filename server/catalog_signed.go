@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
 
@@ -43,13 +44,34 @@ type signedCatalogIndex struct {
 
 type signedCatalogSummary struct {
 	catalogSummary
-	Kind string
-	Size int64
+	Kind    string
+	Targets map[string]signedCatalogPackage
 }
 
+// One console target of a release. Summary pages carry only its size.
 type signedCatalogPackage struct {
-	URL, SHA512 string
-	Size        int64
+	URL    string
+	SHA512 string
+	Build  string `json:"build_sha512"` // the reviewed build before the Store signed it
+	Size   int64
+}
+
+func (p signedCatalogPackage) path() string { return strings.TrimPrefix(p.URL, storeSite) }
+
+func signedCatalogTargets(targets map[string]signedCatalogPackage) bool {
+	if len(targets) == 0 || len(targets) > 8 {
+		return false
+	}
+	for target, p := range targets {
+		if !catalogGameID.MatchString(target) || !signedCatalogBytes(p.Size) {
+			return false
+		}
+	}
+	return true
+}
+
+func sameCatalogTargets(summary, full map[string]signedCatalogPackage) bool {
+	return maps.EqualFunc(summary, full, func(a, b signedCatalogPackage) bool { return a.Size == b.Size })
 }
 
 type signedCatalogGame struct {
@@ -167,7 +189,7 @@ func (r signedCatalogReader) page(ctx context.Context, idx signedCatalogIndex, n
 	seen := map[string]bool{}
 	for _, g := range v.Games {
 		if !catalogGameID.MatchString(g.ID) || seen[g.ID] || !nativeCatalogVersion(g.Version) ||
-			!signedCatalogKind(g.Kind) || !signedCatalogBytes(g.Size) {
+			!signedCatalogKind(g.Kind) || !signedCatalogTargets(g.Targets) {
 			return nil, nil, errInvalidCatalog
 		}
 		seen[g.ID] = true
@@ -210,14 +232,11 @@ func (r signedCatalogReader) detail(ctx context.Context, idx signedCatalogIndex,
 		}
 	}
 	if v.Format != 1 || v.Revision != idx.Revision || g.ID != id || !signedCatalogKind(g.Kind) || !nativeCatalogVersion(g.Version) ||
-		!signedCatalogBytes(g.Size) || !buildHash.MatchString(g.SHA512) || !signedCatalogPackageURL(g.URL) || len(g.Downloads) > 8 ||
-		g.ReviewID < 0 || g.ListingReviewID < 0 || (g.BuildHash != "" && !buildHash.MatchString(g.BuildHash)) ||
-		(g.ReviewID > 0 && g.BuildHash == "") {
+		!signedCatalogTargets(g.Targets) || g.ReviewID < 1 || g.ListingReviewID < 0 || !buildHash.MatchString(g.SourceDigest) {
 		return g, nil, errInvalidCatalog
 	}
-	for arch, part := range g.Downloads {
-		if !catalogGameID.MatchString(arch) || !signedCatalogBytes(part.Size) || !buildHash.MatchString(part.SHA512) ||
-			!signedCatalogPackageURL(part.URL) {
+	for _, part := range g.Targets {
+		if !buildHash.MatchString(part.SHA512) || !buildHash.MatchString(part.Build) || !signedCatalogPackageURL(part.URL) {
 			return g, nil, errInvalidCatalog
 		}
 	}
@@ -260,7 +279,7 @@ func (r signedCatalogReader) games(ctx context.Context, selectGame func(catalogS
 		if err != nil {
 			return catalogGame{}, err
 		}
-		if full.Version != s.Version || full.Size != s.Size || full.Server != s.Server || (full.Sessions != nil) != s.Sessions {
+		if full.Version != s.Version || !sameCatalogTargets(s.Targets, full.Targets) || full.Server != s.Server || (full.Sessions != nil) != s.Sessions {
 			return catalogGame{}, errInvalidCatalog
 		}
 		return full.catalogGame, nil

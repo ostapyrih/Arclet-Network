@@ -96,19 +96,19 @@ disposable local instance with Playwright and Chromium installed.
 Any Arclet ID can create a private project. **Overview** shows the Store build
 and listing separately, with a link to an in-progress or returned build review.
 In **Builds**, expand a version to download it, test it privately, submit it
-for review, or read reviewer comments. Upload a `.arc` from Builds or
-run `./arclet login`, confirm the terminal code in the browser, and then run
-`./arclet upload games/my-game` from the SDK. The 30-day CLI token is stored
-in macOS Keychain or Linux Secret Service and only permits build uploads to
-owned projects. Revoke it with `arclet logout` or in Account settings → CLI access (/id/account/). Existing CLI sign-in links at /developer/cli/ remain valid.
-The one-use password flow remains available with `upload --nick DeveloperNick`.
+for review, or read reviewer comments. Run `arclet login`, confirm the
+terminal code in the browser, and then run `arclet upload .` in the project, or
+drop an `.arcb` made by `arclet bundle` or Studio on Builds. The 30-day CLI
+token is stored in macOS Keychain or Linux Secret Service and only permits
+uploads to owned projects. Revoke it with `arclet logout` or in Account settings → CLI access (/id/account/). Existing CLI sign-in links at /developer/cli/ remain valid.
+A one-use password also works with `upload --nick DeveloperNick`.
 Owners can set the English listing and an optional Ukrainian translation, upload a cover, an
 optional square game icon and 2–6 distinct screenshots for review, and invite other Arclet IDs to download private builds. To test
 the downloaded build with clean, offline Studio flash, run
 `./arclet run my-game.arc --test-build`.
 
-`Submit for review` submits the selected package and a snapshot of the listing. A reviewer
-can download the same package and request changes or publish it. A release must
+`Submit for review` submits every target built from the selected sources and a snapshot of
+the listing. A reviewer can download the same packages and request changes or publish it. A release must
 use a higher version than the current Store listing; legacy imports preserve
 their existing Game IDs, credits and licenses. Verify the Arclet ID before
 granting operator-managed reviewer access:
@@ -160,15 +160,10 @@ SDKs can still save a draft without sending its category.
 The review queue labels these submissions as **Store listing**. Reviewers can
 compare the current public listing, inspect the submitted copy, request changes
 or approve it. Approval does not publish. **Publish listing** sends only the
-approved snapshot to Arclet-Store's listing-only workflow, which starts from
-the last successful Pages artifact, rewrites and signs the catalog, and checks
-that the installed package filenames, versions, sizes and hashes did not change.
+approved snapshot to the Arclet-Store workflow, which makes the site again from
+its approval records; the packages stay byte for byte the same.
 The console marks it published only after the signed catalog names its listing
 review ID. A failed deployment can be retried without a new build.
-
-Deploy the updated Arclet-Store workflow before Network migration 029 and the
-new cabinet. The normal Store workflow needs a recent successful Pages artifact
-to serve as its base; see the Arclet-Store operational note.
 
 ### GitHub configuration
 
@@ -187,8 +182,8 @@ to serve as its base; see the Arclet-Store operational note.
 GitHub stores the package bytes (up to its 100 MiB regular-file limit); Arclet
 Network serves them only after authorization and stores the project, hash and
 review state in PostgreSQL.
-The cabinet marks the release published when it sees the review ID and original
-build hash in the signed Store catalog. WASM registration follows the existing
+The cabinet marks the release published when it sees the review ID, the source
+digest and every target's build hash in the signed Store catalog. WASM registration follows the existing
 Store synchronization path. Studio private testing is offline; a separate
 Development deployment is needed for private network testing.
 
@@ -266,26 +261,25 @@ as a 16×16 RGB332 `icon_base64` for launcher and web Store tiles. Keep GitHub
 private storage configured to transfer images. See sdk/docs/en/api.md in
 Arclet for fields and conflict handling.
 
-### Compatibility on new builds
+### Source releases
 
-Build with the pinned SDK before uploading. New .arc uploads must contain the
-signed package's ACMP compatibility record (minimum Arclet OS version,
-automatic floor and SDK payload version). Required and optional features,
-buttons and axes come from the module rather than the editable listing.
-An empty optional set is valid. Invalid builds are rejected before private
-storage, with a reason and instructions to rebuild. Builds already in the
-catalog are not rebuilt or changed retroactively. Previously queued older
-packages must be rebuilt before approval as a new build release.
+The only way to publish is one `.arcb` source package per version:
 
-New uploads, review submissions and build publishing accept game SDK 0.1.6,
-0.1.7 and 0.1.8. ABI remains 0.1. The ordinary OS floor is 0.1.36; Cloud
-Database needs 0.1.43, Cloud Files 0.1.48 (SDK 0.1.7 or newer), and
-matchmaking or Runtime instances 0.1.50 (SDK 0.1.8). Packages from older SDKs
-can still be inspected but must be rebuilt with a supported pin before upload;
-existing builds and listing-only reviews remain usable.
+| Request | Result |
+| --- | --- |
+| `POST /api/v1/developer/releases/{game}`, `Content-Type: application/vnd.arclet.source` | 201 records the release and queues every target; 200 when the same sources are already there; 409 when the version has other sources; 415 for a finished `.arc`; 422 with the reason for a bad package |
+| `GET /api/v1/developer/releases/{game}/{version}` | state, error, size and SHA-512 of each target |
+| `POST /api/v1/developer/releases/{game}/{version}/rebuild` | failed targets once more |
 
-The record digest links metadata to exact build bytes, not compiler identity.
-The existing account, reviewer and Store signing controls still govern releases.
+The SHA-512 of the package bytes is the `source_digest` that names the release. Network
+stores it under `sources/` in the private build repository and starts the Arclet-Builds
+worker there. The worker builds in a container without network, credentials or keys.
+Network then reads each result, checks the package itself (format, target, version,
+signature, compatibility, SDK and OS floor) and records it. A failed target keeps the
+compiler output for the author. A review covers all targets of one source digest.
+
+The policy for the SDK, ABI and OS floor is generated from the SDK's
+`sdk/compatibility.json`; do not write a second list here.
 
 ## Private console serials
 
@@ -452,31 +446,21 @@ Separating Development from Testers worker metrics in future requires recording
 trusted launch provenance and partitioning queue/runtime and usage records;
 existing mixed history cannot be relabeled.
 
-### Private native build upload limit
+### Private storage
 
-Normal Developer Console and CLI uploads use the existing private build
-repository. GitHub Contents accepts uploaded `.arc` files up to **100 MiB
-inclusive**. The project endpoint advertises the same effective capability as
-the authenticated upload route; the website reads it rather than hardcoding a
-size. The CLI uses the same upload route and reports its size rejection. No
-operator switch enables uploads above the current provider's capacity.
-
-A different storage provider can advertise a different capacity without UI or
-API changes. Store native game sizes use the ARC unsigned 32-bit size field,
-not a Store-wide byte quota. A catalog size does not promise that a specific
-device can read or fit that game. The device checks its own filesystem,
-package loader and available storage. Java ME import, the achievement
-sidecar, private on-console tests, and system apps/drivers retain their
-separate limits.
-
-Native packages are stored only in the configured private GitHub build
-repository. PostgreSQL stores metadata, not build payloads.
+The build repository holds `sources/`, `results/`, `builds/` and `assets/`; PostgreSQL
+holds only metadata. The size of one source package is advertised to the website by the
+project endpoint. Network checks the space used by a project and by all projects before it
+reads an upload and answers 507 when it is spent. A finished package can be as large as
+the provider accepts for one file (100 MiB for GitHub); a console still checks its own
+file system, loader and free space.
 
 ### Signed Store catalog
 
 Store publishes one edition at `/v1/index.json`. Its signed root has
 `format: 1` and `schema: "arclet-store-v1"`. All pages and details
-belong to that immutable revision. The browser uses only the same-origin
+belong to that immutable revision. A detail lists its packages under
+`targets`, one per console architecture. The browser uses only the same-origin
 `/api/v1/store/catalog/v1/` proxy: the Network verifies the Store-certified
 signature, revision, game identity and size before returning documents. No
 client fetches another schema or origin on error. Browser installation requires
@@ -484,9 +468,9 @@ the currently ready edition; a stale selection cannot enqueue a job. Placement
 and final device storage checks still apply.
 
 Reconciliation is transactional. For builds it requires a matching project,
-original source hash, version, approved review and recorded successful-or-pending
-dispatch, with separate checks for archived sizes. The final served digest
-does not replace the original digest. Listing approval is checked separately.
+source digest, version, approved review, the reviewed build of every target and a
+recorded successful-or-pending dispatch. The digest of the signed package does not
+replace the digest of the reviewed build. Listing approval is checked separately.
 Neither reading the catalog nor adding a target grants approval.
 
 ### Retiring the empty PostgreSQL build archive

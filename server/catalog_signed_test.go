@@ -67,16 +67,18 @@ func newSignedCatalogFixture(t *testing.T, buildReview, listingReview int64) sig
 		"format": 1, "schema": signedCatalogSchema, "date": "2026-12-20", "revision": nativeFixtureRevision, "pages": 1, "total": 1,
 	})
 	main := map[string]any{"id": nativeFixtureID, "kind": "game", "name": map[string]string{"en": "Big Native Game"},
-		"description": map[string]string{"en": "160 MiB verified Store listing"}, "version": "0.2.8", "genre": "puzzle", "size": nativeFixtureBytes}
+		"description": map[string]string{"en": "160 MiB verified Store listing"}, "version": "0.2.8", "genre": "puzzle", "targets": map[string]any{"esp32s3": map[string]any{"size": nativeFixtureBytes}}}
 	f.fixtureJSON(t, "v1/"+nativeFixtureRevision+"/pages/1.json", map[string]any{
 		"format": 1, "revision": nativeFixtureRevision, "page": 1, "games": []any{main},
 	})
-	main["url"] = storeSite + "games/" + nativeFixtureID + "-0.2.8.arc"
-	main["sha512"] = nativeFixtureServed
-	main["build_sha512"] = nativeFixtureSource
+	if buildReview == 0 {
+		buildReview = 1
+	}
+	main["source_digest"] = nativeFixtureSource
 	main["review_id"] = buildReview
 	main["listing_review_id"] = listingReview
-	main["downloads"] = map[string]any{"esp32s3": map[string]any{"url": main["url"], "size": nativeFixtureBytes, "sha512": nativeFixtureServed}}
+	main["targets"] = map[string]any{"esp32s3": map[string]any{"url": storeSite + "games/" + nativeFixtureID + "-0.2.8.esp32s3.arc",
+		"size": nativeFixtureBytes, "sha512": nativeFixtureServed, "build_sha512": strings.Repeat("e", 128)}}
 	f.fixtureJSON(t, "v1/"+nativeFixtureRevision+"/games/"+nativeFixtureID+".json", map[string]any{
 		"format": 1, "revision": nativeFixtureRevision, "game": main,
 	})
@@ -250,8 +252,8 @@ func TestSignedCatalogVerifiedSnapshotRejectsInconsistentAndUntrusted(t *testing
 			}}
 			games, err := r.games(context.Background(), func(catalogSummary) bool { return true })
 			if name == "good" || name == "signed bridge index" {
-				if err != nil || len(games) != 1 || games[0].Size != nativeFixtureBytes || games[0].SHA512 != nativeFixtureServed ||
-					games[0].BuildHash != nativeFixtureSource || games[0].Downloads["esp32s3"].SHA512 != nativeFixtureServed {
+				if err != nil || len(games) != 1 || games[0].SourceDigest != nativeFixtureSource ||
+					games[0].Targets["esp32s3"].Size != nativeFixtureBytes || games[0].Targets["esp32s3"].SHA512 != nativeFixtureServed {
 					t.Fatalf("%+v %v", games, err)
 				}
 			} else if err == nil || len(games) != 0 {
@@ -268,7 +270,7 @@ func TestSignedCatalogUint32MetadataBoundary(t *testing.T) {
 	}
 	r := signedCatalogReader{root: f.root, get: f.get}
 	games, err := r.games(t.Context(), func(catalogSummary) bool { return true })
-	if err != nil || len(games) != 1 || games[0].Size != arcPackageMaxBytes || games[0].Downloads["esp32s3"].Size != arcPackageMaxBytes {
+	if err != nil || len(games) != 1 || games[0].Targets["esp32s3"].Size != arcPackageMaxBytes {
 		t.Fatalf("uint32 metadata: %+v %v", games, err)
 	}
 }
@@ -313,7 +315,8 @@ func TestSignedCatalogIndependentPublisherFixture(t *testing.T) {
 		if !large {
 			continue
 		}
-		path := filepath.Join(dir, "games", g.ID+".arc")
+		p := g.Targets["esp32s3"]
+		path := filepath.Join(dir, p.path())
 		f, e := os.Open(path)
 		if e != nil {
 			t.Fatal(e)
@@ -321,8 +324,8 @@ func TestSignedCatalogIndependentPublisherFixture(t *testing.T) {
 		sum := sha512.New()
 		length, e := io.Copy(sum, io.LimitReader(f, n+1))
 		f.Close()
-		if e != nil || n != g.Size || n != length || hex.EncodeToString(sum.Sum(nil)) != g.SHA512 {
-			t.Fatalf("published package %s: expected %d; signed %d; actual %d; error %v", g.ID, n, g.Size, length, e)
+		if e != nil || n != p.Size || n != length || hex.EncodeToString(sum.Sum(nil)) != p.SHA512 {
+			t.Fatalf("published package %s: expected %d; signed %d; actual %d; error %v", g.ID, n, p.Size, length, e)
 		}
 		delete(expected, g.ID)
 	}

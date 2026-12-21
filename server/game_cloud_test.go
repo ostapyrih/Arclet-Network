@@ -217,8 +217,8 @@ func verifyPrimaryGameCloud(t *testing.T, db *sql.DB) {
 	path := "v1/" + catalogRev
 	docs := map[string]string{
 		"v1/index.json":                   fmt.Sprintf(`{"format":1,"revision":%q,"date":"2026-12-17","schema":"arclet-store-v1","pages":1,"total":1}`, catalogRev),
-		path + "/pages/1.json":            fmt.Sprintf(`{"format":1,"revision":%q,"page":1,"games":[{"id":%q,"version":%q,"size":512}]}`, catalogRev, game, storeVersionText),
-		path + "/games/" + game + ".json": fmt.Sprintf(`{"format":1,"revision":%q,"game":{"id":%q,"version":%q,"sha512":%q,"url":"https://ostapyrih.github.io/Arclet-Store/games/fixture.arc","size":512,"build_sha512":%q,"review_id":%d,"downloads":{"esp32s3":{"sha512":%q,"url":"https://ostapyrih.github.io/Arclet-Store/games/fixture.arc","size":512}}}}`, catalogRev, game, storeVersionText, storeHash, storeSource, review, variant),
+		path + "/pages/1.json":            fmt.Sprintf(`{"format":1,"revision":%q,"page":1,"games":[{"id":%q,"version":%q,"targets":{"esp32":{"size":512},"esp32s3":{"size":512}}}]}`, catalogRev, game, storeVersionText),
+		path + "/games/" + game + ".json": fmt.Sprintf(`{"format":1,"revision":%q,"game":{"id":%q,"version":%q,"targets":{"esp32":{"sha512":%q,"url":"https://ostapyrih.github.io/Arclet-Store/games/fixture.arc","size":512,"build_sha512":%q},"esp32s3":{"build_sha512":%q,"sha512":%q,"url":"https://ostapyrih.github.io/Arclet-Store/games/fixture.arc","size":512}},"source_digest":%q,"review_id":%d}}`, catalogRev, game, storeVersionText, storeHash, storeHash, variant, variant, storeSource, review),
 	}
 	cfg := gameCloudConfig{db: db, signer: ed25519.NewKeyFromSeed(attestation).Public().(ed25519.PublicKey)}
 	moduleV := v + 2

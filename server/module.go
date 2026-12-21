@@ -12,7 +12,9 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"runtime"
+	"slices"
 	"time"
 
 	"github.com/tetratelabs/wazero"
@@ -45,20 +47,30 @@ func verifyCatalog(root ed25519.PublicKey, data, sig []byte) bool {
 }
 
 type catalogGame struct {
-	Sessions                 *sessionPolicy
-	World                    json.RawMessage `json:"world,omitempty"`
-	ID, Version, SHA512, URL string
-	Server                   int
-	Size                     int64
-	BuildHash                string                          `json:"build_sha512"`
-	ReviewID                 int64                           `json:"review_id"`
-	ListingReviewID          int64                           `json:"listing_review_id"`
-	Downloads                map[string]signedCatalogPackage `json:"downloads"`
+	Sessions        *sessionPolicy
+	World           json.RawMessage `json:"world,omitempty"`
+	ID, Version     string
+	Server          int
+	SourceDigest    string                          `json:"source_digest"`
+	ReviewID        int64                           `json:"review_id"`
+	ListingReviewID int64                           `json:"listing_review_id"`
+	Targets         map[string]signedCatalogPackage `json:"targets"`
 }
 
-func extract(g catalogGame, b []byte) ([]byte, int, error) {
+// serverPackage returns one target's package to read the server module from.
+// Every target of a release is built from the same server source.
+func (g catalogGame) serverPackage() (signedCatalogPackage, bool) {
+	for _, target := range slices.Sorted(maps.Keys(g.Targets)) {
+		if p := g.Targets[target]; p.Size > 0 && p.Size <= 2<<20 && buildHash.MatchString(p.SHA512) {
+			return p, true
+		}
+	}
+	return signedCatalogPackage{}, false
+}
+
+func extract(g catalogGame, p signedCatalogPackage, b []byte) ([]byte, int, error) {
 	sum := sha512.Sum512(b)
-	if len(b) < 100 || int64(len(b)) != g.Size || hex.EncodeToString(sum[:]) != g.SHA512 || string(b[:4]) != "ACL0" || le.Uint16(b[4:]) != abiPackageFormat {
+	if len(b) < 100 || int64(len(b)) != p.Size || hex.EncodeToString(sum[:]) != p.SHA512 || string(b[:4]) != "ACL0" || le.Uint16(b[4:]) != abiPackageFormat {
 		return nil, 0, invalidModule
 	}
 	off := int(le.Uint32(b[8:]))
@@ -97,7 +109,8 @@ func syncModules(ctx context.Context, db *sql.DB, root ed25519.PublicKey, get fe
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if (g.Server != 1 && g.Sessions == nil) || !awardGame.MatchString(g.ID) || g.Size <= 0 || g.Size > 2<<20 {
+		pkg, readable := g.serverPackage()
+		if (g.Server != 1 && g.Sessions == nil) || !awardGame.MatchString(g.ID) || !readable {
 			continue
 		}
 		var major, minor, patch int
@@ -115,10 +128,8 @@ func syncModules(ctx context.Context, db *sql.DB, root ed25519.PublicKey, get fe
 			// Import a verified exact build separately from the historical
 			// version-only policy. A missing lane registration never corrupts or
 			// suppresses the old worker's signed module import.
-			if buildHash.MatchString(g.SHA512) {
-				if e := syncServiceStoreBuild(ctx, db, g, version, get); e != nil {
-					log.Printf("game services catalog registration failed for %s v%s", g.ID, g.Version)
-				}
+			if e := syncServiceStoreBuild(ctx, db, g, version, get); e != nil {
+				log.Printf("game services catalog registration failed for %s v%s", g.ID, g.Version)
 			}
 			if !g.Sessions.WASM {
 				if err := installPolicy(db, g, version); err != nil {
@@ -150,12 +161,12 @@ func syncModules(ctx context.Context, db *sql.DB, root ed25519.PublicKey, get fe
 		if err != sql.ErrNoRows {
 			return err
 		}
-		data, e := get(ctx, "games/"+g.ID+"-"+g.Version+".arc", int(g.Size))
+		data, e := get(ctx, pkg.path(), int(pkg.Size))
 		if e != nil {
 			log.Print(e)
 			continue
 		}
-		wasm, v, e := extract(g, data)
+		wasm, v, e := extract(g, pkg, data)
 		if e != nil {
 			log.Print(e)
 			continue

@@ -417,8 +417,8 @@ export function DeveloperProjects({game,analytics,nick}:{game:string;nick:string
       <p>{item.project} · {item.nick}{item.listing_only?'':' · '+item.builds.map(b=>targetName(b.target)).join(', ')}{isStoreGenre(item.genre)&&` · ${genreLabel(item.genre)}`}</p>
       {item.listing_only
         ?<p><a href={storeGamePath(item.project)}>{t('Compare with the published listing','Порівняти з опублікованою сторінкою')}</a></p>
-        :<><PolicyLabel flags={item.builds[0].policy}/>{item.builds.map(b=><section key={b.sha512}><h4>{targetName(b.target)}</h4>
-          <BuildDetailsFacts compatibility={b.compatibility} inspection={b.package_inspection}/></section>)}
+        :<><PolicyLabel flags={item.builds[0].policy}/>{item.builds.map(b=><div key={b.sha512}><h4>{targetName(b.target)} · <a href={buildURL(item.project,b.sha512)}>{t('Download build','Завантажити збірку')}</a></h4>
+          <BuildDetailsFacts compatibility={b.compatibility} inspection={b.package_inspection}/></div>)}
           <TestBuild game={item.project} digest={item.sha512} builds={item.builds}/></>}
       <p>{item.description_en||item.description}</p>
       {item.title_en&&item.title&&item.title!==item.title_en&&<p lang="uk">{item.title}</p>}
@@ -428,7 +428,6 @@ export function DeveloperProjects({game,analytics,nick}:{game:string;nick:string
           <img key={slot} src={assetURL(item.project,item.assets[slot])} alt={label}/>)}
       </div>
       {!item.listing_only&&<>
-        <p><a href={buildURL(item.project,item.sha512)}>{t('Download build','Завантажити збірку')}</a></p>
         <p>{t('Test in Studio:','Тестування у Studio:')} <code>{`./arclet run ${item.project}.arc --test-build`}</code></p>
       </>}
       {item.listing_only&&item.removed_assets?.some(slot=>!item.assets[slot])&&
@@ -647,14 +646,14 @@ export function DeveloperProjects({game,analytics,nick}:{game:string;nick:string
                       :x.status==='building'?t('Building','Збирається'):t('Waiting to build','Чекає на збірку')}</span></p>
                     {x.error&&<pre className="release-build-log">{x.error}</pre>}
                   </div>)}
-                  {release.builds.map(b=><section key={b.sha512} className="release-target">
+                  {release.builds.map(b=><div key={b.sha512} className="release-target">
                     <p className="release-build-meta"><strong>{targetName(b.target)||b.architectures}</strong>
                       <span>{Math.ceil(b.bytes/1024)} KiB</span><code title={b.sha512}>{b.sha512.slice(0,12)}</code>
                       <PolicyLabel flags={b.policy}/>
                       {(detail.owned||testAccess==='active'||published)&&<a className="release-action" href={buildURL(game,b.sha512)}>{t('Download','Завантажити')}</a>}
                     </p>
                     <BuildDetailsFacts compatibility={b.compatibility} inspection={b.package_inspection}/>
-                  </section>)}
+                  </div>)}
                   {build&&<TestBuildDeadline build={build} now={testNow}/>}
                   <div className="release-actions">
                     {published&&<a className="release-action" href={storeURL}>{t('Open in Store','Відкрити в магазині')} →</a>}

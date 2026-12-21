@@ -1,6 +1,6 @@
 import {consoleApi as api} from './console-api'
 import {storeFragmentID,storeInstallSignInPath} from './site-route'
-import {capabilityFacts,systemVersionLabel} from './build-compatibility'
+import {systemVersionLabel} from './build-compatibility'
 import {GameTitle} from './game-title'
 import {hasGameUpdate} from './game-version'
 import {catalogGenre,genreLabel,storeGenres} from './store-genres'
@@ -30,7 +30,7 @@ const capabilityNames:Record<string,string>={
  rumble:t('Vibration','Вібрація'),local:t('Nearby multiplayer','Локальна мережева гра')
 }
 function capabilities(g:Game){
- const features=new Set([...(g.display||[]),...(g.requires?.features||[]),...(g.uses?.features||[])])
+ const features=new Set([...(g.display||[]),...(g.requires?.features||[])])
  const values=Array.from(features,key=>capabilityNames[key]||key)
  if(g.match)values.push(t('Online multiplayer','Онлайн-мультиплеєр'))
  if(g.requires?.axes)values.push(t('Analog controls','Аналогове керування'))
@@ -54,7 +54,7 @@ function ProductDetails({game:g}:{game:Game}){
   [t('System version','Версія системи'),g.systemVersion?systemVersionLabel(g.systemVersion):undefined],
   [t('Download size','Розмір файлу'),downloadSize(g)],
   [t('Game ID','ID гри'),g.id],
-  ...(g.compatibility?capabilityFacts(g.compatibility):[[t('Capabilities','Можливості'),capabilities(g)]]),
+  [t('Capabilities','Можливості'),capabilities(g)],
   [t('License','Ліцензія'),g.license],
  ]
  const source=g.source_url

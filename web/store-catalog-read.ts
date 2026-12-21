@@ -57,6 +57,12 @@ function catalogScope(data:Scope,revision:string):Scope{
  return data
 }
 const kindOK=(data:Scope)=>data.kind==null||data.kind===''||data.kind==='game'
+// Consoles differ in what they download; the page shows the largest package.
+function targetSizes(value:unknown):Record<string,number>{
+ const sizes=Object.entries(object(value)).map(([target,p])=>[target,object(p).size] as const)
+ if(!sizes.length||sizes.length>8||!sizes.every(([target,size])=>idPattern.test(target)&&nativeSizeOK(size)))throw invalid()
+ return Object.fromEntries(sizes) as Record<string,number>
+}
 const nativeSizeOK=(value:unknown):value is number=>
  typeof value==='number'&&Number.isSafeInteger(value)&&value>0&&value<=arcPackageMaxBytes
 
@@ -84,7 +90,7 @@ async function loadEdition(local:AbortSignal,response:Response):Promise<CatalogE
  const seen=new Set<string>()
  for(const g of games){
   if(typeof g.id!=='string'||!idPattern.test(g.id)||seen.has(g.id)||parseGameVersion(g.version)===undefined||
-     !kindOK(g)||!nativeSizeOK(g.size))throw invalid()
+     !kindOK(g)||!targetSizes(g.targets))throw invalid()
   seen.add(g.id)
  }
  if(seen.size!==total)throw invalid()
@@ -101,7 +107,7 @@ export function readStoreGame(revision:string,summary:CatalogGame,signal?:AbortS
   const {game}=catalogScope(await document(response,16384),revision)
   const data=object(game)
   if(data.id!==summary.id||data.version!==summary.version||!kindOK(data)||
-     (!nativeSizeOK(data.size)||data.size!==summary.size))throw invalid()
+     Math.max(...Object.values(targetSizes(data.targets)))!==summary.size)throw invalid()
   const full=parseCatalog({games:[data]},revision).get(summary.id)
   if(!full)throw invalid()
   return full

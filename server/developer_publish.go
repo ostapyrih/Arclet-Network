@@ -191,7 +191,7 @@ func markSignedPublication(ctx context.Context, tx interface {
  WHERE s.status='approved' AND NOT s.listing_only AND s.id=$1 AND s.project=$2 AND s.sha512=$3
  AND s.dispatch_at=$5 AND s.workflow_run=$6 AND NOT s.workflow_failed
  AND b.project=s.project AND b.source_digest=s.sha512 AND b.version=$4`,
-			g.ReviewID, g.ID, g.BuildHash, version, d.at, d.run); err != nil {
+			g.ReviewID, g.ID, g.SourceDigest, version, d.at, d.run); err != nil {
 			return err
 		}
 	}

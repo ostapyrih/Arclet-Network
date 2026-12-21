@@ -42,15 +42,20 @@ def use_v1_catalog(page, games=(), revision='1'*64):
 
 def v1_documents(catalog, revision='1'*64):
     """Public pages contain summary fields; full details only under the revision."""
-    games = [{'size':1024,**g} for g in catalog['games']]
+    games = []
+    for g in catalog['games']:
+        g = dict(g)  # `size` is the fixtures' shorthand for both packages
+        package = dict(url=base+'games/demo.arc', size=g.pop('size',1024), sha512='a'*128, build_sha512='b'*128)
+        games.append({'targets':dict(esp32=package,esp32s3=package),**g})
     scope = dict(format=1, revision=revision)
     prefix = 'v1/'+revision
     pages = [games[i:i+8] for i in range(0, len(games), 8)]
     files = {'v1/index.json': dict(scope, date='2026-12-16', schema="arclet-store-v1", pages=len(pages), total=len(games))}
-    fields = ('id', 'name', 'genre', 'version', 'size', 'arch', 'min_system', 'abi', 'display', 'requires',
+    fields = ('id', 'name', 'genre', 'version', 'min_system', 'abi', 'display', 'requires',
               'icon_base64', 'cover', 'kind', 'publisher', 'author', 'server')
     for n, rows in enumerate(pages, 1):
         summaries = [dict({k:g[k] for k in fields if k in g},
+                          targets={name:dict(size=p['size']) for name,p in g['targets'].items()},
                           description={lang: str(body)[:30] for lang, body in g.get('description', {}).items()})
                      for g in rows]
         files[f'{prefix}/pages/{n}.json'] = dict(scope, page=n, games=summaries)

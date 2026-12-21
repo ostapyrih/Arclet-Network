@@ -271,18 +271,14 @@ type gameCloudLease struct {
 }
 
 // Signed catalog only, via fixed first-party fetcher. A nonzero review ID
-// links the *public* served digest to the private uploaded build, even for
-// per-architecture files. No signing key or URL comes from the device.
+// links the *public* served digest of any target to the private release. No signing key or URL comes from the device.
 func (a gameCloudLaunch) storeTarget(g catalogGame) bool {
 	n := *a.Version
-	if g.ID != a.Game || g.Version != fmt.Sprintf("%d.%d.%d", n>>16, n>>8&255, n&255) || !buildHash.MatchString(g.BuildHash) || g.ReviewID <= 0 {
+	if g.ID != a.Game || g.Version != fmt.Sprintf("%d.%d.%d", n>>16, n>>8&255, n&255) || g.ReviewID <= 0 {
 		return false
 	}
-	if g.SHA512 == a.SHA512 && g.Size > 0 && g.Size <= 2<<20 {
-		return true
-	}
-	for _, arch := range []string{"esp32", "esp32s3"} {
-		if d, ok := g.Downloads[arch]; ok && d.SHA512 == a.SHA512 && d.Size > 0 && d.Size <= 2<<20 {
+	for _, p := range g.Targets {
+		if p.SHA512 == a.SHA512 && p.Size > 0 && p.Size <= 2<<20 {
 			return true
 		}
 	}
@@ -344,7 +340,7 @@ func (cfg gameCloudConfig) launch(w http.ResponseWriter, r *http.Request) {
 			gameCloudError(w, 403, "denied")
 			return
 		}
-		a.review, a.private = sql.NullInt64{Int64: g.ReviewID, Valid: true}, g.BuildHash
+		a.review, a.private = sql.NullInt64{Int64: g.ReviewID, Valid: true}, g.SourceDigest
 	}
 	tx, e := cfg.db.BeginTx(ctx, nil)
 	if e != nil {
