@@ -203,6 +203,9 @@ func main() {
 	handler.Handle("POST /api/v1/developer/assets/{game}/{key}", assets)
 	handler.Handle("GET /api/v1/developer/assets/{game}/{key}", assets)
 	handler.Handle("POST /api/v1/developer/cli/{action}", developerCLI(db))
+	players := testPlayers(db)
+	handler.Handle("POST /api/v1/developer/test-players/{number}", players)
+	handler.Handle("DELETE /api/v1/developer/test-players/{number}", players)
 	handler.HandleFunc("GET /developer/", func(w http.ResponseWriter, r *http.Request) { http.ServeFile(w, r, "/web/index.html") })
 	handler.HandleFunc("GET /id/account/{$}", func(w http.ResponseWriter, r *http.Request) {
 		http.ServeFile(w, r, "/web/index.html")

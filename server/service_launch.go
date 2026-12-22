@@ -100,6 +100,15 @@ func resolveServiceProof(ctx context.Context, tx *sql.Tx, in serviceLaunchReques
 	if e != nil {
 		return zero, e
 	}
+	player := out.AccountID
+	if in.Developer {
+		e = tx.QueryRowContext(ctx, testPlayerOwner, player).Scan(&player)
+	} else if test, err := isTestPlayer(ctx, tx, player); err != nil || test {
+		e = errors.Join(err, errDenied)
+	}
+	if e != nil {
+		return zero, e
+	}
 	switch {
 	case in.Developer:
 		k.Environment = realmDevelopment
@@ -107,7 +116,7 @@ func resolveServiceProof(ctx context.Context, tx *sql.Tx, in serviceLaunchReques
  JOIN developer_builds b ON b.project=s.game AND b.version=s.version AND b.release_digest=s.build_sha512
  JOIN developer_projects p ON p.game=s.game AND p.owner_id=$4
  WHERE s.game=$1 AND s.version=$2 AND b.sha512=$3 AND s.environment='development' FOR SHARE OF s,b,p`,
-			k.Game, k.Version, k.SHA512, out.AccountID).Scan(&k.SHA512)
+			k.Game, k.Version, k.SHA512, player).Scan(&k.SHA512)
 	case in.LaunchID > 0:
 		k.Environment = realmTesters
 		var permit []byte

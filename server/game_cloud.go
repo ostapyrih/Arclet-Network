@@ -410,6 +410,10 @@ func (cfg gameCloudConfig) gameCloudPublication(ctx context.Context, tx *sql.Tx,
 		if err != nil || owner == a.uid {
 			return err
 		}
+		var developer int64
+		if err = tx.QueryRowContext(ctx, testPlayerOwner, a.uid).Scan(&developer); err != nil || developer == owner {
+			return err
+		}
 		if a.kind != "database" {
 			return errDenied
 		}
@@ -417,6 +421,9 @@ func (cfg gameCloudConfig) gameCloudPublication(ctx context.Context, tx *sql.Tx,
 		var granted bool
 		return tx.QueryRowContext(ctx, `SELECT true FROM public.developer_database_players
  WHERE project=$1 AND account_id=$2 AND granted_by=$3`+lock, a.game, a.uid, owner).Scan(&granted)
+	}
+	if test, err := isTestPlayer(ctx, tx, a.uid); err != nil || test {
+		return errors.Join(err, errDenied)
 	}
 	if a.realm == "production" && !a.job.Valid && a.review.Valid {
 		var ok bool

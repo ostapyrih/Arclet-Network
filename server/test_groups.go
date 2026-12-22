@@ -62,7 +62,7 @@ func editTestGroup(ctx context.Context, tx *sql.Tx, uid int64, in request, out *
 			return errConflict
 		}
 		var tester int64
-		if err := tx.QueryRowContext(ctx, `SELECT id FROM accounts WHERE lower(nick)=lower($1) AND id<>$2`, nick, uid).Scan(&tester); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT id FROM accounts WHERE lower(nick)=lower($1) AND id<>$2`+notTestPlayer, nick, uid).Scan(&tester); err != nil {
 			return err
 		}
 		if in.Action == "uninvite" {

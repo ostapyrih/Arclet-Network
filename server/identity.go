@@ -327,6 +327,15 @@ func action(ctx context.Context, tx *sql.Tx, op string, in request, out *result)
 		} else if in.Device != "" {
 			return errDenied
 		}
+		if op != "me" && op != "logout" {
+			// A test player plays Development builds and does nothing else.
+			if test, err := isTestPlayer(ctx, tx, uid); err != nil || test {
+				if err == nil && op != "sync" {
+					err = errDenied
+				}
+				return err
+			}
+		}
 		if op == "award-art" {
 			if !slot.Valid || in.Device == "" {
 				return errDenied

@@ -6,6 +6,7 @@ import (
 	"crypto/sha512"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -158,4 +159,78 @@ func TestStudioDevelopment(t *testing.T) {
 	control(owner, dev, "grant-player", nick, 200)
 	call("GET", key, lease, "", "", 403)
 	call("GET", key, launch(req, 200), "", "", 200)
+
+	// Test players of the owner need no account and no grant, in Development only.
+	players := testPlayers(db)
+	mux.Handle("POST /players/{number}", players)
+	mux.Handle("DELETE /players/{number}", players)
+	virtual := secret(32)
+	sign := func(token, number string, slot, want int) string {
+		t.Helper()
+		data := call("POST", "/players/"+number, token, fmt.Sprintf(`{"device":"%x","slot":%d}`, digest(virtual), slot), "", want)
+		var out struct{ Token, Nick string }
+		if want == 200 {
+			must(json.Unmarshal(data, &out))
+			if !strings.HasPrefix(out.Nick, "Player"+number+"_") {
+				t.Fatalf("unexpected nick %q", out.Nick)
+			}
+		}
+		return out.Token
+	}
+	call("POST", "/players/1", secret(32), `{}`, "", 401)
+	sign(owner, "5", 0, 404)
+	req.Device = virtual
+	session = sign(owner, "1", 0, 200)
+	key = gameCloudDBPath + "inventory/slot1"
+	lease = launch(req, 200)
+	call("GET", key, lease, "", "", 404) // not the data of GardenTester
+	call("PUT", key, lease, `{"d":1}`, "0", 204)
+	mode(true, false)
+	call("GET", key, lease, "", "", 403)
+	mode(true, true)
+	bad = req
+	bad.Developer = false
+	launch(bad, 403)
+	first := session
+	session = sign(owner, "2", 0, 200) // the console changes hands, and the first key ends
+	call("GET", key, launch(req, 200), "", "", 404)
+	session = first
+	launch(req, 403)
+	session = sign(owner, "1", 0, 200)
+	call("GET", key, launch(req, 200), "", "", 200)
+	sign(guest, "1", 0, 409) // somebody else's console
+	lookup := func(q string, args ...any) (n int) { t.Helper(); must(db.QueryRow(q, args...).Scan(&n)); return }
+	uid := lookup("SELECT account_id FROM developer_test_players WHERE owner_id=1 AND number=1")
+	var playerNick string
+	must(db.QueryRow("SELECT nick FROM accounts WHERE id=$1", uid).Scan(&playerNick))
+	do := func(op string, in request) error {
+		tx, err := db.Begin()
+		must(err)
+		defer tx.Rollback()
+		in.Device, in.Token = virtual, session
+		return action(t.Context(), tx, op, in, &result{})
+	}
+	must(do("me", request{}))
+	must(do("sync", request{Action: "home"}))
+	for _, op := range []string{"social", "enqueue", "links", "package", "lobby"} {
+		if err := do(op, request{Action: "friends"}); !errors.Is(err, errDenied) {
+			t.Fatalf("%s of a test player: %v", op, err)
+		}
+	}
+	tx, err := db.Begin()
+	must(err)
+	if err = social(t.Context(), tx, 2, request{Action: "request", Nick: playerNick}, &result{}); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("a test player was found by nick: %v", err)
+	}
+	must(tx.Rollback())
+	call("DELETE", "/players/1", owner, "", "", 204)
+	launch(req, 403)
+	session = sign(owner, "1", 0, 200)
+	call("GET", key, launch(req, 200), "", "", 404)
+	if n := lookup("SELECT count(*) FROM developer_test_players"); n != 2 {
+		t.Fatalf("%d test players", n)
+	}
+	// A person's profile on the console is never replaced.
+	exec("INSERT INTO profile_links(device,slot,account_id) VALUES($1,1,1)", digest(virtual))
+	sign(owner, "2", 1, 409)
 }

@@ -109,7 +109,7 @@ func social(ctx context.Context, tx *sql.Tx, uid int64, in request, out *result)
 		if !nickRE.MatchString(in.Nick) {
 			return errDenied
 		}
-		if err := tx.QueryRowContext(ctx, "SELECT id FROM accounts WHERE lower(nick)=lower($1)", in.Nick).Scan(&target); err != nil {
+		if err := tx.QueryRowContext(ctx, "SELECT id FROM accounts WHERE lower(nick)=lower($1)"+notTestPlayer, in.Nick).Scan(&target); err != nil {
 			return err
 		}
 	}
