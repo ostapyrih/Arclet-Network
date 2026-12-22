@@ -2,90 +2,28 @@ package main
 
 import (
 	"context"
+	"database/sql"
+	_ "embed"
 	"encoding/binary"
-	"encoding/json"
+	"errors"
+	"io"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/ostapyrih/Arclet-Network/server/internal/clouddata"
 )
 
-const fixtureModuleOperation = `{"operation":"put","collection":"module-only","key":"round1","schema":1,"document":{"score":37}}`
-
-func mailboxWasm(op string) []byte {
-	// One page, four exports, no WASM imports or start. Mode 0 writes the
-	// embedded operation in the mailbox using memory.copy, mode 200 returns
-	// true, other host statuses return false. This is a local Go test fixture.
-	appendU := func(b []byte, n int) []byte { return binary.AppendUvarint(b, uint64(n)) }
-	appendS := func(b []byte, n int) []byte {
-		for {
-			c := byte(n & 127)
-			n >>= 7
-			if n == 0 && c&64 == 0 || n == -1 && c&64 != 0 {
-				return append(b, c)
-			}
-			b = append(b, c|128)
-		}
-	}
-	section := func(b []byte, code byte, value []byte) []byte {
-		return append(appendU(append(b, code), len(value)), value...)
-	}
-	i32 := func(b []byte, n int) []byte { return appendS(append(b, 0x41), n) }
-	b := []byte{0, 97, 115, 109, 1, 0, 0, 0}
-	b = section(b, 1, []byte{3, 0x60, 0, 1, 127, 0x60, 3, 127, 127, 127, 1, 127, 0x60, 2, 127, 127, 1, 127})
-	b = section(b, 3, []byte{5, 0, 1, 0, 2, 0})
-	b = section(b, 5, []byte{1, 1, 1, 1})
-	exports := []byte{6}
-	for i, name := range []string{"arc_buffer", "arc_event", "arc_cloud_buffer", "arc_cloud_rpc", "arc_cloud_size", "memory"} {
-		exports = append(appendU(exports, len(name)), []byte(name)...)
-		if i < 5 {
-			exports = append(exports, 0, byte(i))
-		} else {
-			exports = append(exports, 2, 0)
-		}
-	}
-	b = section(b, 7, exports)
-	body := []byte{0, 0x20, 1, 0x45, 0x04, 127}
-	body = i32(body, 1024)
-	body = i32(body, 10000)
-	body = i32(body, len(op))
-	body = append(body, 0xfc, 10, 0, 0)
-	body = i32(body, len(op))
-	body = append(body, 0x05, 0x20, 1)
-	body = i32(body, 200)
-	body = append(body, 0x46, 0x04, 127)
-	body = i32(body, 1024)
-	body = i32(body, 10100)
-	body = i32(body, 4)
-	body = append(body, 0xfc, 10, 0, 0)
-	body = i32(body, -4)
-	body = append(body, 0x05)
-	body = i32(body, 1024)
-	body = i32(body, 10104)
-	body = i32(body, 5)
-	body = append(body, 0xfc, 10, 0, 0)
-	body = i32(body, -5)
-	body = append(body, 0x0b, 0x0b, 0x0b)
-	codes := []byte{5}
-	for _, c := range [][]byte{{0, 0x41, 0, 0x0b}, {0, 0x41, 0, 0x0b}, append(i32([]byte{0}, 1024), 0x0b), body, append(i32([]byte{0}, 8192), 0x0b)} {
-		codes = append(appendU(codes, len(c)), c...)
-	}
-	b = section(b, 10, codes)
-	data := []byte{2, 0}
-	data = i32(data, 10000)
-	data = append(data, 0x0b)
-	data = append(appendU(data, len(op)), []byte(op)...)
-	data = append(data, 0)
-	data = i32(data, 10100)
-	data = append(data, 0x0b, 9)
-	data = append(data, []byte("truefalse")...)
-	return section(b, 11, data)
-}
+// Built from testdata/cloud_module.cpp with the SDK that games use.
+//
+//go:embed testdata/cloud_module.wasm
+var cloudModuleFixture []byte
 
 type fixtureCloudActor struct{ calls int }
 
 func (a *fixtureCloudActor) Execute(_ context.Context, op clouddata.ModuleOperation) (clouddata.ModuleResult, error) {
 	a.calls++
-	if op.Operation != "put" || op.Collection != "module-only" || op.Key != "round1" || !json.Valid(op.Document) {
+	if op.Operation != "put" || op.Collection != "module-only" || op.Key != "round1" || string(op.Document) != `{"score":37}` {
 		return clouddata.ModuleResult{}, clouddata.ErrInvalid
 	}
 	return clouddata.ModuleResult{Revision: 1}, nil
@@ -93,8 +31,113 @@ func (a *fixtureCloudActor) Execute(_ context.Context, op clouddata.ModuleOperat
 
 func TestCloudModuleMailbox(t *testing.T) {
 	actor := &fixtureCloudActor{}
-	got, err := executeCloudModule(t.Context(), actor, mailboxWasm(fixtureModuleOperation), 1, cloudModuleInvocation{Method: "award"})
-	if err != nil || string(got) != "true" || actor.calls != 1 {
-		t.Fatalf("mailbox: %s %v %d", got, err, actor.calls)
+	run := func(method string) ([]byte, error) {
+		got, _, err := executeCloudModule(t.Context(), actor, cloudModuleFixture, 1, cloudModuleInvocation{Method: method})
+		return got, err
+	}
+	if got, err := run("award"); err != nil || string(got) != "true" || actor.calls != 1 {
+		t.Fatalf("mailbox: %q %v %d", got, err, actor.calls)
+	}
+	for _, method := range []string{"refuse", "unknown"} {
+		if _, err := run(method); !errors.Is(err, errCallRefused) {
+			t.Fatalf("%s: %v", method, err)
+		}
+	}
+}
+
+// The SDK client against the real store, then a match that keeps a world.
+func verifyServerCode(t *testing.T, db *sql.DB, game string) {
+	run := func(q string, args ...any) {
+		t.Helper()
+		if _, e := db.Exec(q, args...); e != nil {
+			t.Fatal(e)
+		}
+	}
+	for _, c := range []struct {
+		name, kind string
+		shared     bool
+	}{{"module-own", "database", false}, {"module-world", "files", true}} {
+		run(`INSERT INTO arclet_game_cloud.cd_collections(environment,game,name,kind,schema_version,shared,access_rules)
+ VALUES('development',$1,$2,$3,1,$4,'{"version":1}')`, game, c.name, c.kind, c.shared)
+	}
+	run("UPDATE arclet_game_cloud.game_access SET enabled=true,files_enabled=true WHERE environment='development' AND game=$1", game)
+	cfg := gameCloudConfig{db: db, filesInspect: func(_ context.Context, r io.Reader) error { _, e := io.Copy(io.Discard, r); return e }}
+	key := serviceBuildKey{Game: game, Environment: realmDevelopment, Version: 1, SHA512: strings.Repeat("d", 128)}
+	tx, e := db.Begin()
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer tx.Rollback()
+	data, e := clouddata.NewModuleData(key.Environment, key.Game, key.SHA512, 1, cfg.filesInspect)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if e = data.Begin(t.Context(), tx); e != nil {
+		t.Fatal(e)
+	}
+	got, _, e := executeCloudModule(t.Context(), data, cloudModuleFixture, 1, cloudModuleInvocation{Method: "everything", Input: make([]byte, 64)})
+	if e != nil || len(got) != 4 || binary.LittleEndian.Uint32(got) != 119 {
+		t.Fatalf("SDK client: %v %v", got, e)
+	}
+	if e = tx.Commit(); e != nil {
+		t.Fatal(e)
+	}
+
+	h, e := beginHub(db, 0)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer h.shutdown()
+	read := func(starts int) bool {
+		var ok bool
+		e := db.QueryRow(`SELECT EXISTS(SELECT FROM arclet_game_cloud.cd_objects WHERE environment='development' AND game=$1
+ AND name='module-only' AND key='world' AND (document->>'starts')::int=$2)`, game, starts).Scan(&ok)
+		if e != nil {
+			t.Fatal(e)
+		}
+		return ok
+	}
+	start := func(k serviceBuildKey, private bool) *match {
+		vm, e := newVM(cloudModuleFixture)
+		if e != nil {
+			t.Fatal(e)
+		}
+		vm.persistent = true
+		if e = vm.hook("arc_init", 2); e != nil {
+			t.Fatal(e)
+		}
+		r := &match{serviceBuild: k, privateMatch: private, config: &sessionConfig{tag: "world", mode: "wasm", capacity: 2}, sealed: true, machine: vm, queue: make(chan packet, 4),
+			room: lobbyView{Code: secret(6), Game: game, Version: 1}, instance: &liveInstance{persistent: true, lastOccupied: time.Now(), stop: make(chan struct{}, 1), done: make(chan struct{})}}
+		h.mu.Lock()
+		h.rooms[r.room.Code] = r
+		h.mu.Unlock()
+		h.active.Add(1)
+		go h.run(r)
+		return r
+	}
+	stop := func(r *match) {
+		r.instance.stop <- struct{}{}
+		select {
+		case <-r.instance.done:
+		case <-time.After(5 * time.Second):
+			t.Fatal("match did not stop")
+		}
+	}
+	// Without a mounted service, and in an unverified private session, a match
+	// runs but reaches no data.
+	stop(start(key, false))
+	h.cloud.Store(&cfg)
+	stop(start(serviceBuildKey{}, true))
+	if read(1) {
+		t.Fatal("match wrote without access")
+	}
+	for starts := 1; starts <= 3; starts++ {
+		r := start(key, false)
+		for wait := time.Now(); !read(starts); time.Sleep(10 * time.Millisecond) {
+			if time.Since(wait) > 5*time.Second {
+				t.Fatalf("world did not load for start %d", starts)
+			}
+		}
+		stop(r) // saves the world that the next start loads
 	}
 }

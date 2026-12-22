@@ -243,13 +243,6 @@ func verifyProdBridge(t *testing.T, prod, dev *sql.DB, source []byte, testSeed [
 		record.Action = op
 		post(devSrv, "scoped-lobby", dv, record, 401)
 	}
-	var total int
-	for _, db := range []*sql.DB{prod, dev} {
-		must(db.QueryRow("SELECT count(*) FROM game_records WHERE collection='bridge'").Scan(&total))
-		if total != 0 {
-			t.Fatal("retired bridge action changed storage")
-		}
-	}
 	checkCloud := verifyBridgeCloud(t, devSrv, cc, dv, localActor, scope)
 	currentDown.Store(true)
 	checkCloud(403)

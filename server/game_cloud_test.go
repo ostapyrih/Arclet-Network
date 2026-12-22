@@ -233,7 +233,7 @@ func verifyPrimaryGameCloud(t *testing.T, db *sql.DB) {
 	}
 	cfg := gameCloudConfig{db: db, signer: ed25519.NewKeyFromSeed(attestation).Public().(ed25519.PublicKey)}
 	moduleV := v + 2
-	moduleCode := mailboxWasm(fixtureModuleOperation)
+	moduleCode := cloudModuleFixture
 	modulePkg := renamedPackage(inspectedPackageFixture(0, moduleCode, packagePermitNet, 0, func(b []byte) {
 		le.PutUint32(b[fxManifest+8:], uint32(moduleV))
 	}), game)
@@ -274,7 +274,7 @@ func verifyPrimaryGameCloud(t *testing.T, db *sql.DB) {
 	srv := httptest.NewTLSServer(&mux)
 	defer srv.Close()
 	cfg.host = strings.TrimPrefix(srv.URL, "https://")
-	mux.Handle("POST /api/v1/id/{op}", identity(db, &hub{db: db}, cfg.legacyCloudRPC))
+	mux.Handle("POST /api/v1/id/{op}", identity(db, &hub{db: db}, cfg.serverCall))
 	must(mountGameCloud(&mux, cfg))
 	if browser {
 		mux.HandleFunc("GET /developer/games/{game}/{$}", func(w http.ResponseWriter, r *http.Request) { http.ServeFile(w, r, "../web/index.html") })
@@ -791,7 +791,7 @@ SELECT environment,game,name,kind,2,'other_player',schema_version,bytes,sha256
 	call("PUT", moduleKey, moduleLease, "", []byte(`{"score":37}`), "0", 403)
 	call("GET", moduleKey, moduleLease, "", nil, "", 404)
 	const nativeNonce = "fixture9012"
-	nativeModuleRPC := request{Action: "gameRPC", Text: "cdb_award", Code: nativeNonce, Token: ownerSession, Device: ownerDevice, Slot: *moduleLaunch.Slot, Game: game, Version: &moduleV}
+	nativeModuleRPC := request{Action: "gameRPC", Text: "award", Code: nativeNonce, Token: ownerSession, Device: ownerDevice, Slot: *moduleLaunch.Slot, Game: game, Version: &moduleV}
 	badNative := nativeModuleRPC
 	badNative.Version = &v
 	id("", "lobby", badNative, 403)
@@ -809,8 +809,18 @@ SELECT environment,game,name,kind,2,'other_player',schema_version,bytes,sha256
 		t.Fatalf("module fetched %d times", moduleFetches)
 	}
 	collision := nativeModuleRPC
-	collision.Text = "cdb_other"
+	collision.Text = "other"
 	id("", "lobby", collision, 409)
+	exec("UPDATE arclet_game_cloud.game_leases SET valid_until=statement_timestamp()-interval '10 minutes' WHERE session=$1", digest(ownerSession))
+	call("GET", moduleKey, moduleLease, "", nil, "", 403)
+	later := nativeModuleRPC
+	later.Code = "fixture9014"
+	id("", "lobby", later, 200) // the game stayed open longer than its last lease
+	moduleLease = launch(moduleLaunch, ownerSession, 200)
+	refused := nativeModuleRPC
+	refused.Text, refused.Code = "refuse", "fixture9013"
+	id("", "lobby", refused, 409)
+	call("GET", gameCloudDBPath+"module-only/refused", moduleLease, "", nil, "", 404)
 	devLease = launch(local, ownerSession, 200)
 	control(ownerCookie, "development", "disable", "", 200)
 	call("GET", key, devLease, "", nil, "", 403)
@@ -832,6 +842,7 @@ SELECT environment,game,name,kind,2,'other_player',schema_version,bytes,sha256
 		t.Fatal("generic service modified canary data")
 	}
 	t.Run("server-rights", func(t *testing.T) { verifyModuleData(t, db, game) })
+	t.Run("server-code", func(t *testing.T) { verifyServerCode(t, db, game) })
 	t.Run("files-storage", func(t *testing.T) { verifyPrimaryFilesStorage(t, db, game) })
 	t.Log("same primary: owner config, actual Testers queue + device claim, signed Store catalog/variant launch, owner Development grants, readbacks and three-realm isolation, CAS, expired/removed permissions")
 }

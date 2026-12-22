@@ -3,12 +3,13 @@ package main
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"os"
 )
 
 // An owner-facing smoke check of this exact Development module. Use a fresh
 // sandbox and synthetic caller, pass the fixed health method with empty
-// payload/state, and discard the result. Never enter the live RPC storage path.
+// input, and discard the result. It sees no Database or Files.
 func probeRuntime(ctx context.Context, tx *sql.Tx, uid int64, in request, out *result) error {
 	if os.Getenv("ARCLET_ENV") != "development" || in.Environment != "" && in.Environment != realmDevelopment || in.Device != "" || !projectID.MatchString(in.Game) || in.Version == nil || !buildHash.MatchString(in.Code) {
 		return errDenied
@@ -25,36 +26,18 @@ func probeRuntime(ctx context.Context, tx *sql.Tx, uid int64, in request, out *r
 	if err != nil {
 		return err
 	}
-	vm, err := newVM(code)
-	if err != nil {
-		out.Code = "invalid_module"
-		return nil
-	}
-	defer vm.close()
-	if !vm.hasRPC() {
+	_, _, err = executeCloudModule(ctx, noCloudData{}, code, 1, cloudModuleInvocation{Method: "health"})
+	switch {
+	case err == nil:
+		out.Code = "ok"
+	case errors.Is(err, errRuntimeUnavailable):
 		out.Code = "module_unavailable"
-		return nil
-	}
-	var input [230]byte
-	le.PutUint64(input[:8], 1)
-	copy(input[8:33], "health")
-	if !vm.module.Memory().Write(vm.ptr, input[:]) {
+	case errors.Is(err, invalidModule):
 		out.Code = "invalid_module"
-		return nil
-	}
-	result, _, err := execute(ctx, vm.module.ExportedFunction("arc_rpc"))
-	if err != nil {
+	case errors.Is(err, errCallRefused):
+		out.Code = "invalid_reply"
+	default:
 		out.Code = runtimeFailureReason(err)
-		return nil
 	}
-	if len(result) != 1 || result[0] > 128 {
-		out.Code = "invalid_reply"
-		return nil
-	}
-	if _, ok := vm.module.Memory().Read(vm.ptr, uint32(result[0])); !ok {
-		out.Code = "invalid_reply"
-		return nil
-	}
-	out.Code = "ok"
 	return nil
 }

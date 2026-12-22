@@ -3,8 +3,8 @@
 Database is opt-in. The same Arclet Network API and PostgreSQL instance handle
 Testers and the Store. **Development**, **Testers** and **Production** are separate realms in
 `arclet_game_cloud`, not separate deployments and not client-supplied runtime
-modes. This does not read or modify Save Backups, private WASM/RPC state,
-legacy Game Records, the isolated Dev candidate, or the one-off canary.
+modes. This does not read or modify Save Backups,
+the isolated Dev candidate, or the one-off canary.
 There is no unsigned fallback, public data endpoint or update to the Store
 catalog. [Cloud Files](cloud-files-preview.md) is a separate namespace with
 its own route and rules.

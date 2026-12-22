@@ -367,9 +367,6 @@ func action(ctx context.Context, tx *sql.Tx, op string, in request, out *result)
 				if strings.HasPrefix(in.Action, "cloud") {
 					return cloud(ctx, tx, uid, in, out)
 				}
-				if in.Action == "gameRPC" {
-					return gameRPC(ctx, tx, uid, in, out)
-				}
 				if strings.HasPrefix(in.Action, "data") {
 					return errDenied
 				}
@@ -621,7 +618,7 @@ func identityWithCatalog(db *sql.DB, matches *hub, publish storeDispatcher, stor
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 		defer cancel()
-		if op == "lobby" && in.Action == "gameRPC" && strings.HasPrefix(in.Text, "cdb_") {
+		if op == "lobby" && in.Action == "gameRPC" {
 			if len(cloudRPC) == 0 || cloudRPC[0] == nil {
 				fail(403, "denied")
 				return
@@ -632,7 +629,7 @@ func identityWithCatalog(db *sql.DB, matches *hub, publish storeDispatcher, stor
 				send(200, out)
 			case errors.Is(e, clouddata.ErrDenied), errors.Is(e, errDenied):
 				fail(403, "denied")
-			case errors.Is(e, clouddata.ErrConflict):
+			case errors.Is(e, clouddata.ErrConflict), errors.Is(e, errCallRefused):
 				fail(409, "conflict")
 			case errors.Is(e, clouddata.ErrQuota):
 				fail(429, "busy")

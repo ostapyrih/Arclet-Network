@@ -55,6 +55,7 @@ type match struct {
 	players               [maxPlayers]*seat
 	queue                 chan packet
 	machine               *vm
+	cloud                 *matchCloud // owned by the run loop
 	mu                    sync.Mutex
 	closed                bool
 }
@@ -70,6 +71,8 @@ type hub struct {
 	creation       sync.Mutex
 	mu             sync.RWMutex
 	db             *sql.DB
+	cloud          atomic.Pointer[gameCloudConfig] // nil until Cloud Data is mounted
+	cloudSlots     chan struct{}
 	socket         *net.UDPConn
 	rooms          map[string]*match
 	routes         map[uint64]*match
@@ -80,7 +83,7 @@ func beginHub(db *sql.DB, port int) (*hub, error) {
 	if err != nil {
 		return nil, err
 	}
-	h := &hub{stop: make(chan struct{}), db: db, socket: conn, rooms: map[string]*match{}, routes: map[uint64]*match{}}
+	h := &hub{stop: make(chan struct{}), db: db, cloudSlots: make(chan struct{}, 4), socket: conn, rooms: map[string]*match{}, routes: map[uint64]*match{}}
 	if db != nil {
 		h.active.Add(1)
 		go h.collect()
@@ -195,9 +198,6 @@ func (h *hub) reserveLocked(reply *result, mode string, create bool) error {
 		return errConflict
 	}
 	if r.config != nil && r.machine != nil && r.players[pos] == nil {
-		if err = h.loadAdmission(r, reply.player); err != nil {
-			return err
-		}
 		if err = r.machine.hook("arc_accept", uint64(reply.player), uint64(pos)); err != nil {
 			return err
 		}
@@ -446,9 +446,13 @@ func (h *hub) run(r *match) {
 	if r.instance != nil {
 		control = r.instance.stop
 	}
+	h.openCloud(r)
 	for {
 		var err error
 		select {
+		case reply := <-r.cloud.replied():
+			r.mu.Lock()
+			err = h.cloudReply(r, reply)
 		case <-control:
 			r.mu.Lock()
 			err = errInstanceStopped
@@ -466,6 +470,9 @@ func (h *hub) run(r *match) {
 			r.mu.Lock()
 			err = h.refresh(r)
 		}
+		if err == nil {
+			err = h.cloudPoll(r)
+		}
 		if err != nil {
 			r.closed = true
 			if r.machine != nil && (r.machine.module.IsClosed() || err == invalidModule || errors.Is(err, errRuntimeBudget) || errors.Is(err, errRuntimeDeadline)) {
@@ -482,7 +489,6 @@ func (h *hub) run(r *match) {
 				if !r.machine.module.IsClosed() {
 					h.dispatch(r, 5, 0, nil)
 				}
-				r.machine.close()
 			}
 			for i, s := range r.players {
 				if s != nil && s.addr != nil {
@@ -491,6 +497,14 @@ func (h *hub) run(r *match) {
 				}
 			}
 			r.mu.Unlock()
+			// A closed match accepts nobody, and its instance cannot start again
+			// before the last save is done.
+			h.cloudDrain(r)
+			if r.machine != nil {
+				r.mu.Lock()
+				r.machine.close()
+				r.mu.Unlock()
+			}
 			h.instanceExit(r, err)
 			h.mu.Lock()
 			for id, room := range h.routes {
@@ -508,46 +522,4 @@ func (h *hub) run(r *match) {
 		}
 		r.mu.Unlock()
 	}
-}
-
-// A signed module may select one private server-written record for admission.
-// Copy only the authenticated player's state into the isolated session VM.
-func (h *hub) loadAdmission(r *match, player int64) error {
-	v := r.machine
-	f := v.module.ExportedFunction("arc_record")
-	if f == nil {
-		return nil
-	}
-	if r.serviceBuild.Environment != "" {
-		// This retired, unscoped game_records lookup predates launch
-		// realms. No new lane may read it; use scoped Cloud Data instead.
-		return errDenied
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-	defer cancel()
-	res, cost, e := execute(ctx, f)
-	v.spent += cost
-	if v.measure != nil {
-		v.measure(cost)
-	}
-	if e != nil || len(res) != 1 || res[0] < 1 || res[0] > 24 {
-		return errConflict
-	}
-	b, ok := v.module.Memory().Read(v.ptr, uint32(res[0]))
-	if !ok || !sessionName.Match(b) {
-		return errConflict
-	}
-	var stored []byte
-	err := h.db.QueryRowContext(ctx, "SELECT value FROM game_records WHERE game=$1 AND owner_id=$2 AND collection='rpc' AND key=$3", r.room.Game, player, string(b)).Scan(&stored)
-	if err != nil && err != sql.ErrNoRows {
-		return err
-	}
-	var packet [230]byte
-	packet[0] = byte(len(stored))
-	copy(packet[1:], stored)
-	if !v.module.Memory().Write(v.ptr, packet[:]) {
-		return invalidModule
-	}
-	h.recordRoomUsage(r, 0, consumption{reads: 1})
-	return nil
 }

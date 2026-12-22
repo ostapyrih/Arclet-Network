@@ -406,7 +406,7 @@ func (s *Store) changeInTx(ctx context.Context, tx *sql.Tx, a Scope, u mutation,
 	if s.checkTx != nil && s.checkTx(ctx, tx, a) != nil {
 		return 0, ErrDenied
 	}
-	if !a.Expires.After(time.Now()) {
+	if !a.Server && !a.Expires.After(time.Now()) {
 		return 0, ErrDenied
 	}
 	return rev, nil

@@ -216,13 +216,22 @@ type vm struct {
 	spent      time.Duration
 }
 
-func (v *vm) hasRPC() bool {
-	fn := v.module.ExportedFunction("arc_rpc")
-	return fn != nil && len(fn.Definition().ParamTypes()) == 0 &&
-		bytes.Equal(fn.Definition().ResultTypes(), []byte{api.ValueTypeI32})
+func (v *vm) close() { v.rt.Close(context.Background()) }
+
+// One table of functions with a fixed bound: C++ function pointers and
+// coroutines call through it.
+func smallFunctionTable(b []byte) bool {
+	if len(b) < 5 || !bytes.Equal(b[:3], []byte{1, 112, 1}) {
+		return false
+	}
+	low, n := binary.Uvarint(b[3:])
+	if n <= 0 {
+		return false
+	}
+	high, m := binary.Uvarint(b[3+n:])
+	return m > 0 && 3+n+m == len(b) && low <= high && high <= 1024
 }
 
-func (v *vm) close() { v.rt.Close(context.Background()) }
 func allowedServiceWASM(code []byte) bool {
 	if len(code) < 8 || len(code) > 65536 {
 		return false
@@ -234,7 +243,7 @@ func allowedServiceWASM(code []byte) bool {
 			return false
 		}
 		end := 1 + k + int(size)
-		if b[0] == 2 || b[0] == 8 || b[0] == 4 && !bytes.Equal(b[1+k:end], []byte{1, 112, 1, 1, 1}) {
+		if b[0] == 2 || b[0] == 8 || b[0] == 4 && !smallFunctionTable(b[1+k:min(end, len(b))]) {
 			return false
 		}
 		b = b[end:]
@@ -287,6 +296,10 @@ func execute(parent context.Context, fn api.Function, args ...uint64) ([]uint64,
 // Budget enforcement may use elapsed time when thread accounting is unavailable.
 // Only publish CPU when both readings succeeded on the same thread.
 func executeMeasured(parent context.Context, cpu *time.Duration, fn api.Function, args ...uint64) ([]uint64, time.Duration, error) {
+	return executeWithin(parent, cpu, 5*time.Millisecond, fn, args...)
+}
+
+func executeWithin(parent context.Context, cpu *time.Duration, limit time.Duration, fn api.Function, args ...uint64) ([]uint64, time.Duration, error) {
 	ctx, cancel := context.WithTimeout(parent, 100*time.Millisecond)
 	defer cancel()
 	runtime.LockOSThread()
@@ -304,7 +317,7 @@ func executeMeasured(parent context.Context, cpu *time.Duration, fn api.Function
 	}
 	if ctx.Err() == context.DeadlineExceeded {
 		err = errRuntimeDeadline
-	} else if err == nil && cost > 5*time.Millisecond {
+	} else if err == nil && cost > limit {
 		err = errRuntimeBudget
 	}
 	return result, cost, err

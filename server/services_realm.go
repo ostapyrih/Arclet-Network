@@ -150,7 +150,7 @@ func loadScopedServicesWithQueues(ctx context.Context, tx *sql.Tx, g *gameUsage,
 	exact := exactQueues != nil && exactServiceLanesOnPrimary()
 
 	s := gameServices{Queues: json.RawMessage("[]"), Versions: json.RawMessage("[]"), Releases: json.RawMessage("[]"),
-		Collections: json.RawMessage("[]"), UsageMonth: month, SnapshotAt: time.Now().UTC()}
+		UsageMonth: month, SnapshotAt: time.Now().UTC()}
 	sf := servicesRealmScope(g.Realm)
 	runtimeScope, err := runtimeInventoryScope(ctx, tx, g.Realm)
 	if err != nil {
@@ -204,10 +204,7 @@ func loadScopedServicesWithQueues(ctx context.Context, tx *sql.Tx, g *gameUsage,
 			return err
 		}
 		s.Queues, err = exactQueues(ctx, tx, g.Game, uid, g.Realm)
-		if err != nil || g.Realm != realmProduction {
-			return err
-		}
-		return loadLegacySharedCollections(ctx, tx, g.Game, &s)
+		return err
 	}
 	if sf.Matchmaking != scopeAvailable && !sf.RPCProbe {
 		return nil
@@ -243,18 +240,9 @@ func loadScopedServicesWithQueues(ctx context.Context, tx *sql.Tx, g *gameUsage,
 		return err
 	}
 	if sf.Matchmaking == scopeAvailable {
-		if err = tx.QueryRowContext(ctx, scopedQueueRowsSQL, g.Game, uid).Scan(&s.Queues); err != nil {
-			return err
-		}
-		return loadLegacySharedCollections(ctx, tx, g.Game, &s)
+		return tx.QueryRowContext(ctx, scopedQueueRowsSQL, g.Game, uid).Scan(&s.Queues)
 	}
 	return nil
-}
-
-func loadLegacySharedCollections(ctx context.Context, tx *sql.Tx, game string, s *gameServices) error {
-	return tx.QueryRowContext(ctx, `SELECT coalesce(json_agg(c),'[]'::json) FROM (
- SELECT 'shared' AS kind,'' AS collection,count(*) AS records,sum(octet_length(value)) AS bytes
- FROM shared_rpc WHERE game=$1 HAVING count(*)>0) c`, game).Scan(&s.Collections)
 }
 
 // Actual runtime or queue selection must verify the exact Store build before

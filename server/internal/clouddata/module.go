@@ -12,9 +12,10 @@ import (
 
 // ModuleData is a game's own server code acting on its Database and Files. It
 // bypasses collection rules, which only guard player requests, and reaches
-// every player's objects, but never leaves the launch's game and environment.
-// It is bound to one transaction and never exported by an HTTP handler. Create
-// it from a verified device launch after resolving the exact module bytes.
+// every player's objects, but never leaves its game and environment. A call from
+// a game acts for the verified calling player; a match or Runtime has no player.
+// It is never exported by an HTTP handler. Create it only for module bytes that
+// were resolved for exactly this game, environment and build.
 type ModuleData struct {
 	store   Store
 	actor   Scope
@@ -24,87 +25,98 @@ type ModuleData struct {
 }
 
 const (
-	moduleListPage = 32
+	ModuleListPage = 100
 	moduleReadPart = 48 << 10
 )
 
-func NewModuleData(ctx context.Context, tx *sql.Tx, launch Launch, inspect Inspect) (*ModuleData, error) {
-	if tx == nil || launch.Server || launch.Binding == ([32]byte{}) || !digest.MatchString(launch.BuildSHA512) {
+func NewModuleData(environment, game, build string, account int64, inspect Inspect) (*ModuleData, error) {
+	if environment == "" || !gameID.MatchString(game) || !digest.MatchString(build) || account < 0 {
 		return nil, ErrDenied
 	}
-	a := launch.Scope
-	a.Server, a.Device = true, ""
+	return &ModuleData{store: Store{env: environment, gameDatabase: true, inspect: inspect},
+		actor: Scope{Environment: environment, Game: game, BuildSHA512: build, AccountID: account, Server: true}}, nil
+}
+
+// Begin binds the next operations to one transaction and reads what the owner
+// has enabled now. Parts of a file may span transactions.
+func (d *ModuleData) Begin(ctx context.Context, tx *sql.Tx) error {
+	a := &d.actor
+	a.CanDatabase, a.CanFiles, d.tx = false, false, tx
 	err := tx.QueryRowContext(ctx, `SELECT enabled,files_enabled FROM arclet_game_cloud.game_access
  WHERE environment=$1 AND game=$2`, a.Environment, a.Game).Scan(&a.CanDatabase, &a.CanFiles)
-	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			err = ErrDenied
-		}
-		return nil, err
+	if errors.Is(err, sql.ErrNoRows) {
+		err = ErrDenied
 	}
-	a.CanFiles = a.CanFiles && inspect != nil
-	return &ModuleData{store: Store{env: a.Environment, gameDatabase: true, inspect: inspect}, actor: a, tx: tx}, nil
+	a.CanFiles = a.CanFiles && d.store.inspect != nil
+	return err
 }
 
 // ModuleOperation: Owner picks a player's objects in a private collection, the
 // calling player by default. Without Revision a write replaces what is there;
 // with 0 it only creates.
 type ModuleOperation struct {
-	Operation  string          `json:"operation"`
-	Kind       Kind            `json:"kind,omitempty"`
-	Collection string          `json:"collection"`
-	Key        string          `json:"key,omitempty"`
-	Owner      int64           `json:"owner,omitempty"`
-	Schema     int             `json:"schema,omitempty"`
-	Revision   *int64          `json:"revision,omitempty"`
-	Document   json.RawMessage `json:"document,omitempty"`
+	Operation, Collection, Key string
+	Kind                       Kind
+	Owner                      int64
+	Schema                     int
+	Revision                   *int64
+	Document                   json.RawMessage
 	// Files travel in parts: get reads Size bytes at Offset, put with More keeps
 	// Data until the last part arrives.
-	Data   []byte `json:"data,omitempty"`
-	More   bool   `json:"more,omitempty"`
-	Offset int    `json:"offset,omitempty"`
-	Size   int    `json:"size,omitempty"`
-	// A page of list starts after this key; All lists every player's objects,
-	// ordered by player, and continues after Owner and After together.
-	After string `json:"after,omitempty"`
-	All   bool   `json:"all,omitempty"`
+	Data   []byte
+	More   bool
+	Offset int
+	// Size is also the page of a list. It starts after the key After; All lists
+	// every player's objects, ordered by player, after Owner and After together.
+	Size  int
+	After string
+	All   bool
 }
 
 type ModuleItem struct {
-	Owner    int64  `json:"owner,omitempty"`
-	Key      string `json:"key"`
-	Revision int64  `json:"revision"`
-	Bytes    int    `json:"bytes"`
+	Owner    int64
+	Key      string
+	Revision int64
+	Bytes    int
 }
 
 type ModuleResult struct {
-	Revision int64           `json:"revision,omitempty"`
-	Schema   int             `json:"schema,omitempty"`
-	Document json.RawMessage `json:"document,omitempty"`
-	Bytes    int             `json:"bytes,omitempty"` // of the whole file
-	Data     []byte          `json:"data,omitempty"`
-	Items    []ModuleItem    `json:"items,omitempty"`
-	More     bool            `json:"more,omitempty"` // another page follows
+	Revision int64
+	Schema   int
+	Document json.RawMessage
+	Bytes    int // of the whole file
+	Data     []byte
+	Items    []ModuleItem
+	More     bool // another page follows
 }
 
 func (d *ModuleData) Execute(ctx context.Context, op ModuleOperation) (out ModuleResult, err error) {
-	if op.Kind == "" {
-		op.Kind = Database
-	}
 	list, files := op.Operation == "list", op.Kind == Files
-	if !label.MatchString(op.Collection) || op.Owner < 0 || (op.Kind != Database && !files) ||
+	if d.tx == nil || !label.MatchString(op.Collection) || op.Owner < 0 || (op.Kind != Database && !files) ||
 		op.Schema < 0 || op.Revision != nil && *op.Revision < 0 ||
 		list != (op.Key == "") || !list && !label.MatchString(op.Key) || !list && (op.After != "" || op.All) ||
 		op.Operation != "put" && (len(op.Document) != 0 || len(op.Data) != 0 || op.More) ||
-		!(files && op.Operation == "get") && (op.Offset != 0 || op.Size != 0) {
+		!(files && op.Operation == "get") && op.Offset != 0 || !(files && op.Operation == "get" || list) && op.Size != 0 {
 		return out, ErrInvalid
 	}
-	if _, err = d.store.validateScope(d.actor, op.Kind); err != nil {
-		return out, err
+	if files && !d.actor.CanFiles || !files && !d.actor.CanDatabase {
+		return out, ErrDenied
 	}
 	k := Key{Kind: op.Kind, Collection: op.Collection, Name: op.Key, Owner: op.Owner}
 	if k.Owner == 0 {
 		k.Owner = d.actor.AccountID
+	}
+	if k.Owner == 0 {
+		// Without a calling player only a shared collection needs no owner. Its
+		// objects have none, so the placeholder never reaches a row.
+		k.Owner = 1
+		p, e := d.store.getPolicy(ctx, d.tx, d.actor, k, false)
+		if e != nil {
+			return out, e
+		}
+		if !p.shared && !op.All {
+			return out, ErrInvalid
+		}
 	}
 	switch op.Operation {
 	case "get":
@@ -113,7 +125,7 @@ func (d *ModuleData) Execute(ctx context.Context, op ModuleOperation) (out Modul
 		}
 		return d.get(ctx, k, op)
 	case "list":
-		if op.Schema != 0 || op.Revision != nil || op.After != "" && !label.MatchString(op.After) {
+		if op.Schema != 0 || op.Revision != nil || op.After != "" && !label.MatchString(op.After) || op.Size < 1 || op.Size > ModuleListPage {
 			return out, ErrInvalid
 		}
 		return d.list(ctx, k, op)
@@ -188,7 +200,7 @@ func (d *ModuleData) list(ctx context.Context, k Key, op ModuleOperation) (out M
 		where, args[4] = " AND (owner_id,key)>($5,$6)", op.Owner
 	}
 	rows, err := d.tx.QueryContext(ctx, "SELECT coalesce(owner_id,0),key,revision,bytes FROM arclet_game_cloud.cd_objects WHERE "+collection+where+
-		" ORDER BY owner_id,key LIMIT $7", append(args, moduleListPage+1)...)
+		" ORDER BY owner_id,key LIMIT $7", append(args, op.Size+1)...)
 	if err != nil {
 		return out, err
 	}
@@ -198,7 +210,7 @@ func (d *ModuleData) list(ctx context.Context, k Key, op ModuleOperation) (out M
 		if err = rows.Scan(&i.Owner, &i.Key, &i.Revision, &i.Bytes); err != nil {
 			return out, err
 		}
-		if len(out.Items) == moduleListPage {
+		if len(out.Items) == op.Size {
 			out.More = true
 			break
 		}
@@ -256,7 +268,7 @@ func (d *ModuleData) write(ctx context.Context, k Key, op ModuleOperation) (out 
 			return nil
 		}
 	}
-	if k.Owner != d.actor.AccountID {
+	if op.Owner != 0 && op.Owner != d.actor.AccountID {
 		var known bool
 		if err = d.tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT FROM public.accounts WHERE id=$1)", k.Owner).Scan(&known); err != nil {
 			return out, err

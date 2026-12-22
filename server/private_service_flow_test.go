@@ -168,8 +168,6 @@ func TestPrivateServiceFlow(t *testing.T) {
 	const game = "garden"
 	v := 0x010203
 	sqlRun(control, "INSERT INTO session_policy VALUES('garden',$1,4,true,true,false,false)", v)
-	sqlRun(dev, "INSERT INTO game_records(game,owner_id,collection,key,value,public) VALUES('garden',2,'inventory','slot1',decode('dd','hex'),true)")
-	sqlRun(control, "INSERT INTO game_records(game,owner_id,collection,key,value,public) VALUES('garden',2,'inventory','slot1',decode('ee','hex'),false)")
 	// Structurally valid relay metadata only. Never executed, shared online or
 	// treated as a release. The artifact fetch function reads a local byte slice.
 	blob := renamedPackage(inspectedPackageFixture(0, nil, packagePermitNet, 0x53010403, func(b []byte) {
@@ -281,12 +279,6 @@ func TestPrivateServiceFlow(t *testing.T) {
 		bare.ServiceBuild = ""
 		post("lobby", bare, 401)
 	}
-	// Old public row survives intact but cannot be used or counted in Services.
-	var old string
-	must(dev.QueryRow("SELECT encode(value,'hex') FROM game_records WHERE game='garden' AND owner_id=2 AND collection='inventory' AND key='slot1'").Scan(&old))
-	if old != "dd" {
-		t.Fatal("retained record changed")
-	}
 	status := post("usage", request{Game: game}, 200)
 	if len(status.Usage) != 1 {
 		t.Fatal("missing Services usage")
@@ -329,11 +321,6 @@ func TestPrivateServiceFlow(t *testing.T) {
 	issuePaired(401)
 	post("services/preflight", pre, 401)
 	post("services/lobby", data, 401)
-	var before string
-	must(control.QueryRow("SELECT encode(value,'hex') FROM game_records WHERE game='garden' AND owner_id=2 AND collection='inventory' AND key='slot1'").Scan(&before))
-	if before != "ee" {
-		t.Fatal("control changed")
-	}
 	for _, db := range []*sql.DB{dev, control} {
 		var rows int
 		must(db.QueryRow("SELECT (SELECT count(*) FROM cloud_saves)+(SELECT count(*) FROM achievements)").Scan(&rows))

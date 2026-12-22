@@ -56,47 +56,16 @@ func verifyRetiredGameRecordsAndRuntime(t *testing.T, db *sql.DB, game string, v
 		}
 		return out
 	}
-	var rev int64
-	if e := db.QueryRow("SELECT revision FROM game_records WHERE game=$1 AND owner_id=2 AND collection='inventory' AND key='slot1'", game).Scan(&rev); e != nil {
-		t.Fatal(e)
-	}
 	for _, action := range []string{"dataRead", "dataWrite", "dataList", "dataDelete"} {
 		q := request{Action: action, Version: &v, Text: "inventory", Detail: "slot1"}
-		if action == "dataWrite" || action == "dataDelete" {
-			q.Job = rev
-		}
 		if action == "dataWrite" {
 			q.Operation = "aa"
 		}
 		post(q, 401)
 	}
 
-	// The test WASM returns 1 and leaves byte 0 of arc_rpc input untouched.
-	// The authenticated account low byte (2) is therefore the result.
-	module := serviceWASMFixture(true, false)
-	module[len(module)-2] = 1
-	exec("UPDATE session_policy SET wasm=true WHERE game=$1 AND version=$2", game, v)
-	exec("INSERT INTO match_modules(game,version,wasm) VALUES($1,$2,$3)", game, v, module)
-	for _, method := range []string{"inventory", "shared_inventory"} {
-		rpc := request{Action: "gameRPC", Version: &v, Text: method, Operation: "aa", Code: "unique_" + method[:3]}
-		for i := 0; i < 2; i++ {
-			if out := post(rpc, 200); out.Value != "02" {
-				t.Fatalf("RPC result: %q", out.Value)
-			}
-		}
-		rpc.Operation = "ab"
-		post(rpc, 409)
-	}
-	var retained, private, shared string
-	if err := db.QueryRow(`SELECT encode(a.value,'hex'),encode(b.value,'hex'),encode(c.value,'hex')
- FROM game_records a JOIN game_records b ON a.game=b.game AND a.owner_id=b.owner_id JOIN shared_rpc c ON c.game=a.game
- WHERE a.game=$1 AND a.owner_id=2 AND a.collection='inventory' AND a.key='slot1'
- AND b.collection='rpc' AND b.key='inventory' AND NOT b.public AND c.method='shared_inventory'`, game).Scan(&retained, &private, &shared); err != nil {
-		t.Fatal(err)
-	}
-	if retained != "ee" || private != "02" || shared != "02" {
-		t.Fatal("RPC must update only its own state")
-	}
+	// A server call has one path, through the Cloud lease of its launch.
+	post(request{Action: "gameRPC", Version: &v, Text: "inventory", Code: "unique_1"}, 403)
 
 	if script := os.Getenv("ARCLET_STUDIO_MATCH_WIRE"); script != "" {
 		verifyStudioMatchWire(t, db, game, v, device, token, script)
@@ -119,7 +88,7 @@ func verifyRetiredGameRecordsAndRuntime(t *testing.T, db *sql.DB, game string, v
 		t.Fatal("backup round trip failed")
 	}
 	verifyRetiredGameRecordsDraft(t, db, game)
-	t.Log("Production-mode public Records denied; retained row unchanged; private and shared WASM RPC and OS Save Backups worked")
+	t.Log("Records actions denied; OS Save Backups worked")
 }
 
 // Optional cross-repo Studio integration. Test peer and both network sockets

@@ -78,10 +78,12 @@ func inspectUploadedWASM(parent context.Context, code []byte) (*inspectedWASM, e
 		!wasmExportShape(exports["arc_event"], api.ValueTypeI32, api.ValueTypeI32, api.ValueTypeI32) {
 		return nil, buildCompatibilityError("WASM server module is missing the required memory, arc_buffer or arc_event interface.")
 	}
-	if f := exports["arc_rpc"]; f != nil && !wasmExportShape(f) {
-		return nil, buildCompatibilityError("Invalid WASM export signature for arc_rpc.")
+	calls := exports["arc_cloud_rpc"]
+	if calls != nil && (!wasmExportShape(calls, api.ValueTypeI32, api.ValueTypeI32) ||
+		!wasmExportShape(exports["arc_cloud_buffer"]) || !wasmExportShape(exports["arc_cloud_size"])) {
+		return nil, buildCompatibilityError("Invalid WASM export signature for arc_cloud_rpc.")
 	}
-	return &inspectedWASM{Version: 1, Bytes: uint32(len(code)), RPCExport: exports["arc_rpc"] != nil}, nil
+	return &inspectedWASM{Version: 1, Bytes: uint32(len(code)), RPCExport: calls != nil}, nil
 }
 
 // Domain tokens can be read from the signed header, but machine-code

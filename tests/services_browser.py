@@ -98,7 +98,7 @@ def route(r):
         if action=='status':
             kind=body.get('kind','database')
             return r.fulfill(json=dict(game=game,environment=env,kind=kind,enabled=True,collectionLimit=8,
-                collections=[dict(name='inventory',items=1,itemLimit=64,bytes=64,shared=False,rulesRevision=0)]))
+                collections=[dict(name='inventory',items=1,bytes=64,shared=False,rulesRevision=0)]))
         if action=='list':
             files=[] if r.request.headers.get('arclet-console-files')=='1' else [dict(key='loadout',size=11,revision='1')]
             return r.fulfill(json=dict(files=files))
@@ -219,10 +219,7 @@ def route(r):
                    diagnostics='not-separated' if mode.get('diagnostics_disabled')==realm else 'available',
                    achievements={'production':'store','testers':'test-builds','development':'drafts'}[realm],
                    achievementProgress='not-separated',rpcProbe=realm=='development')
-        services = dict(scope=scope,versions=[], collections=[
-                            dict(kind='cloud', collection='', records=2, bytes=96),
-                            dict(kind='record', collection='inventory', records=1, bytes=48),
-                            dict(kind='shared', collection='', records=1, bytes=25)],
+        services = dict(scope=scope,versions=[],
                         joinablePublicSessionCount=1, achievements=10,
                         maxRecords=5, usageMonth=period, snapshotAt='2026-12-16T19:11:10Z', releases=store_samples, queues=queues)
         data = dict(Game=game, Environment=mode['environment'], Realm=realm, Minutes=23 if period=='2023-02' else 12, AvgCCU=1,
@@ -235,7 +232,7 @@ def route(r):
         if not production:
             data.update(Calls=21 if realm=='development' else 33,ComputeSeconds=.205,Minutes=6,AvgCCU=1,
                         Peak=2,Ingress=42,Egress=54,Rooms=[],Errors=[])
-            services.update(queues=lane_queues[realm],collections=[],releases=[dev_build if realm=='development' else testers_build])
+            services.update(queues=lane_queues[realm],releases=[dev_build if realm=='development' else testers_build])
         if realm=='testers':
             services['testAchievementBuilds']=[
                 dict(version=0x10001,build_sha512=testers_sha,declarations=[dict(id='tester-only',title='Tester only',goal=5)]),
@@ -244,7 +241,7 @@ def route(r):
             ]
         if mode['usage']=='empty':
             data.update(Minutes=0,AvgCCU=0,Peak=0,Ingress=0,Egress=0,Calls=0,ComputeSeconds=0,Rooms=[],Errors=[])
-            services.update(releases=[],versions=[],collections=[],queues=[])
+            services.update(releases=[],versions=[],queues=[])
         if mode.get('wrong_realm')==realm:
             data['Realm']='development' if realm=='production' else 'production'
         if mode['usage']=='hold' or mode.get('hold_realm')==realm:
@@ -450,9 +447,6 @@ with sync_playwright() as pw:
     expect(svc.get_by_text('Execution timed out',exact=True)).to_be_visible()
     expect(svc.locator('.svc-usage')).to_contain_text('WASM calls')
     expect(svc.locator('.svc-usage')).not_to_contain_text('Inbound')
-    svc.get_by_text('Server state',exact=True).click()
-    expect(svc.get_by_text('25 B',exact=True)).to_be_visible()
-    assert svc.get_by_text('96 B',exact=True).count()==0
 
     # Obsolete drafts aren't displayed or applied on Runtime.
     p.evaluate("([key,rev])=>sessionStorage.setItem(key,JSON.stringify({revision:rev,flags:{runtime:true}}))",

@@ -382,10 +382,7 @@ func (h *hub) makeQueueRoomForBuild(ctx context.Context, tx *sql.Tx, in request,
 			return nil, e
 		}
 		for i, p := range roster {
-			if e = h.loadAdmission(r, p.id); e == nil {
-				e = vm.hook("arc_accept", uint64(p.id), uint64(i))
-			}
-			if e != nil {
+			if e = vm.hook("arc_accept", uint64(p.id), uint64(i)); e != nil {
 				vm.close()
 				return nil, e
 			}

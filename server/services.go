@@ -148,7 +148,6 @@ type gameServices struct {
 	TestAchievementBuilds      *[]scopedTestBuild `json:"testAchievementBuilds,omitempty"`
 	Queues                     json.RawMessage    `json:"queues,omitempty"`
 	Versions                   json.RawMessage    `json:"versions"`
-	Collections                json.RawMessage    `json:"collections"`
 	JoinablePublicSessionCount int                `json:"joinablePublicSessionCount"`
 	Achievements               *int64             `json:"achievements"`
 	UsageMonth                 string             `json:"usageMonth"`
@@ -211,10 +210,6 @@ func services(ctx context.Context, tx *sql.Tx, g *gameUsage, month string, uid i
  'versions',(SELECT json_agg(v ORDER BY v.version DESC) FROM (
  SELECT version,wasm,relay,capacity,player_create FROM session_policy WHERE game=$1
  UNION ALL SELECT version,true,false,0,false FROM match_modules m WHERE game=$1 AND NOT EXISTS(SELECT FROM session_policy s WHERE s.game=m.game AND s.version=m.version)) v),
- 'collections',(SELECT json_agg(c ORDER BY c.bytes DESC) FROM (
- SELECT 'shared' AS kind,'' AS collection,count(*) AS records,sum(octet_length(value)) AS bytes FROM shared_rpc WHERE game=$1 HAVING count(*)>0
- UNION ALL SELECT 'cloud','',count(*),sum(size_bytes) FROM cloud_saves WHERE game=$1 HAVING count(*)>0
-) c),
  'achievements',(SELECT count(*) FROM achievements WHERE game=$1 AND progress=goal)
  )`, g.Game).Scan(&b)
 	if err != nil {

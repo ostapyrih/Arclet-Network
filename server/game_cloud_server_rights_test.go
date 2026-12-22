@@ -10,7 +10,6 @@ import (
 	"os"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/ostapyrih/Arclet-Network/server/internal/clouddata"
 )
@@ -45,10 +44,11 @@ func verifyModuleData(t *testing.T, db *sql.DB, game string) {
 		t.Fatal(e)
 	}
 	defer tx.Rollback()
-	launch := clouddata.Launch{Scope: clouddata.Scope{Environment: "development", Game: game, BuildSHA512: strings.Repeat("a", 128),
-		Version: 1, AccountID: 1, Device: "fixture", Expires: time.Now().Add(time.Minute), CanDatabase: true}, Binding: [32]byte{1}}
-	d, e := clouddata.NewModuleData(t.Context(), tx, launch, func(_ context.Context, r io.Reader) error { _, e := io.Copy(io.Discard, r); return e })
+	d, e := clouddata.NewModuleData("development", game, strings.Repeat("a", 128), 1, func(_ context.Context, r io.Reader) error { _, e := io.Copy(io.Discard, r); return e })
 	if e != nil {
+		t.Fatal(e)
+	}
+	if e = d.Begin(t.Context(), tx); e != nil {
 		t.Fatal(e)
 	}
 	do := func(op string, want error) clouddata.ModuleResult {
@@ -56,6 +56,15 @@ func verifyModuleData(t *testing.T, db *sql.DB, game string) {
 		var in clouddata.ModuleOperation
 		if e := json.Unmarshal([]byte(op), &in); e != nil {
 			t.Fatal(e)
+		}
+		if in.Kind == "" {
+			in.Kind = clouddata.Database
+		}
+		if string(in.Document) == "null" {
+			in.Document = nil
+		}
+		if in.Operation == "list" {
+			in.Size = 32
 		}
 		out, e := d.Execute(t.Context(), in)
 		if !errors.Is(e, want) {

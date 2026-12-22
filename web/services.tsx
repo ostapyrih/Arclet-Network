@@ -18,7 +18,6 @@ type Release=Policy&{
   build_sha512:string;stage:'production'|'development'|'testers'|'unregistered';registered:boolean;published:boolean
   wasm_registered:boolean;queue_eligible:boolean;rpc:boolean|null;kind:'sessions'|'unconfigured';registered_from?:'store'|'development';development_build_sha512?:string
 }
-type Collection={kind:string;collection:string;records:number;bytes:number}
 type ScopeAvailability='available'|'not-separated'|'unavailable'
 type Scope={
   matchmaking:ScopeAvailability;runtime:ScopeAvailability;diagnostics:ScopeAvailability
@@ -32,7 +31,7 @@ type Usage={
   Services:{
     scope?:Scope;testAchievementBuilds?:TestAchievementBuild[]
     snapshotAt?:string;usageMonth?:string;joinablePublicSessionCount?:number
-    queues?:QueueView[];releases?:Release[]|null;versions:Policy[]|null;collections:Collection[]|null;achievements:number|null}
+    queues?:QueueView[];releases?:Release[]|null;versions:Policy[]|null;achievements:number|null}
 }
 const num=(n:number)=>n>0&&n<0.001?'<0.001':n.toLocaleString(language,{maximumFractionDigits:3})
 const size=(n:number)=>n<1024?num(n)+' B':n<1048576?num(n/1024)+' KiB':num(n/1048576)+' MiB'
@@ -87,13 +86,13 @@ function Registration({services:s,probeGame}:{services:Usage['Services'];probeGa
       s.releases.map(v=>{
         const ready=v.registered&&v.kind==='sessions'&&v.wasm_registered&&v.rpc===true
         const canProbe=v.stage==='development'&&ready&&v.development_build_sha512
-        const state=ready?t('arc_rpc verified','arc_rpc перевірено'):
+        const state=ready?t('Server calls ready','Виклики сервера готові'):
           !v.registered?t('Not registered','Не зареєстровано'):v.wasm_registered&&v.rpc==null?t('RPC unknown','RPC не перевірено'):t('RPC not ready','RPC не готовий')
         const note=!v.registered?(v.wasm&&!v.wasm_registered?t('WASM module missing.','Немає модуля WASM.'):t('Check build registration.','Перевір реєстрацію збірки.')):
           !v.wasm?t('No WASM requested in game.json.','У game.json не вказано WASM.') :
           !v.wasm_registered?t('WASM module missing.','Немає модуля WASM.'):
           v.kind!=='sessions'?t('RPC requires a Sessions policy.','Для RPC потрібна політика сесій.'):
-          v.rpc===false?t('Add the arc_rpc export.','Додай експорт arc_rpc.'):t('WASM module registered','Модуль WASM зареєстровано')
+          v.rpc===false?t('Include arclet/cloud_server.h in the server code.','Підключи arclet/cloud_server.h у серверному коді.'):t('WASM module registered','Модуль WASM зареєстровано')
         return <div key={v.build_sha512||v.version} className="svc-rpc-row svc-version">
           <div><strong>v{version(v.version)}{v.published?' · Store':v.stage==='development'?' · Development':v.stage==='testers'?' · Testers':v.stage==='production'?' · Production':''}</strong><small>{note}</small></div>
           <span className="svc-state" data-state={ready?'ready':undefined}>{state}</span>
@@ -243,15 +242,13 @@ function ScopedServices({page,nick,game,owner,realm,period,selectMonth,runtimeTa
   const {last,loading,failed,retry}=useUsage(game,period,realm)
   const refresh=()=>{retry();reflectRefresh(n=>n+1)}
   const runtimeView=owner?runtimeTab:'diagnostics'
-  const u=last?.data,s=u?.Services,rooms=u?.Rooms||[],collections=s?.collections||[]
+  const u=last?.data,s=u?.Services,rooms=u?.Rooms||[]
   const scope=s?.scope
   const settings=useServiceDraft(nick,game,owner&&realm==='development'&&scope?.achievements==='drafts')
   const storage=page==='cloud-storage'
   const cloud=page==='cloud-data'||storage
   const active=cloud?'matches':page
-  // Runtime state only: never mix Cloud Data, platform backups or game records.
-  const shared=collections.filter(c=>c.kind==='shared')
-  const emptyDiagnostics=!!u&&!!s&&s.releases!==undefined&&!s.releases?.length&&!s.versions?.length&&!shared.length&&
+  const emptyDiagnostics=!!u&&!!s&&s.releases!==undefined&&!s.releases?.length&&!s.versions?.length&&
     !rooms.length&&!u.Errors?.length&&[u.Calls,u.ComputeSeconds,u.Minutes,u.AvgCCU,u.Peak,u.Ingress,u.Egress].every(n=>n===0)
   const live=!cloud&&(active==='matches'||active==='runtime')
   const runtimeInventory=owner&&active==='runtime'&&runtimeView!=='diagnostics'
@@ -301,11 +298,6 @@ function ScopedServices({page,nick,game,owner,realm,period,selectMonth,runtimeTa
             <h4>{t('Network usage','Мережеве споживання')} · {period} UTC</h4>
             {last?.period===period&&<Stats rows={[[t('Player minutes','Гравець-хвилини'),u.Minutes],[t('Average CCU','Середній CCU'),u.AvgCCU],
               [t('Peak CCU','Піковий CCU'),u.Peak],[t('Inbound','Вхідний'),size(u.Ingress)],[t('Outbound','Вихідний'),size(u.Egress)]]}/>}
-          </details>
-          <details className="dev-help svc-disclosure"><summary>{t('Server state','Стан сервера')}</summary>
-            {!shared.length&&<p className="svc-muted">{t('No runtime state recorded.','Немає записів стану Runtime.')}</p>}
-            {shared.map(c=><div className="svc-line" key={c.kind+':'+c.collection}><strong>{t('Shared RPC','Спільні дані RPC')}</strong>
-              <span>{t('Records','Записів')} {num(c.records)}</span><b>{size(c.bytes)}</b></div>)}
           </details></>}
         </>:<>
           <ScopeUnavailable status={scope?.diagnostics}/>

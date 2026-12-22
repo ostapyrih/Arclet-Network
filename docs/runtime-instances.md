@@ -84,8 +84,10 @@ WASM servers use `<arclet/runtime_server.h>`:
   side-effect-free: a client might retry after a transient failure.
 - Existing `ARC_SESSION_ACCEPT` may refuse admission at the destination.
   The host runs WASM without adding network or filesystem imports for instances.
-  Use the existing Cloud Data rules and server RPC when the game needs storage;
-  there is no implicit Cloud Database access from a tick callback.
+- The module reads and writes Cloud Database and Files itself through its
+  [mailbox](cloud-data-rules.md#authoritative-game-module). Start loading the world in
+  `arc_init` and save it once more on ARC_FINISH: the worker finishes requests of a
+  stopping instance for up to 3 seconds and does not start it again before that.
 
 ## Owner automation
 
@@ -126,6 +128,6 @@ enter the capture.
 An owner can issue `probe` with a method name during recording. It runs a
 fresh VM from the exact selected module with a synthetic caller, empty input
 and empty state. The API returns execution measurements and output length.
-It discards the reply and never opens RPC storage. Probe instance 0 is
+It discards the reply and sees no Database or Files. Probe instance 0 is
 separate from live server events. This action grants no additional RPC rights
 to game clients.

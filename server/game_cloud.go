@@ -469,9 +469,12 @@ func (cfg gameCloudConfig) verify(ctx context.Context, tx *sql.Tx, token string)
 
 func (cfg gameCloudConfig) verifyCloudLaunch(ctx context.Context, tx *sql.Tx, source string, key []byte) (clouddata.Launch, error) {
 	var out clouddata.Launch
-	where := "l.lease=$1"
+	where := "l.lease=$1 AND l.valid_until>statement_timestamp()"
 	if source == "session" {
-		where = "l.session=$1" // the newest lease, of Database or Files
+		// A server call needs only the build that this session last opened
+		// Database or Files with. The short term of that lease limits a bearer
+		// token; here every right behind it is checked again below.
+		where = "l.session=$1 AND l.valid_until>statement_timestamp()-interval '1 day'"
 	} else if source != "lease" {
 		return out, errDenied
 	}
@@ -497,10 +500,13 @@ func (cfg gameCloudConfig) verifyCloudLaunch(ctx context.Context, tx *sql.Tx, so
 	var fingerprint []byte
 	e := tx.QueryRowContext(ctx, `SELECT l.lease,l.session,s.device,s.slot,l.environment,l.game,l.epoch,l.version,l.sha512,l.private_sha512,l.review,l.job,l.valid_until,l.kind
  FROM arclet_game_cloud.game_leases l JOIN public.sessions s ON s.digest=l.session
- WHERE `+where+` AND l.valid_until>statement_timestamp() ORDER BY l.valid_until DESC LIMIT 1`+lock, key).Scan(
+ WHERE `+where+` ORDER BY l.valid_until DESC LIMIT 1`+lock, key).Scan(
 		&fingerprint, &a.session, &a.device, &a.slot, &a.realm, &a.game, &epoch, &a.version, &a.public, &a.private, &a.review, &a.job, &a.expiry, &a.kind)
 	if e != nil {
 		return out, e
+	}
+	if source == "session" {
+		a.expiry = time.Time{} // derived again from the current rights
 	}
 	if a.kind == "files" && cfg.filesInspect == nil {
 		return out, errDenied

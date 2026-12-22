@@ -88,23 +88,13 @@ persistence. Store durable game state in Cloud Database.
 The OS sends authenticated device requests to POST /api/v1/id/lobby.
 Session actions are sessionCreate, sessionFind, sessionStart, sessionJoin,
 sessionInvite, sessionResume and sessionLeave. Only join, resume and create
-issue UDP credentials. Optional arc_record selects a private rpc record
-for arc_accept. Admission receives the authenticated account and seat.
+issue UDP credentials. arc_accept receives the authenticated account and seat.
 Returning -2 from arc_event ends a session normally.
 
-Player Game Records are removed. A new game uses Cloud Data Database
-on the deliberately enabled Development bridge; it is not an alias for
-Save Backups or the old local-dispatch operations. See the backend
-[Cloud Data reference](../server/internal/clouddata/README.md).
-
-The private RPC state is not a player CRUD API. Only the signed module
-can write it. gameRPC uses text for method, code for a unique retry nonce and operation
-for up to 64 bytes in hex. The isolated arc_rpc handler receives account,
-method, input and previous record as specified by sdk/include/arclet/rpc.h.
-Its output replaces that record and is returned to the caller. Methods
-prefixed shared_ serialize updates to a game-wide record. Validate game
-rules in the handler. Retries reuse the result for 24 hours, with at most
-4096 receipts per game per account. A changed request cannot reuse a nonce.
+Server code keeps durable state in Cloud Database and Files, from a call, a match and
+Runtime alike: see [Authoritative game module](cloud-data-rules.md#authoritative-game-module).
+The gameRPC action carries the method in `text`, a retry nonce in `code` and up to 64
+bytes of input in hex in `operation`.
 
 Cloud is independent of Store membership and matches. cloudHead returns
 next (revision), value (SHA-512) and code (short device fingerprint and UTC

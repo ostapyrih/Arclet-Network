@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"math/bits"
 	"net/http"
@@ -174,32 +175,14 @@ func (h *hub) runtimeProfile(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "no rpc", 409)
 			return
 		}
-		vm, e := newVM(b.WASM)
-		if e != nil {
+		start := time.Now()
+		answer, cpu, e := executeCloudModule(ctx, noCloudData{}, b.WASM, 1, cloudModuleInvocation{Method: in.Method})
+		if errors.Is(e, invalidModule) || errors.Is(e, errRuntimeUnavailable) {
 			http.Error(w, "invalid module", 422)
 			return
 		}
-		defer vm.close()
-		var frame [230]byte
-		le.PutUint64(frame[:8], 1)
-		copy(frame[8:33], in.Method)
-		if !vm.hasRPC() || !vm.module.Memory().Write(vm.ptr, frame[:]) {
-			http.Error(w, "invalid rpc", 422)
-			return
-		}
-		start := time.Now()
-		cpu := time.Duration(-1)
-		result, _, e := executeMeasured(ctx, &cpu, vm.module.ExportedFunction("arc_rpc"))
-		pt := runtimePoint{Action: "rpc", At: time.Since(c.start).Milliseconds(), Queue: -1, CPU: -1, Exec: time.Since(start).Microseconds(), Memory: -1, Failed: e != nil || len(result) != 1 || result[0] > 128}
-		if cpu >= 0 {
-			pt.CPU = cpu.Microseconds()
-		}
-		if !vm.module.IsClosed() {
-			pt.Memory = int64(vm.module.Memory().Size())
-		}
-		if !pt.Failed {
-			pt.Out = int64(result[0])
-		}
+		pt := runtimePoint{Action: "rpc", At: time.Since(c.start).Milliseconds(), Queue: -1, CPU: cpu.Microseconds(), Exec: time.Since(start).Microseconds(),
+			Memory: -1, Failed: e != nil, Out: int64(len(answer))}
 		out = pt
 	} else {
 		var ok bool

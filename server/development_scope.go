@@ -87,11 +87,5 @@ func developmentOperation(ctx context.Context, tx *sql.Tx, uid int64, in request
 		*out = result{Environment: "development", ServiceBuild: in.ServiceBuild}
 		return nil
 	}
-	if in.serviceOp == "lobby" {
-		switch in.Action {
-		case "gameRPC":
-			return gameRPC(ctx, tx, uid, in, out)
-		}
-	}
 	return errDenied
 }

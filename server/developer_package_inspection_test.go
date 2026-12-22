@@ -11,13 +11,13 @@ import (
 
 func serviceWASMFixture(rpc, world bool) []byte {
 	// Valid single-page, no-import WASM with the ordinary SDK export types.
-	// Each demo function just returns zero; upload checks it without calling it.
+	// Each demo function returns zero, but a call gets a one-byte answer.
 	b := []byte{0, 'a', 's', 'm', 1, 0, 0, 0}
 	section := func(id byte, body []byte) {
 		b = append(b, id, byte(len(body)))
 		b = append(b, body...)
 	}
-	section(1, []byte{2, 0x60, 0, 1, 0x7f, 0x60, 3, 0x7f, 0x7f, 0x7f, 1, 0x7f})
+	section(1, []byte{3, 0x60, 0, 1, 0x7f, 0x60, 3, 0x7f, 0x7f, 0x7f, 1, 0x7f, 0x60, 2, 0x7f, 0x7f, 1, 0x7f})
 	functions := []byte{2, 0, 1}
 	exports := []byte{3}
 	addExport := func(name string, kind, i byte) {
@@ -29,10 +29,12 @@ func serviceWASMFixture(rpc, world bool) []byte {
 	addExport("arc_buffer", 0, 0)
 	addExport("arc_event", 0, 1)
 	if rpc {
-		addExport("arc_rpc", 0, functions[0])
-		exports[0]++
-		functions[0]++
-		functions = append(functions, 0)
+		for i, name := range []string{"arc_cloud_buffer", "arc_cloud_size", "arc_cloud_rpc"} {
+			addExport(name, 0, functions[0])
+			exports[0]++
+			functions[0]++
+			functions = append(functions, []byte{0, 0, 2}[i])
+		}
 	}
 	if world {
 		addExport("arc_world", 0, functions[0])
@@ -43,7 +45,17 @@ func serviceWASMFixture(rpc, world bool) []byte {
 	section(3, functions)
 	section(5, []byte{1, 0, 1})
 	section(7, exports)
-	codes := append([]byte{functions[0]}, bytes.Repeat([]byte{4, 0, 0x41, 0, 0x0b}, int(functions[0]))...)
+	codes := []byte{functions[0]}
+	for i := range int(functions[0]) {
+		switch {
+		case rpc && i == 3: // the smallest mailbox
+			codes = append(codes, 5, 0, 0x41, 0x80, 8, 0x0b)
+		case rpc && i == 4:
+			codes = append(codes, 4, 0, 0x41, 0x7e, 0x0b)
+		default:
+			codes = append(codes, 4, 0, 0x41, 0, 0x0b)
+		}
+	}
 	section(10, codes)
 	return b
 }

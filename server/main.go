@@ -148,7 +148,10 @@ func main() {
 		handler.Handle("POST "+devicePrivateMultiplayerPath, multiplayerGateway)
 	}
 	var cloudRPC func(context.Context, request) (result, error)
-	if err := mountConfiguredGameCloud(db, handler, func(cfg gameCloudConfig) { cloudRPC = cfg.legacyCloudRPC }); err != nil {
+	if err := mountConfiguredGameCloud(db, handler, func(cfg gameCloudConfig) {
+		cloudRPC = cfg.serverCall
+		matches.cloud.Store(&cfg)
+	}); err != nil {
 		log.Print("Cloud Data game routes left unmounted: ", err)
 	}
 	canaryCtx, cancelCanary := context.WithTimeout(context.Background(), 2*time.Second)

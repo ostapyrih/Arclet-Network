@@ -198,11 +198,6 @@ INSERT INTO development_modules VALUES('garden',1,repeat('1',128));
 	device.Device = "not a web owner"
 	call(1, device, "", errDenied)
 	call(1, in, "ok", nil)
-	var writes int
-	if err := tx.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM game_records)+(SELECT count(*) FROM shared_rpc)+(SELECT count(*) FROM rpc_receipts)`).Scan(&writes); err != nil || writes != 0 {
-		t.Fatal("probe touched persistent RPC state", writes, err)
-	}
-
 }
 
 func TestRuntimeDiagnosticsAreCategorizedWithoutPayload(t *testing.T) {

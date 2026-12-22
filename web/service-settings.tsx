@@ -6,8 +6,8 @@ import {t} from './language'
 export const guides={
   matches:['Matchmaking',t('Create and discover multiplayer sessions. Configure sessions in game.json as in sdk/examples/session-lab. Poll the request each frame.','Створюйте й шукайте сесії. Заповніть sessions у game.json за прикладом sdk/examples/session-lab. Викликайте poll() кожен кадр.'),
     '#include <arclet/services.h>\narc::Services client;\nclient.find();'],
-  runtime:['Runtime',t('Set server in game.json to your server/*.cpp module. Implement ARC_RPC, then publish or register the version in Development. Use a fresh nonce for a new operation and reuse it when retrying that same operation.','Укажіть модуль server/*.cpp у полі server в game.json. Реалізуйте ARC_RPC та опублікуйте версію або зареєструйте її в Development. Для нової операції створюйте новий nonce, а при повторі тієї самої використовуйте попередній.'),
-    '#include <arclet/services.h>\narc::Services client;\nclient.rpc("add", nonce, &delta, sizeof delta);'],
+  runtime:['Runtime',t('Set server in game.json to your server/*.cpp module. Implement ARC_SERVER_CALL, then publish or register the version in Development. Use a fresh nonce for a new operation and reuse it when retrying that same operation.','Укажіть модуль server/*.cpp у полі server в game.json. Реалізуйте ARC_SERVER_CALL та опублікуйте версію або зареєструйте її в Development. Для нової операції створюйте новий nonce, а при повторі тієї самої використовуйте попередній.'),
+    '#include <arclet/services.h>\narc::Services client;\nclient.rpc("award", nonce, &points, sizeof points);'],
   awards:[t('Achievements','Досягнення'),t('Add an achievements array to game.json. Build the game to generate achievements.h. Report progress from the game.','Додайте масив achievements у game.json. Зберіть гру для генерації achievements.h. Передавайте прогрес із гри.'),
     '"achievements": [{"id":"five","title":"Five taps","goal":5}]\n\n#include "achievements.h"\nachievements::a_five.progress(taps);']
 }
@@ -162,7 +162,7 @@ export function ServiceHeader({game,id,state,owner}:{game:string;id:DraftKey;sta
       {owner&&!config&&!readError&&<p role="status">{t('Loading SDK settings…','Завантаження налаштувань SDK…')}</p>}
       {owner&&config&&<>
         <p>{t('Sync this draft to game.json before building. Published versions stay unchanged.','Синхронізуйте чернетку з game.json перед збіркою. Випущені версії залишаються без змін.')}</p>
-        {id==='runtime'&&<p>{manifest.server?'WASM · '+manifest.server:t('No WASM module. Set server in game.json and implement arc_rpc for RPC calls.','Модуля WASM немає. Вкажіть server у game.json і реалізуйте arc_rpc для викликів RPC.')}</p>}
+        {id==='runtime'&&<p>{manifest.server?'WASM · '+manifest.server:t('No WASM module. Set server in game.json and implement ARC_SERVER_CALL for calls from the game.','Модуля WASM немає. Вкажіть server у game.json і реалізуйте ARC_SERVER_CALL для викликів із гри.')}</p>}
         {id==='awards'&&manifest.achievements?.map(a=><div className="svc-line" key={a.id}><strong>{a.title}</strong><span>{a.id}</span><b>{t('Goal','Ціль')} · {a.goal??1}</b></div>)}
         {id==='awards'&&!manifest.achievements?.length&&<p>{t('No achievements defined in game.json.','У game.json ще немає досягнень.')}</p>}
         {dirty&&<>
