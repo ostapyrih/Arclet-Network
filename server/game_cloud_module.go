@@ -31,30 +31,23 @@ type cloudModuleInvocation struct {
 }
 
 func (cfg gameCloudConfig) moduleBytes(ctx context.Context, launch clouddata.Launch) ([]byte, error) {
-	if cfg.moduleFetch == nil || !projectID.MatchString(launch.Game) || !buildHash.MatchString(launch.SourceSHA512) {
+	if !projectID.MatchString(launch.Game) || !buildHash.MatchString(launch.SourceSHA512) {
 		return nil, clouddata.ErrDenied
 	}
-	// Every binary of a release carries the same server module.
-	var hash string
-	if e := cfg.db.QueryRowContext(ctx, `SELECT sha512 FROM public.developer_builds
- WHERE project=$1 AND $2 IN (sha512,release_digest) ORDER BY target LIMIT 1`, launch.Game, launch.SourceSHA512).Scan(&hash); e != nil {
-		return nil, e
-	}
-	if code := cfg.modules.get(launch.Game + "/" + hash); code != nil {
+	key := launch.Game + "/" + launch.SourceSHA512
+	if code := cfg.modules.get(key); code != nil {
 		return code, nil
 	}
-	blob, e := cfg.moduleFetch(ctx, launch.Game+"/"+hash+".arc", 2<<20)
-	if e != nil {
+	var source string
+	if e := cfg.db.QueryRowContext(ctx, `SELECT release_digest FROM public.developer_builds
+ WHERE project=$1 AND $2 IN (sha512,release_digest) LIMIT 1`, launch.Game, launch.SourceSHA512).Scan(&source); e != nil {
 		return nil, e
 	}
-	v := launch.Version
-	code, version, e := extract(catalogGame{ID: launch.Game, Version: fmt.Sprintf("%d.%d.%d", v>>16, v>>8&255, v&255)},
-		signedCatalogPackage{SHA512: hash, Size: int64(len(blob))}, blob)
-	if e != nil || version != v {
-		return nil, invalidModule
+	code, _, e := storedModule(ctx, cfg.db, launch.Game, source)
+	if e == nil {
+		cfg.modules.put(key, code)
 	}
-	cfg.modules.put(launch.Game+"/"+hash, code)
-	return code, nil
+	return code, e
 }
 
 func databaseDeadlock(e error) bool {
@@ -62,7 +55,7 @@ func databaseDeadlock(e error) bool {
 	return errors.As(e, &state) && state.SQLState() == "40P01"
 }
 
-// moduleCache keeps the modules (at most 64 KiB each) of recently called
+// moduleCache keeps the modules (at most 1 MiB each) of recently called
 // builds. A build's bytes never change, so an entry cannot become stale.
 type moduleCache struct {
 	sync.Mutex
@@ -91,7 +84,7 @@ func (c *moduleCache) put(build string, code []byte) {
 	if c.code[build] != nil {
 		return
 	}
-	if len(c.order) == 128 {
+	if len(c.order) == 32 {
 		delete(c.code, c.order[0])
 		c.order = c.order[1:]
 	}
@@ -390,7 +383,7 @@ func (noCloudData) Execute(context.Context, clouddata.ModuleOperation) (clouddat
 func (cfg gameCloudConfig) serverCall(ctx context.Context, in request) (result, error) {
 	var out result
 	if in.Text == "" || !sessionName.MatchString(in.Text) || !keyRE.MatchString(in.Token) ||
-		!keyRE.MatchString(in.Device) || !projectID.MatchString(in.Game) || in.Version == nil || cfg.moduleFetch == nil ||
+		!keyRE.MatchString(in.Device) || !projectID.MatchString(in.Game) || in.Version == nil ||
 		in.serviceOp != "" || len(in.Code) < 8 || len(in.Code) > 12 || !sessionName.MatchString(in.Code) {
 		return out, errDenied
 	}

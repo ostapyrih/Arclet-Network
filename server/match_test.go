@@ -1,14 +1,10 @@
 package main
 
 import (
-	"context"
 	"crypto/rand"
 	"crypto/sha512"
-	"database/sql"
 	"encoding/hex"
 	"net"
-	"os"
-	"strings"
 	"testing"
 	"time"
 )
@@ -21,7 +17,7 @@ func TestSignedCatalog(t *testing.T) {
 	if !verifyCatalog(pub, data, sig) || verifyCatalog(pub, []byte("modified"), sig) {
 		t.Fatal("catalog signature")
 	}
-	for _, code := range [][]byte{nil, []byte("not wasm"), make([]byte, 65537), []byte("\x00asm\x01\x00\x00\x00\x04\x04\x01\x70\x00\x7f")} {
+	for _, code := range [][]byte{nil, []byte("not wasm"), make([]byte, serviceModuleBytes+1), []byte("\x00asm\x01\x00\x00\x00\x04\x04\x01\x70\x00\x7f")} {
 		if _, err := newVM(code); err == nil {
 			t.Fatal("unexpected WASM accepted")
 		}
@@ -69,85 +65,6 @@ func TestMatchProof(t *testing.T) {
 	}
 }
 
-// This integration fixture uses a separate dev root only inside go test.
-func TestDevCatalog(t *testing.T) {
-	if os.Getenv("ARCLET_TEST_STORE") != "1" {
-		t.Skip("requires disposable Compose DB and signed SDK catalog")
-	}
-	key, err := os.ReadFile("/site/root.pub")
-	if err != nil {
-		t.Fatal(err)
-	}
-	fields := strings.Fields(string(key))
-	if len(fields) == 0 {
-		t.Fatal("missing disposable Store root")
-	}
-	root, err := hex.DecodeString(fields[0])
-	if err != nil || len(root) != 32 {
-		t.Fatal("bad disposable Store root")
-	}
-	get := func(_ context.Context, path string, limit int) ([]byte, error) {
-		b, err := os.ReadFile("/site/" + path)
-		if os.IsNotExist(err) {
-			return nil, errStoreNotFound
-		}
-		return b, err
-	}
-	db, err := sql.Open("postgres", "sslmode=disable")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	if err = syncModules(context.Background(), db, root, get); err != nil {
-		t.Fatal(err)
-	}
-	var code []byte
-	if err = db.QueryRow("SELECT wasm FROM match_modules WHERE game='online-race' AND version=256").Scan(&code); err != nil {
-		t.Fatal(err)
-	}
-	games, err := readStoreGames(context.Background(), root, get, func(g catalogSummary) bool { return g.Server == 1 })
-	if err != nil || len(games) == 0 {
-		t.Fatalf("expected signed v1 game details: %v", err)
-	}
-	for _, g := range games {
-		p, _ := g.serverPackage()
-		b, _ := get(context.Background(), p.path(), 0)
-		if _, _, err := extract(g, p, b); err != nil {
-			t.Fatal(err)
-		}
-		b[99] ^= 1
-		if _, _, err := extract(g, p, b); err == nil {
-			t.Fatal("accepted altered package")
-		}
-	}
-	a, err := newVM(code)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer a.close()
-	b, err := newVM(code)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer b.close()
-	for i := 0; i < 2; i++ {
-		if _, err = a.call(1, i, nil); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if _, err = a.call(2, 1, []byte{1}); err != nil {
-		t.Fatal(err)
-	}
-	x, _ := a.call(3, 0, nil)
-	y, _ := b.call(3, 0, nil)
-	if len(x) != 5 || len(y) != 5 || x[1] != 1 || y[1] != 0 {
-		t.Fatal("shared match state")
-	}
-	if _, ok := a.module.Memory().Grow(5); ok {
-		t.Fatal("unbounded memory")
-	}
-}
-
 // Two exports with the SDK signatures. arc_buffer returns address zero.
 // arc_event loops forever to exercise interpreter cancellation.
 func TestMatchDeadline(t *testing.T) {
@@ -162,79 +79,5 @@ func TestMatchDeadline(t *testing.T) {
 	defer v.close()
 	if _, err = v.call(3, 0, nil); err == nil || !v.module.IsClosed() {
 		t.Fatal("did not stop runaway module")
-	}
-}
-
-func TestDevelopmentBuild(t *testing.T) {
-	if os.Getenv("ARCLET_TEST_STORE") != "1" {
-		t.Skip("requires disposable Compose DB")
-	}
-	blob, err := os.ReadFile("/site/games/session-lab-0.4.1.arc")
-	if os.IsNotExist(err) {
-		t.Skip("build session-lab first")
-	}
-	if err != nil {
-		t.Fatal(err)
-	}
-	game := "private-lab"
-	clear(blob[76:104])
-	copy(blob[76:], game)
-	pkg, err := inspectDeveloperPackage(game, blob)
-	if err != nil || pkg.policy != 0x53010807 {
-		t.Fatal(pkg, err)
-	}
-	db, err := sql.Open("postgres", "sslmode=disable")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	tx, err := db.Begin()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer tx.Rollback()
-	var owner int64
-	if err = tx.QueryRow("SELECT id FROM accounts ORDER BY id LIMIT 1").Scan(&owner); err == sql.ErrNoRows {
-		t.Skip("no local users")
-	} else if err != nil {
-		t.Fatal(err)
-	}
-	hash := sha512.Sum512(blob)
-	req := request{Game: game, Code: hex.EncodeToString(hash[:]), Version: &pkg.version}
-	if _, err = tx.Exec("INSERT INTO developer_projects(game,owner_id,title) VALUES($1,$2,'test')", game, owner); err != nil {
-		t.Fatal(err)
-	}
-	if _, err = tx.Exec("INSERT INTO developer_builds(project,version,bytes,architectures,sha512,policy) VALUES($1,$2,$3,$4,$5,$6)", game, pkg.version, len(blob), pkg.arches, req.Code, pkg.policy); err != nil {
-		t.Fatal(err)
-	}
-	fetch := func(context.Context, string, string) ([]byte, error) { return blob, nil }
-	t.Setenv("ARCLET_ENV", "production")
-	if activateTest(t.Context(), tx, owner, req, fetch) != errDenied {
-		t.Fatal("production accepted private build")
-	}
-	t.Setenv("ARCLET_ENV", "development")
-	if err = activateTest(t.Context(), tx, owner, req, fetch); err != nil {
-		t.Fatal(err)
-	}
-	if checkDevelopment(t.Context(), tx, owner+1, req) != errDenied {
-		t.Fatal("outsider allowed")
-	}
-	if err = checkDevelopment(t.Context(), tx, owner, req); err != nil {
-		t.Fatal(err)
-	}
-	req.Action = "sessionCreate"
-	req.Device = "test"
-	req.Limit = 8
-	req.Operation = "wasm"
-	if err = authorizeSession(t.Context(), tx, owner, req, &result{}); err != nil {
-		t.Fatal(err)
-	}
-	req.Limit = 9 // Ordinary Sessions aren't capped by the registered build.
-	if err = authorizeSession(t.Context(), tx, owner, req, &result{}); err != nil {
-		t.Fatal(err)
-	}
-	req.Limit = maxPlayers + 1
-	if authorizeSession(t.Context(), tx, owner, req, &result{}) != errConflict {
-		t.Fatal("hub capacity ignored")
 	}
 }

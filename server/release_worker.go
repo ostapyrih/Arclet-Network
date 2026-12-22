@@ -34,6 +34,10 @@ type releaseResult struct {
 	Bytes    int64  `json:"bytes"`
 	Compiler string `json:"compiler"`
 	Error    string `json:"error"`
+	Server   *struct {
+		SHA512 string `json:"sha512"`
+		Bytes  int64  `json:"bytes"`
+	} `json:"server"`
 }
 
 func (j releaseJob) resultPath() string {
@@ -161,7 +165,20 @@ func collectReleaseBuild(ctx context.Context, db *sql.DB, store githubBuilds, jo
 		}
 		return err
 	}
-	err = recordReleaseBuild(ctx, db, job, result, blob)
+	var module []byte
+	if s := result.Server; s != nil {
+		if !buildHash.MatchString(s.SHA512) || s.Bytes < 8 || s.Bytes > serviceModuleBytes {
+			return job.fail(ctx, db, "The build service returned an invalid server module.")
+		}
+		module, err = store.fetchObject(ctx, "servers/"+job.Game+"/"+s.SHA512+".wasm", s.SHA512, s.Bytes)
+		if errors.Is(err, errBuildObjectMissing) || errors.Is(err, errBuildBytes) {
+			return job.fail(ctx, db, "The server module does not match its result.")
+		}
+		if err != nil {
+			return err
+		}
+	}
+	err = recordReleaseBuild(ctx, db, job, result, blob, module)
 	var rejected buildCompatibilityError
 	if errors.As(err, &rejected) || errors.Is(err, errConflict) || errors.Is(err, invalidModule) {
 		return job.fail(ctx, db, "The built package was rejected: "+err.Error())
@@ -169,8 +186,8 @@ func collectReleaseBuild(ctx context.Context, db *sql.DB, store githubBuilds, jo
 	return err
 }
 
-func recordReleaseBuild(ctx context.Context, db *sql.DB, job releaseJob, result releaseResult, blob []byte) error {
-	pkg, err := inspectBuiltPackage(ctx, job.Game, blob)
+func recordReleaseBuild(ctx context.Context, db *sql.DB, job releaseJob, result releaseResult, blob, module []byte) error {
+	pkg, err := inspectBuiltPackage(ctx, job.Game, blob, module)
 	if err != nil {
 		return err
 	}
@@ -179,7 +196,7 @@ func recordReleaseBuild(ctx context.Context, db *sql.DB, job releaseJob, result 
 		return buildCompatibilityError("Its version, SDK or architecture differs from the release.")
 	}
 	// Both targets register one service build; a differing server module conflicts.
-	services, err := compileUploadServiceBuilds(job.Game, job.Digest, pkg, blob)
+	services, err := compileUploadServiceBuilds(job.Game, job.Digest, pkg, module)
 	if err != nil {
 		return err
 	}

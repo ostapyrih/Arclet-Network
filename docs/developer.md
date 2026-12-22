@@ -73,7 +73,7 @@ Plan key changes alongside firmware public-key rollout; changing a server
 seed does not re-sign existing artifacts.
 
 Authorized testers, owners and eligible reviewers can send a signed private
-test artifact up to 2 MiB to a console they own. The job expires in 30 minutes
+test artifact to a console they own, if it fits in the free storage. The job expires in 30 minutes
 or at the permit deadline, whichever comes first. Confirm on the console
 after comparing the digest prefix. Managed firmware verifies date, scope
 and package bytes before running a one-time copy with temporary saves; a
@@ -363,7 +363,7 @@ does not forward multiplayer to Development; do not use a public Store
 listing as a workaround.
 
 For a reproducible local check, export `ARCLET_PRIVATE_CANARY_PACKAGE` (the
-CI .arc path), `ARCLET_PRIVATE_CANARY_SIM` (the native Studio executable built
+CI .arc path, with its `.server.wasm` beside it), `ARCLET_PRIVATE_CANARY_SIM` (the native Studio executable built
 from the same Canary source), and `ARCLET_INSTANCE_STUDIO_DIR` (Studio source
 root). With disposable PostgreSQL tools available, run
 `ARCLET_ISOLATED_SERVICES=1 go test -count=1 -run '^TestPrivateServiceFlow$/^private-multiplayer-canary$' -v ./server`.

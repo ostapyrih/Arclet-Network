@@ -8,7 +8,6 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -33,6 +32,7 @@ func verifyServiceLaunchProvenance(t *testing.T, db *sql.DB) {
 	must(e)
 	p, e := inspectDeveloperPackage(game, blob)
 	must(e)
+	module := canaryModule(t)
 	sha := func(b []byte) string { d := sha512.Sum512(b); return hex.EncodeToString(d[:]) }
 	localHash := sha(blob)
 	// Source and served variants are separate identities. The exact WASM
@@ -45,7 +45,7 @@ func verifyServiceLaunchProvenance(t *testing.T, db *sql.DB) {
 	permit, begin, end, e := issueTestPermit(seed, game, localHash, now.Add(-time.Minute))
 	must(e)
 	exec("INSERT INTO developer_projects(game,owner_id,title) VALUES($1,1,'Canary')", game)
-	private, e := compileUploadServiceBuilds(game, localHash, p, blob)
+	private, e := compileUploadServiceBuilds(game, localHash, p, module)
 	must(e)
 	exec(`INSERT INTO developer_builds(project,sha512,version,bytes,architectures,policy,compatibility,package_inspection,test_permit,test_signed_at,test_expires_at)
  VALUES($1,$2,$3,$4,$5,$6,'{}','{}',$7,$8,$9)`, game, localHash, p.version, len(blob), p.arches, p.policy, permit, begin, end)
@@ -107,22 +107,12 @@ func verifyServiceLaunchProvenance(t *testing.T, db *sql.DB) {
 		}
 		return raw, nil
 	}
-	privateRead := func(_ context.Context, g, d string) ([]byte, error) {
-		if g != game || d != localHash {
-			return nil, errDenied
-		}
-		return blob, nil
-	}
+	storeModuleFixture(t, db, game, baseDigest, p, module)
 	must(syncModules(ctx, db, pub, signedFetch))
 	must(syncModules(ctx, db, pub, signedFetch))
 	dev := serviceBuildKey{game, realmDevelopment, localHash, p.version}
 	test := serviceBuildKey{game, realmTesters, localHash, p.version}
 	store := serviceBuildKey{game, realmProduction, baseDigest, p.version}
-	must(activatePrivateServiceBuild(ctx, db, 1, dev, nil, privateRead))
-	if e = activatePrivateServiceBuild(ctx, db, 1, test, nil, privateRead); !errors.Is(e, errDenied) {
-		t.Fatalf("unpinned Testers permit accepted: %v", e)
-	}
-	must(activatePrivateServiceBuild(ctx, db, 1, test, signer, privateRead))
 	for _, k := range []serviceBuildKey{dev, test, store} {
 		build, e := loadServiceBuild(ctx, db, k)
 		must(e)
@@ -132,7 +122,7 @@ func verifyServiceLaunchProvenance(t *testing.T, db *sql.DB) {
 	}
 	var count int
 	must(db.QueryRow("SELECT count(*) FROM service_builds WHERE game=$1 AND version=$2", game, p.version).Scan(&count))
-	if count != 3 {
+	if count != 5 { // the reviewed sources and the local ones in both private lanes, and Store
 		t.Fatalf("one packed version failed to keep three registrations: %d", count)
 	}
 	for _, k := range []serviceBuildKey{dev, test, store} {

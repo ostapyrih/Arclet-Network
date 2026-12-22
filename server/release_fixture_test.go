@@ -1,15 +1,39 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
+	"os"
+	"slices"
+	"strings"
 	"testing"
 )
 
-func inspectBuiltPackageForTest(game string, blob []byte) (developerPackage, error) {
-	return inspectBuiltPackage(context.Background(), game, blob)
+func inspectBuiltPackageForTest(game string, blob []byte, module ...[]byte) (developerPackage, error) {
+	return inspectBuiltPackage(context.Background(), game, blob, slices.Concat(module...))
+}
+
+// storeModuleFixture records a server module as a finished build does.
+func storeModuleFixture(t *testing.T, db *sql.DB, game, source string, pkg developerPackage, module []byte) {
+	t.Helper()
+	builds, err := compileUploadServiceBuilds(game, source, pkg, module)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx, err := db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	for _, b := range builds {
+		if err := recordServiceBuild(t.Context(), tx, b); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // recordBuiltFixture stores one release whose single target is this exact
@@ -36,7 +60,7 @@ func recordBuiltFixture(t *testing.T, db *sql.DB, owner int64, game string, blob
 		t.Fatal(err)
 	}
 	job := releaseJob{Game: game, Digest: source, Target: target, Attempt: 1, version: pkg.version, sdk: release.SDK}
-	if err := recordReleaseBuild(t.Context(), db, job, releaseResult{SHA512: hashHex(blob), Compiler: "fixture"}, blob); err != nil {
+	if err := recordReleaseBuild(t.Context(), db, job, releaseResult{SHA512: hashHex(blob), Compiler: "fixture"}, blob, nil); err != nil {
 		t.Fatal(err)
 	}
 	return source
@@ -65,16 +89,12 @@ func renamedPackage(blob []byte, game string) []byte {
 	return blob
 }
 
-func TestServerModuleFromPackage(t *testing.T) {
-	code := serviceWASMFixture(true, false)
-	blob := inspectedPackageFixture(0, code, packagePermitNet, 0x53010404, nil)
-	game := catalogGame{ID: "test-game", Version: "1.0.0"}
-	pkg := signedCatalogPackage{Size: int64(len(blob)), SHA512: hashHex(blob)}
-	if got, version, err := extract(game, pkg, blob); err != nil || version != 0x10000 || !bytes.Equal(got, code) {
-		t.Fatalf("current package has no readable server module: %v", err)
+// canaryModule is the server module the SDK built next to the canary package.
+func canaryModule(t *testing.T) []byte {
+	t.Helper()
+	code, err := os.ReadFile(strings.TrimSuffix(os.Getenv("ARCLET_PRIVATE_CANARY_PACKAGE"), ".arc") + ".server.wasm")
+	if err != nil {
+		t.Fatal(err)
 	}
-	game.ID = "other"
-	if _, _, err := extract(game, pkg, blob); err == nil {
-		t.Fatal("wrong game accepted")
-	}
+	return code
 }

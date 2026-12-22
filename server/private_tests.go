@@ -17,6 +17,10 @@ const testPermitLive = `b.test_permit IS NOT NULL AND b.test_signed_at<=statemen
  AND b.test_expires_at>statement_timestamp()`
 const groupDownloadableBuild = `(b.test_shared AND ` + testPermitLive + `) OR ` + storeReleasedBuild
 
+// A Test build lies in the flash of a console. No layout has more room; the
+// console itself refuses what does not fit in its free storage.
+const testPackageBytes = 16 << 20
+
 func buildTestAccess(game, account, hash string) string {
 	return privateBuildAccess(game, account, hash, false)
 }
@@ -79,7 +83,7 @@ func queueTest(ctx context.Context, tx *sql.Tx, uid int64, in request, out *resu
 	return tx.QueryRowContext(ctx, `INSERT INTO commands(device,requester,game,operation,state,expires,build_hash)
  SELECT c.device,$2,$1,'test','queued',least(now()+interval '30 minutes',b.test_expires_at),$3 FROM consoles c
  JOIN developer_builds b ON b.project=$1 AND b.sha512=$3
- WHERE c.number=$4 AND c.owner_id=$2 AND b.bytes<=2097152 AND `+testFirmwareAccess+` RETURNING id`, in.Game, uid, in.Code, in.Console).Scan(&out.Next)
+ WHERE c.number=$4 AND c.owner_id=$2 AND b.bytes<=$5 AND `+testFirmwareAccess+` RETURNING id`, in.Game, uid, in.Code, in.Console, testPackageBytes).Scan(&out.Next)
 }
 func testPackage(ctx context.Context, tx *sql.Tx, uid int64, device []byte, in request, out *result) error {
 	if !in.testLease || !projectID.MatchString(in.Game) || !buildHash.MatchString(in.Code) {
@@ -102,7 +106,7 @@ func fetchTest(ctx context.Context, game, hash string) ([]byte, error) {
 	if store.client == nil {
 		return nil, errConflict
 	}
-	blob, err := store.fetch(ctx, "/contents/builds/"+game+"/"+hash+".arc", 2<<20)
+	blob, err := store.fetch(ctx, "/contents/builds/"+game+"/"+hash+".arc", testPackageBytes)
 	if err != nil || fmt.Sprintf("%x", sha512.Sum512(blob)) != hash {
 		return nil, errConflict
 	}
@@ -112,49 +116,34 @@ func fetchTest(ctx context.Context, game, hash string) ([]byte, error) {
 
 // Only the separate development database may register an unpublished module.
 // The project owner explicitly selects the immutable package for the version.
-func activateTest(ctx context.Context, tx *sql.Tx, uid int64, in request, fetch func(context.Context, string, string) ([]byte, error)) error {
+func activateTest(ctx context.Context, tx *sql.Tx, uid int64, in request) error {
 	if os.Getenv("ARCLET_ENV") != "development" || !projectID.MatchString(in.Game) || !buildHash.MatchString(in.Code) {
 		return errDenied
 	}
 	var version int
 	var flags uint32
-	err := tx.QueryRowContext(ctx, `SELECT version,policy FROM developer_builds b JOIN developer_projects p ON p.game=b.project
- WHERE b.project=$1 AND p.owner_id=$2 AND b.sha512=$3 AND policy<>0 AND bytes<=2097152`, in.Game, uid, in.Code).Scan(&version, &flags)
+	var source string
+	err := tx.QueryRowContext(ctx, `SELECT version,policy,release_digest FROM developer_builds b JOIN developer_projects p ON p.game=b.project
+ WHERE b.project=$1 AND p.owner_id=$2 AND b.sha512=$3 AND policy<>0`, in.Game, uid, in.Code).Scan(&version, &flags, &source)
 	if err != nil {
 		return err
-	}
-	blob, err := fetch(ctx, in.Game, in.Code)
-	if err != nil || fmt.Sprintf("%x", sha512.Sum512(blob)) != in.Code {
-		return errConflict
-	}
-	pkg, err := inspectDeveloperPackage(in.Game, blob)
-	if err != nil || pkg.policy != flags || pkg.version != version {
-		return errConflict
 	}
 	if _, err = tx.ExecContext(ctx, "INSERT INTO development_modules VALUES($1,$2,$3)", in.Game, version, in.Code); err != nil {
 		return err
 	}
 	if flags&4 != 0 {
-		table := int(le.Uint32(blob[16:]))
-		for i := table; i < table+int(le.Uint32(blob[20:]))*32; i += 32 {
-			if blob[i] != 128 {
-				continue
-			}
-			start := int(le.Uint32(blob[i+8:]))
-			code := blob[start : start+int(le.Uint32(blob[i+12:]))]
-			vm, e := newVM(code)
-			if e != nil {
-				return errConflict
-			}
-			defer vm.close()
-			if _, err = tx.ExecContext(ctx, "INSERT INTO match_modules(game,version,wasm,rpc) VALUES($1,$2,$3,$4)", in.Game, version, code, vm.hasRPC()); err != nil {
-				return err
-			}
+		code, rpc, err := storedModule(ctx, tx, in.Game, source)
+		if err != nil {
+			return errConflict
+		}
+		if _, err = tx.ExecContext(ctx, "INSERT INTO match_modules(game,version,wasm,rpc) VALUES($1,$2,$3,$4)", in.Game, version, code, rpc); err != nil {
+			return err
 		}
 	}
 	_, err = tx.ExecContext(ctx, "INSERT INTO session_policy VALUES($1,$2,$3,$4,$5,$6,$7)", in.Game, version, flags>>8&255, flags&1 != 0, flags&2 != 0, flags&4 != 0, false)
 	return err
 }
+
 func checkDevelopment(ctx context.Context, tx *sql.Tx, uid int64, in request) error {
 	if in.Version == nil || os.Getenv("ARCLET_ENV") != "development" {
 		return nil

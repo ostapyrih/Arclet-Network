@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"context"
 	"crypto/ed25519"
 	"crypto/sha512"
 	"database/sql"
@@ -113,12 +112,7 @@ func verifyPrivateMultiplayerCanary(t *testing.T, db *sql.DB) {
 		tx, err := db.Begin()
 		must(err)
 		defer tx.Rollback()
-		if err = activateTest(t.Context(), tx, uid, reg, func(_ context.Context, id, code string) ([]byte, error) {
-			if id != game || code != hash {
-				t.Fatal("incorrect private package requested")
-			}
-			return data, nil
-		}); err != nil {
+		if err = activateTest(t.Context(), tx, uid, reg); err != nil {
 			return err
 		}
 		return tx.Commit()

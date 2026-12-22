@@ -66,7 +66,7 @@ func inspectUploadedWASM(parent context.Context, code []byte) (*inspectedWASM, e
 	}
 	ctx, cancel := context.WithTimeout(parent, time.Second)
 	defer cancel()
-	rt := wazero.NewRuntimeWithConfig(ctx, wazero.NewRuntimeConfigInterpreter().WithMemoryLimitPages(4))
+	rt := wazero.NewRuntimeWithConfig(ctx, wazero.NewRuntimeConfigInterpreter().WithMemoryLimitPages(serviceMemoryPages))
 	defer rt.Close(context.Background())
 	compiled, err := rt.CompileModule(ctx, code)
 	if err != nil {
@@ -113,7 +113,7 @@ func inspectDeclaredHosts(field []byte, uses uint32) ([]string, error) {
 
 // inspectNewBuildUpload calls this only after checking the base container,
 // manifest, segment bounds, signed compatibility record and trailer.
-func inspectUploadedPackage(ctx context.Context, blob []byte, p developerPackage) (*packageInspection, error) {
+func inspectUploadedPackage(ctx context.Context, blob, module []byte, p developerPackage) (*packageInspection, error) {
 	const manifest, table, segment = 28, 28 + abiManifestBytes, 32
 	report := &packageInspection{Schema: 1, Format: "ACL0", FormatVersion: le.Uint16(blob[4:]), Signature: "envelope_only",
 		APIMode: "native"}
@@ -126,17 +126,6 @@ func inspectUploadedPackage(ctx context.Context, blob []byte, p developerPackage
 		end = (start + int(text) + int(data) + int(relocs)*4 + 3) &^ 3
 		if s[1] != 0 || s[2] != 0 {
 			return nil, buildCompatibilityError("Invalid reserved bytes in a package segment.")
-		}
-		if s[0] == 128 {
-			if s[3] != 0 {
-				return nil, buildCompatibilityError("WASM server segment cannot use native resource flags.")
-			}
-			var err error
-			report.WASM, err = inspectUploadedWASM(ctx, blob[start:start+int(text)])
-			if err != nil {
-				return nil, err
-			}
-			continue
 		}
 		report.NativeABI = fmt.Sprintf("%d.%d", le.Uint16(s[4:]), le.Uint16(s[6:]))
 		target := inspectedTarget{Architecture: map[byte]string{1: "esp32", 2: "esp32s3", 3: "riscv32"}[s[0]],
@@ -174,8 +163,14 @@ func inspectUploadedPackage(ctx context.Context, blob []byte, p developerPackage
 	}
 	meta := blob[manifest : manifest+abiManifestBytes]
 	permits := le.Uint32(meta[abiPermissionsAt:])
-	if report.WASM != nil && (p.policy == 0 || p.policy&4 == 0) {
-		return nil, buildCompatibilityError("Package WASM segment needs a Sessions policy with a WASM server.")
+	if (module != nil) != (p.policy&4 != 0) {
+		return nil, buildCompatibilityError("The server module and the Sessions policy of the package do not match.")
+	}
+	if module != nil {
+		var err error
+		if report.WASM, err = inspectUploadedWASM(ctx, module); err != nil {
+			return nil, err
+		}
 	}
 	if p.policy != 0 && !manifestLists(meta, abiInterfaceOnline) {
 		return nil, buildCompatibilityError("Package Sessions policy needs the online interface in its manifest.")

@@ -157,8 +157,9 @@ func developerAccount(w http.ResponseWriter, r *http.Request, db *sql.DB) (int64
 	return uid, true
 }
 
-// inspectBuiltPackage applies the full admission policy to one exact binary.
-func inspectBuiltPackage(ctx context.Context, game string, blob []byte) (developerPackage, error) {
+// inspectBuiltPackage applies the full admission policy to one exact binary
+// and to the server module built with it (nil without server code).
+func inspectBuiltPackage(ctx context.Context, game string, blob, module []byte) (developerPackage, error) {
 	pkg, err := inspectDeveloperPackage(game, blob)
 	if err != nil {
 		var compatibilityErr buildCompatibilityError
@@ -176,18 +177,22 @@ func inspectBuiltPackage(ctx context.Context, game string, blob []byte) (develop
 	if pkg.version == 0 {
 		return pkg, buildCompatibilityError("Missing game version.")
 	}
-	pkg.inspection, err = inspectUploadedPackage(ctx, blob, pkg)
+	pkg.inspection, err = inspectUploadedPackage(ctx, blob, module, pkg)
 	return pkg, err
 }
 
 func (g githubBuilds) buildStorageReady() bool { return g.client != nil }
 
-// fetchBuild returns only bytes with the recorded size and digest.
 func (g githubBuilds) fetchBuild(ctx context.Context, game, hash string, size int64) ([]byte, error) {
+	return g.fetchObject(ctx, "builds/"+game+"/"+hash+".arc", hash, size)
+}
+
+// fetchObject returns only bytes with the recorded size and digest.
+func (g githubBuilds) fetchObject(ctx context.Context, path, hash string, size int64) ([]byte, error) {
 	if size <= 0 || size > githubFileLimit {
 		return nil, errBuildBytes
 	}
-	blob, err := g.fetch(ctx, "/contents/builds/"+game+"/"+hash+".arc", size)
+	blob, err := g.fetch(ctx, "/contents/"+path, size)
 	var tooLarge *http.MaxBytesError
 	if err == nil && (int64(len(blob)) != size || hashHex(blob) != hash) || errors.As(err, &tooLarge) {
 		return nil, errBuildBytes

@@ -702,7 +702,7 @@ export function DeveloperProjects({game,analytics,nick}:{game:string;nick:string
 type Console={number:number;name?:string;owner:boolean;online:boolean;free:number;queue:{id:number;state:string;detail:string}[]}
 
 function TestBuild({game,digest,builds,development=false}:{game:string;digest:string;builds:Build[];development?:boolean}){
-  const bytes=Math.max(...builds.map(b=>b.bytes)), policy=builds[0].policy
+  const policy=builds[0].policy
   const [devices,setDevices]=useState<Console[]>()
   const [message,setMessage]=useState('')
   const [busy,wait]=useState(false)
@@ -733,10 +733,10 @@ function TestBuild({game,digest,builds,development=false}:{game:string;digest:st
     <p>{t('Download and run in offline Studio','Завантажте й запустіть у Studio офлайн')}</p>
     <code>./arclet run {game}.arc --test-build</code>
     <p>{t('Run once on your own console. Only run trusted native code. A test can access device memory.','Одноразовий запуск на власній консолі. Запускайте лише довірений нативний код, він має доступ до пам’яті пристрою.')}</p>
-    {bytes>2097152?<p>{t('Console tests support up to 2 MiB.','Для консолі доступні збірки до 2 МіБ.')}</p>:devices?.map(d=>
+    {devices?.map(d=>
       <button key={d.number} disabled={busy} onClick={()=>send(d.number)}>{t('Send to','Надіслати на')} {consoleLabel(d)} · {d.online?t('Online','У мережі'):t('Offline','Офлайн')}</button>)}
     {devices?.length===0&&<a href="/id/">{t('Link a console you own','Прив’язати власну консоль')}</a>}
-    {development&&!!policy&&bytes<=2097152&&<button disabled={busy} onClick={()=>send()}>{t('Register version in Development','Зареєструвати версію в Development')}</button>}
+    {development&&!!policy&&<button disabled={busy} onClick={()=>send()}>{t('Register version in Development','Зареєструвати версію в Development')}</button>}
     <button className="dev-secondary" disabled={busy} onClick={load}>{t('Refresh','Оновити')}</button>
     <p role="status">{message||status&&[status.state,status.detail].join(' ')}</p>
   </details>

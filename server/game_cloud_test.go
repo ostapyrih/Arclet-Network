@@ -234,21 +234,16 @@ func verifyPrimaryGameCloud(t *testing.T, db *sql.DB) {
 	cfg := gameCloudConfig{db: db, signer: ed25519.NewKeyFromSeed(attestation).Public().(ed25519.PublicKey)}
 	moduleV := v + 2
 	moduleCode := cloudModuleFixture
-	modulePkg := renamedPackage(inspectedPackageFixture(0, moduleCode, packagePermitNet, 0, func(b []byte) {
+	modulePkg := renamedPackage(inspectedPackageFixture(0, packagePermitNet, 0x53010404, func(b []byte) {
 		le.PutUint32(b[fxManifest+8:], uint32(moduleV))
 	}), game)
 	moduleDigest := fmt.Sprintf("%x", sha512.Sum512(modulePkg))
 	exec(`INSERT INTO developer_builds(project,sha512,version,bytes,architectures,policy,original_release,compatibility)
  VALUES($1,$2,$3,$4,'ESP32',0,false,$5)`, game, moduleDigest, moduleV, len(modulePkg), string(comp))
+	modulePackage, e := inspectDeveloperPackage(game, modulePkg)
+	must(e)
+	storeModuleFixture(t, db, game, moduleDigest, modulePackage, moduleCode)
 	cfg.modules = &moduleCache{}
-	moduleFetches := 0
-	cfg.moduleFetch = func(_ context.Context, path string, limit int) ([]byte, error) {
-		moduleFetches++
-		if path != game+"/"+moduleDigest+".arc" || len(modulePkg) > limit {
-			return nil, errDenied
-		}
-		return modulePkg, nil
-	}
 
 	cfg.filesInspect = func(_ context.Context, r io.Reader) error { _, e := io.Copy(io.Discard, r); return e }
 	cfg.catalog = func(ctx context.Context, id string) (catalogGame, error) {
@@ -805,8 +800,8 @@ SELECT environment,game,name,kind,2,'other_player',schema_version,bytes,sha256
 	if outNative.Value != replayed.Value || firstResult.Get("Arclet-Revision") != secondResult.Get("Arclet-Revision") {
 		t.Fatal("replay duplicated module write")
 	}
-	if moduleFetches != 1 {
-		t.Fatalf("module fetched %d times", moduleFetches)
+	if len(cfg.modules.order) != 1 {
+		t.Fatalf("module loaded for %d builds", len(cfg.modules.order))
 	}
 	collision := nativeModuleRPC
 	collision.Text = "other"

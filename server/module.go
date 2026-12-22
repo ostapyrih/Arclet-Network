@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/ed25519"
-	"crypto/sha512"
 	"database/sql"
 	"encoding/binary"
 	"encoding/hex"
@@ -12,9 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"maps"
 	"runtime"
-	"slices"
 	"time"
 
 	"github.com/tetratelabs/wazero"
@@ -34,7 +31,7 @@ var (
 var le = binary.LittleEndian
 
 // A catalog signed by the root-certified Store key
-// authenticates the SHA-512 of the complete .arc, including segment 128.
+// authenticates the SHA-512 of the complete .arc.
 func verifyCatalog(root ed25519.PublicKey, data, sig []byte) bool {
 	if len(root) != 32 || len(sig) != 200 {
 		return false
@@ -57,51 +54,13 @@ type catalogGame struct {
 	Targets         map[string]signedCatalogPackage `json:"targets"`
 }
 
-// serverPackage returns one target's package to read the server module from.
-// Every target of a release is built from the same server source.
-func (g catalogGame) serverPackage() (signedCatalogPackage, bool) {
-	for _, target := range slices.Sorted(maps.Keys(g.Targets)) {
-		if p := g.Targets[target]; p.Size > 0 && p.Size <= 2<<20 && buildHash.MatchString(p.SHA512) {
-			return p, true
-		}
-	}
-	return signedCatalogPackage{}, false
-}
-
-func extract(g catalogGame, p signedCatalogPackage, b []byte) ([]byte, int, error) {
-	sum := sha512.Sum512(b)
-	if len(b) < 100 || int64(len(b)) != p.Size || hex.EncodeToString(sum[:]) != p.SHA512 || string(b[:4]) != "ACL0" || le.Uint16(b[4:]) != abiPackageFormat {
-		return nil, 0, invalidModule
-	}
-	off := int(le.Uint32(b[8:]))
-	table, count := int(le.Uint32(b[16:])), int(le.Uint32(b[20:]))
-	if off < 24 || off+abiManifestBytes > len(b) || string(b[off:off+4]) != "ARCM" || string(bytes.TrimRight(b[off+abiIDAt:off+abiIDAt+28], "\x00")) != g.ID || count > 8 || table < off+abiManifestBytes || table+count*32 > len(b) {
-		return nil, 0, invalidModule
-	}
-	v := int(le.Uint32(b[off+8:]))
-	if fmt.Sprintf("%d.%d.%d", v>>16, v>>8&255, v&255) != g.Version {
-		return nil, 0, invalidModule
-	}
-	for i := 0; i < count; i++ {
-		s := b[table+i*32:]
-		if s[0] != 128 {
-			continue
-		}
-		start, n := int(le.Uint32(s[8:])), int(le.Uint32(s[12:]))
-		if n > 65536 || start < table+count*32 || start+n > len(b)-72 {
-			return nil, 0, invalidModule
-		}
-		return b[start : start+n], v, nil
-	}
-	return nil, 0, invalidModule
-}
-
 type fetchFile func(context.Context, string, int) ([]byte, error)
 
+// syncModules registers the released versions of games with matches. The signed
+// catalog says which reviewed sources a release was built from; the server
+// module of those sources is already here, stored when they were built.
 func syncModules(ctx context.Context, db *sql.DB, root ed25519.PublicKey, get fetchFile) error {
-	games, err := readStoreGames(ctx, root, get, func(g catalogSummary) bool {
-		return g.Server == 1 || g.Sessions
-	})
+	games, err := readStoreGames(ctx, root, get, func(g catalogSummary) bool { return g.Sessions })
 	if err != nil {
 		return err
 	}
@@ -109,8 +68,7 @@ func syncModules(ctx context.Context, db *sql.DB, root ed25519.PublicKey, get fe
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		pkg, readable := g.serverPackage()
-		if (g.Server != 1 && g.Sessions == nil) || !awardGame.MatchString(g.ID) || !readable {
+		if !awardGame.MatchString(g.ID) || g.Sessions == nil || !g.Sessions.valid(g) {
 			continue
 		}
 		var major, minor, patch int
@@ -118,70 +76,14 @@ func syncModules(ctx context.Context, db *sql.DB, root ed25519.PublicKey, get fe
 			continue
 		}
 		version := major<<16 | minor<<8 | patch
-		if len(g.World) != 0 && string(g.World) != "null" {
-			continue // Retired catalog entry; do not activate it.
-		}
-		if g.Sessions != nil {
-			if !g.Sessions.valid(g) {
-				continue
-			}
-			// Import a verified exact build separately from the historical
-			// version-only policy. A missing lane registration never corrupts or
-			// suppresses the old worker's signed module import.
-			if e := syncServiceStoreBuild(ctx, db, g, version, get); e != nil {
-				log.Printf("game services catalog registration failed for %s v%s", g.ID, g.Version)
-			}
-			if !g.Sessions.WASM {
-				if err := installPolicy(db, g, version); err != nil {
-					return err
-				}
-				continue
-			}
-		}
-		var stored []byte
-		var rpc sql.NullBool
-		err := db.QueryRow("SELECT CASE WHEN rpc IS NULL THEN wasm END,rpc FROM match_modules WHERE game=$1 AND version=$2", g.ID, version).Scan(&stored, &rpc)
-		if err == nil {
-			if !rpc.Valid {
-				if vm, e := newVM(stored); e == nil {
-					hasRPC := vm.hasRPC()
-					vm.close()
-					if _, err := db.Exec("UPDATE match_modules SET rpc=$3 WHERE game=$1 AND version=$2 AND rpc IS NULL", g.ID, version, hasRPC); err != nil {
-						return err
-					}
-				}
-			}
-			if g.Sessions != nil {
-				if err := installPolicy(db, g, version); err != nil {
-					return err
-				}
-			}
+		build, err := syncServiceStoreBuild(ctx, db, g, version)
+		if err != nil {
+			log.Printf("game services registration failed for %s v%s: %v", g.ID, g.Version, err)
 			continue
 		}
-		if err != sql.ErrNoRows {
+		if err := registerStoreSessionModule(db, g, version, build.WASM, build.RPC); err != nil {
 			return err
 		}
-		data, e := get(ctx, pkg.path(), int(pkg.Size))
-		if e != nil {
-			log.Print(e)
-			continue
-		}
-		wasm, v, e := extract(g, pkg, data)
-		if e != nil {
-			log.Print(e)
-			continue
-		}
-		vm, e := newVM(wasm)
-		if e != nil {
-			log.Print(e)
-			continue
-		}
-		hasRPC := vm.hasRPC()
-		vm.close()
-		if err := registerStoreSessionModule(db, g, v, wasm, hasRPC); err != nil {
-			return err
-		}
-		log.Printf("registered %s %s", g.ID, g.Version)
 	}
 	return nil
 }
@@ -208,7 +110,7 @@ type vm struct {
 	measure    func(time.Duration)
 	persistent bool
 	target     int
-	rt         wazero.Runtime
+	compiled   *compiledModule
 	module     api.Module
 	event      api.Function
 	ptr        uint32
@@ -216,7 +118,13 @@ type vm struct {
 	spent      time.Duration
 }
 
-func (v *vm) close() { v.rt.Close(context.Background()) }
+func (v *vm) close() {
+	v.module.Close(context.Background())
+	if v.compiled != nil {
+		serviceModules.release(v.compiled)
+		v.compiled = nil
+	}
+}
 
 // One table of functions with a fixed bound: C++ function pointers and
 // coroutines call through it.
@@ -229,11 +137,11 @@ func smallFunctionTable(b []byte) bool {
 		return false
 	}
 	high, m := binary.Uvarint(b[3+n:])
-	return m > 0 && 3+n+m == len(b) && low <= high && high <= 1024
+	return m > 0 && 3+n+m == len(b) && low <= high && high <= 1<<14
 }
 
 func allowedServiceWASM(code []byte) bool {
-	if len(code) < 8 || len(code) > 65536 {
+	if len(code) < 8 || len(code) > serviceModuleBytes {
 		return false
 	}
 	// Disallow imports, start functions and large tables before instantiation.
@@ -256,14 +164,21 @@ func newVM(code []byte) (*vm, error) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
-	rt := wazero.NewRuntimeWithConfig(ctx, wazero.NewRuntimeConfigInterpreter().WithMemoryLimitPages(4).WithCloseOnContextDone(true))
+	compiled, err := serviceModules.take(ctx, code)
+	if err != nil {
+		return nil, err
+	}
 	ok := false
+	var m api.Module
 	defer func() {
 		if !ok {
-			rt.Close(context.Background())
+			if m != nil {
+				m.Close(context.Background())
+			}
+			serviceModules.release(compiled)
 		}
 	}()
-	m, err := rt.InstantiateWithConfig(ctx, code, wazero.NewModuleConfig().WithStartFunctions())
+	m, err = compiled.rt.InstantiateModule(ctx, compiled.code, wazero.NewModuleConfig().WithName("").WithStartFunctions())
 	if err != nil {
 		return nil, err
 	}
@@ -284,7 +199,7 @@ func newVM(code []byte) (*vm, error) {
 		return nil, invalidModule
 	}
 	ok = true
-	return &vm{rt: rt, module: m, event: event, ptr: ptr}, nil
+	return &vm{compiled: compiled, module: m, event: event, ptr: ptr}, nil
 }
 
 // Keep a wall-clock watchdog for non-returning code. A slow call never
@@ -396,13 +311,13 @@ func registerStoreSessionModule(db *sql.DB, g catalogGame, v int, code []byte, r
 		return err
 	}
 	defer tx.Rollback()
-	if _, err := tx.Exec("INSERT INTO match_modules(game,version,wasm,rpc) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING", g.ID, v, code, rpc); err != nil {
-		return err
-	}
-	if g.Sessions != nil {
-		if err := installPolicy(tx, g, v); err != nil {
+	if code != nil {
+		if _, err := tx.Exec("INSERT INTO match_modules(game,version,wasm,rpc) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING", g.ID, v, code, rpc); err != nil {
 			return err
 		}
+	}
+	if err := installPolicy(tx, g, v); err != nil {
+		return err
 	}
 	return tx.Commit()
 }

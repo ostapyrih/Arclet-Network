@@ -87,15 +87,11 @@ func verifyBridgeRegisteredMultiplayer(t *testing.T, dev *sql.DB) {
 	}
 	exec(`INSERT INTO developer_builds(project,version,bytes,architectures,sha512,policy,test_permit,test_signed_at,test_expires_at)
  VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`, game, info.version, len(blob), info.arches, hash, info.policy, permit, start, end)
+	storeModuleFixture(t, dev, game, hash, info, canaryModule(t))
 	tx, err := dev.Begin()
 	must(err)
 	defer tx.Rollback()
-	if e := activateTest(t.Context(), tx, 1, request{Game: game, Code: hash}, func(_ context.Context, id, code string) ([]byte, error) {
-		if id != game || code != hash {
-			t.Fatal("registration requested wrong artifact")
-		}
-		return blob, nil
-	}); e != nil {
+	if e := activateTest(t.Context(), tx, 1, request{Game: game, Code: hash}); e != nil {
 		t.Fatalf("activate exact module: %v", e)
 	}
 	must(tx.Commit())

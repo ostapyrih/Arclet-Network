@@ -52,7 +52,6 @@ type gameCloudConfig struct {
 	projects     map[string]bool // immutable, exactly scoped, no global allow
 	signer       ed25519.PublicKey
 	catalog      achievementCatalogReader
-	moduleFetch  fetchFile
 	modules      *moduleCache
 	moduleSlots  chan struct{} // calls that may hold a database connection at once
 	filesInspect clouddata.Inspect
@@ -79,11 +78,6 @@ func mountConfiguredGameCloud(db *sql.DB, mux *http.ServeMux, install ...func(ga
 	cfg.filesInspect, e = configuredCloudFilesInspect()
 	if e != nil {
 		return e
-	}
-	if store := privateBuildStore(); store.client != nil {
-		cfg.moduleFetch = func(ctx context.Context, path string, limit int) ([]byte, error) {
-			return store.fetch(ctx, "/contents/builds/"+path, int64(limit))
-		}
 	}
 	cfg.proxyKey = os.Getenv("ARCLET_GAME_CLOUD_PROXY_KEY")
 	if raw := os.Getenv("ARCLET_GAME_CLOUD_PROXY_IP"); raw != "" {
@@ -282,7 +276,7 @@ func (a gameCloudLaunch) storeTarget(g catalogGame) bool {
 		return false
 	}
 	for _, p := range g.Targets {
-		if p.SHA512 == a.SHA512 && p.Size > 0 && p.Size <= 2<<20 {
+		if p.SHA512 == a.SHA512 && p.Size > 0 {
 			return true
 		}
 	}

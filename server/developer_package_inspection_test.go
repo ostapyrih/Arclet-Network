@@ -61,12 +61,8 @@ func serviceWASMFixture(rpc, world bool) []byte {
 }
 
 // permits is ArcManifest.permissions; a policy also lists the online interface.
-func inspectedPackageFixture(layout byte, wasm []byte, permits, policy uint32, alter func([]byte)) []byte {
+func inspectedPackageFixture(layout byte, permits, policy uint32, alter func([]byte)) []byte {
 	base := compatibilityFixture(false, nil)
-	count := 1
-	if wasm != nil {
-		count++
-	}
 	native := []byte{1, 2, 3, 4}
 	if layout&1 != 0 {
 		native = append(native, make([]byte, 32)...)
@@ -75,9 +71,9 @@ func inspectedPackageFixture(layout byte, wasm []byte, permits, policy uint32, a
 		le.PutUint32(native[12:], 4)
 		le.PutUint32(native[16:], 32)
 	}
-	b := make([]byte, fxTable+32*count)
+	b := make([]byte, fxTable+32)
 	copy(b, base[:fxTable])
-	le.PutUint32(b[20:], uint32(count))
+	le.PutUint32(b[20:], 1)
 	le.PutUint32(b[24:], policy)
 	le.PutUint32(b[fxPermits:], permits)
 	if policy != 0 {
@@ -89,13 +85,6 @@ func inspectedPackageFixture(layout byte, wasm []byte, permits, policy uint32, a
 	le.PutUint32(b[fxTable+12:], 4)
 	le.PutUint32(b[fxTable+16:], uint32(len(native)-4))
 	b = append(b, native...)
-	if wasm != nil {
-		w := fxTable + 32
-		b[w] = 128
-		le.PutUint32(b[w+8:], uint32(len(b)))
-		le.PutUint32(b[w+12:], uint32(len(wasm)))
-		b = append(b, wasm...)
-	}
 	for len(b)%4 != 0 {
 		b = append(b, 0)
 	}
@@ -113,9 +102,9 @@ func inspectedPackageFixture(layout byte, wasm []byte, permits, policy uint32, a
 func TestServerPackageInspection(t *testing.T) {
 	wasm := serviceWASMFixture(true, false)
 	policy := uint32(0x53010807)
-	pkg, err := inspectBuiltPackageForTest("test-game", inspectedPackageFixture(3, wasm, packagePermitNet, policy, func(b []byte) {
+	pkg, err := inspectBuiltPackageForTest("test-game", inspectedPackageFixture(3, packagePermitNet, policy, func(b []byte) {
 		copy(b[fxHosts:], "example.test,assets.example.test")
-	}))
+	}), wasm)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -129,23 +118,25 @@ func TestServerPackageInspection(t *testing.T) {
 	for _, c := range []struct {
 		name, want string
 		blob       []byte
+		module     []byte
 	}{
-		{"XIP header", "missing its XIP2 header", inspectedPackageFixture(1, nil, 0, 0,
-			func(b []byte) { copy(b[fxTable+32+4:], "ABCD") })},
-		{"resource bounds", "Invalid native flash/resource bounds", inspectedPackageFixture(1, nil, 0, 0,
-			func(b []byte) { le.PutUint32(b[fxTable+32+12:], 17) })},
-		{"segment flags", "Unknown native segment resource mode", inspectedPackageFixture(2, nil, 0, 0, nil)},
-		{"WASM without a server policy", "needs a Sessions policy with a WASM server",
-			inspectedPackageFixture(0, serviceWASMFixture(true, false), 0, 0, nil)},
-		{"retired checkpoint policy", "Invalid game package", inspectedPackageFixture(0, serviceWASMFixture(true, true), 0, policy|8, nil)},
-		{"WASM interface absent", "missing the required memory", inspectedPackageFixture(0, []byte{0, 'a', 's', 'm', 1, 0, 0, 0}, 0, policy, nil)},
-		{"declared hosts without Wi-Fi", "without the Wi-Fi capability", inspectedPackageFixture(0, nil, 0, 0,
-			func(b []byte) { copy(b[fxHosts:], "example.test") })},
-		{"URL is not a host", "not URLs or wildcards", inspectedPackageFixture(0, nil, packagePermitNet, 0,
-			func(b []byte) { copy(b[fxHosts:], "https://example.test") })},
+		{"XIP header", "missing its XIP2 header", inspectedPackageFixture(1, 0, 0,
+			func(b []byte) { copy(b[fxTable+32+4:], "ABCD") }), nil},
+		{"resource bounds", "Invalid native flash/resource bounds", inspectedPackageFixture(1, 0, 0,
+			func(b []byte) { le.PutUint32(b[fxTable+32+12:], 17) }), nil},
+		{"segment flags", "Unknown native segment resource mode", inspectedPackageFixture(2, 0, 0, nil), nil},
+		{"module without a server policy", "do not match", inspectedPackageFixture(0, 0, 0, nil), wasm},
+		{"server policy without a module", "do not match", inspectedPackageFixture(0, 0, policy, nil), nil},
+		{"retired checkpoint policy", "Invalid game package", inspectedPackageFixture(0, 0, policy|8, nil), wasm},
+		{"WASM interface absent", "missing the required memory", inspectedPackageFixture(0, 0, policy, nil), []byte{0, 'a', 's', 'm', 1, 0, 0, 0}},
+		{"module inside the package", "Invalid game package", inspectedPackageFixture(0, 0, policy, func(b []byte) { b[fxTable] = 128 }), wasm},
+		{"declared hosts without Wi-Fi", "without the Wi-Fi capability", inspectedPackageFixture(0, 0, 0,
+			func(b []byte) { copy(b[fxHosts:], "example.test") }), nil},
+		{"URL is not a host", "not URLs or wildcards", inspectedPackageFixture(0, packagePermitNet, 0,
+			func(b []byte) { copy(b[fxHosts:], "https://example.test") }), nil},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			_, err := inspectBuiltPackageForTest("test-game", c.blob)
+			_, err := inspectBuiltPackageForTest("test-game", c.blob, c.module)
 			if err == nil || !strings.Contains(err.Error(), c.want) {
 				t.Fatalf("got %v, want %q", err, c.want)
 			}
@@ -171,7 +162,8 @@ func TestRealSDKPackageInspections(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			p, err := inspectBuiltPackageForTest(id, b)
+			module, _ := os.ReadFile(strings.TrimSuffix(path, ".arc") + ".server.wasm")
+			p, err := inspectBuiltPackageForTest(id, b, module)
 			if err != nil || p.inspection == nil || len(p.inspection.Targets) == 0 {
 				t.Fatal(err)
 			}

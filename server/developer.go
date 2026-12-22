@@ -128,7 +128,7 @@ func developerProject(ctx context.Context, tx *sql.Tx, uid int64, in request, ou
 	case "invite", "uninvite", "createInvite", "revokeInvite", "acceptInvite", "publishTestBuild":
 		return editTestGroup(ctx, tx, uid, in, out)
 	case "activateTest":
-		return activateTest(ctx, tx, uid, in, fetchTest)
+		return activateTest(ctx, tx, uid, in)
 	case "probeRuntime":
 		return probeRuntime(ctx, tx, uid, in, out)
 	case "cliApprove", "cliTokens", "cliRevoke":
@@ -515,13 +515,11 @@ func inspectDeveloperPackage(game string, blob []byte) (developerPackage, error)
 			return p, errConflict
 		}
 		seen[arch] = true
-		if arch != 128 {
-			current := le.Uint32(s[4:])
-			if entry >= text || len(arches) > 0 && abi != current {
-				return p, errConflict
-			}
-			abi = current
+		current := le.Uint32(s[4:])
+		if entry >= text || len(arches) > 0 && abi != current {
+			return p, errConflict
 		}
+		abi = current
 		switch arch {
 		case 1:
 			arches = append(arches, "ESP32")
@@ -529,11 +527,6 @@ func inspectDeveloperPackage(game string, blob []byte) (developerPackage, error)
 			arches = append(arches, "ESP32-S3")
 		case 3:
 			arches = append(arches, "RISC-V")
-		case 128:
-			if text > 65536 || data != 0 || le.Uint32(s[20:]) != 0 || entry != 0 || relocations != 0 || text < 8 ||
-				string(blob[start:start+8]) != "\x00asm\x01\x00\x00\x00" {
-				return p, errConflict
-			}
 		default:
 			return p, errConflict
 		}
@@ -545,7 +538,7 @@ func inspectDeveloperPackage(game string, blob []byte) (developerPackage, error)
 	flags := le.Uint32(blob[24:])
 	if flags != 0 {
 		capacity := byte(flags >> 8)
-		if !manifestLists(meta, abiInterfaceOnline) || flags&0xffff00f8 != 0x53010000 || capacity < 1 || capacity > 32 || flags&6 == 0 || (flags&4 != 0) != seen[128] {
+		if !manifestLists(meta, abiInterfaceOnline) || flags&0xffff00f8 != 0x53010000 || capacity < 1 || capacity > 32 || flags&6 == 0 {
 			return p, errConflict
 		}
 		p.policy = flags
@@ -555,11 +548,8 @@ func inspectDeveloperPackage(game string, blob []byte) (developerPackage, error)
 		return p, err
 	}
 	p.compatibility = compat
-	if len(arches) == 0 {
-		return p, errConflict
-	}
 	p.arches = strings.Join(arches, ", ")
-	if seen[128] {
+	if p.policy&4 != 0 {
 		p.arches += " + WASM"
 	}
 	return p, nil

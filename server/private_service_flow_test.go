@@ -170,7 +170,7 @@ func TestPrivateServiceFlow(t *testing.T) {
 	sqlRun(control, "INSERT INTO session_policy VALUES('garden',$1,4,true,true,false,false)", v)
 	// Structurally valid relay metadata only. Never executed, shared online or
 	// treated as a release. The artifact fetch function reads a local byte slice.
-	blob := renamedPackage(inspectedPackageFixture(0, nil, packagePermitNet, 0x53010403, func(b []byte) {
+	blob := renamedPackage(inspectedPackageFixture(0, packagePermitNet, 0x53010403, func(b []byte) {
 		le.PutUint32(b[fxManifest+8:], uint32(v))
 	}), game)
 	pkg, err := inspectDeveloperPackage(game, blob)
@@ -226,17 +226,11 @@ func TestPrivateServiceFlow(t *testing.T) {
 	post("services/preflight", pre, 401)
 	t.Log("group sharing alone did not register the service")
 	ctx := context.Background()
-	fetch := func(_ context.Context, id, code string) ([]byte, error) {
-		if id != game || code != hash {
-			t.Fatal("wrong package requested")
-		}
-		return blob, nil
-	}
 	reg := request{Action: "activateTest", Game: game, Code: hash}
 	t.Setenv("ARCLET_ENV", "production")
 	noReg, err := control.Begin()
 	must(err)
-	blocked := activateTest(ctx, noReg, 1, reg, fetch)
+	blocked := activateTest(ctx, noReg, 1, reg)
 	must(noReg.Rollback())
 	if blocked != errDenied {
 		t.Fatal("private activation must be rejected in control's production mode")
@@ -246,7 +240,7 @@ func TestPrivateServiceFlow(t *testing.T) {
 	tx, err := dev.Begin()
 	must(err)
 	defer tx.Rollback()
-	must(activateTest(ctx, tx, 1, reg, fetch))
+	must(activateTest(ctx, tx, 1, reg))
 	must(tx.Commit())
 	var registered string
 	must(dev.QueryRow("SELECT sha512 FROM development_modules WHERE game=$1 AND version=$2", game, v).Scan(&registered))

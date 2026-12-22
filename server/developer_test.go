@@ -45,8 +45,7 @@ func setFixtureGame(b []byte, game string, version uint32) {
 }
 
 func TestInspectDeveloperPackage(t *testing.T) {
-	wasm := []byte("\x00asm\x01\x00\x00\x00")
-	blob := inspectedPackageFixture(0, wasm, 0, 0, func(b []byte) { setFixtureGame(b, "a-game", 0x010203) })
+	blob := inspectedPackageFixture(0, 0, 0x53010804, func(b []byte) { setFixtureGame(b, "a-game", 0x010203) })
 	pkg, err := inspectDeveloperPackage("a-game", blob)
 	if err != nil || pkg.version != 0x010203 || pkg.arches != "ESP32-S3 + WASM" {
 		t.Fatalf("valid package rejected: %#v %v", pkg, err)
@@ -55,9 +54,9 @@ func TestInspectDeveloperPackage(t *testing.T) {
 		t.Fatal("accepted a package for another Game ID")
 	}
 	if _, err := inspectDeveloperPackage("a-game", blob[:len(blob)-80]); err == nil {
-		t.Fatal("accepted truncated WASM")
+		t.Fatal("accepted a truncated package")
 	}
-	system := inspectedPackageFixture(0, wasm, 0, 0, func(b []byte) {
+	system := inspectedPackageFixture(0, 0, 0, func(b []byte) {
 		setFixtureGame(b, "a-game", 0x010203)
 		le.PutUint32(b[fxManifest+12:], 1)
 	})

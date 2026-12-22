@@ -33,16 +33,19 @@ lobby actions cannot create or join any room now.
 
 ## Publisher workflow
 
-Build with the updated Arclet SDK, clang++ and wasm-ld. Publish the signed
-catalog and game via the normal Store pipeline. Every five minutes Network
-verifies the project or certified Store signature, SHA-512 and package identity,
-then loads segment 128 for entries with server=1. Each version is immutable.
+Submit one `.arcb`. The build makes an `.arc` per console and one server
+module, which Arclet-Builds keeps in its private `servers/` folder. The module is
+never part of an `.arc`: the package only carries the Sessions policy that says
+the game has one. Network checks the module when the build finishes and stores
+it; when the signed catalog lists the release, the module of the same reviewed
+sources is registered for matches. Each version is immutable.
 Bump game.json version for any server code change. To verify installation run
 
     docker compose exec -T db psql -U arclet -c 'SELECT game,version,installed_at FROM match_modules'
 
-Each room has a private wazero interpreter. No WASI, imports or start section.
-Limits are 64 KiB of code, 256 KiB linear memory, 5 ms per call and a 35 ms
+A module is compiled once for all rooms that run it; each room has its own
+instance, memory and globals. No WASI, imports or start section.
+Limits are 1 MiB of code, 1 MiB linear memory, 5 ms per call and a 35 ms
 execution budget per second. Linux uses thread CPU time, other builds use elapsed time. The interpreter also has a 100 ms wall-clock watchdog. A trap or timeout ends
 the room. See [the SDK server API and online-race example](https://github.com/ostapyrih/Arclet-SDK).
 
@@ -53,9 +56,7 @@ Run `MATCH_BIND=127.0.0.1 ./deploy.sh`. On a disposable database, run the signed
     npm --prefix web ci && npm --prefix web run build
     ARCLET_ISOLATED_CATALOG=1 ARCLET_CATALOG_BROWSER=1 CHROMIUM=/path/to/chromium go test -count=1 -run 'TestSignedCatalog' ./server
 
-These tests generate a local Store root and publisher certificate and start loopback PostgreSQL (initdb and pg_ctl must be on PATH). To exercise the separate SDK online-race and tap-race modules, build them in Arclet, use the Arclet-Store publisher to produce a certified v1 fixture in `/tmp/site84` with those modules, their original build hashes and game payloads, and copy its disposable root public key to `/tmp/site84/root.pub`. Only the test reads this public key; the running Network service never accepts test trust.
-
-    docker run --rm --network arclet-network_default --env-file .env -e ARCLET_TEST_STORE=1 -e PGHOST=db -e PGUSER=arclet -e PGDATABASE=arclet -v "$PWD:/src:ro" -v /tmp/site84:/site:ro -w /src golang:1.25-alpine sh -c 'export PGPASSWORD="$POSTGRES_PASSWORD"; go test -count=1 ./...'
+These tests generate a local Store root and publisher certificate and start loopback PostgreSQL (initdb and pg_ctl must be on PATH).
 
 Then run `python3 os/tests/online_match.py` and
 `python3 os/tests/match_load.py 8` from Arclet. The latter creates

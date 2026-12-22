@@ -38,7 +38,7 @@ func (a devBridgeAuthority) applyProjection(ctx context.Context, g devClaims, r 
 	dec.DisallowUnknownFields()
 	if dec.Decode(&in) != nil || dec.Decode(&struct{}{}) != io.EOF || !g.devBuildScope.valid() ||
 		in.Game != g.Game || in.Version != *g.Version || in.Hash != g.Hash ||
-		in.Bytes < 1 || in.Bytes > 2097152 || len(in.Architectures) > 48 {
+		in.Bytes < 1 || in.Bytes > testPackageBytes || len(in.Architectures) > 48 {
 		return 0, errDenied
 	}
 	slots := int(in.Policy >> 8 & 255)
