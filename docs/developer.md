@@ -53,6 +53,16 @@ from rejoining through a link until the owner deliberately adds their Arclet
 ID again. Keep invite tokens in URL fragments, and do not capture API
 request bodies in logs. The API stores only token digests.
 
+### Test players
+
+Online features can be tried without registering accounts. A developer account
+owns up to four test players. Studio asks for one with the developer's sign-in
+(`POST /api/v1/developer/test-players/{number}`) and passes its short key only to
+a virtual console that it started; the firmware of real consoles does not accept
+it. A test player works only in Development of its owner's projects. It is not in
+search, friends, chat, leaderboards, test groups or Store, and cannot sign in to
+the website. `DELETE` on the same address erases what the player saved.
+
 ### Managed test signing
 
 Provision a dedicated Ed25519 seed as 64 hex characters in the Network API
