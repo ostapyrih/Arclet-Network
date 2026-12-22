@@ -262,6 +262,18 @@ as a 16×16 RGB332 `icon_base64` for launcher and web Store tiles. Keep GitHub
 private storage configured to transfer images. See sdk/docs/en/api.md in
 Arclet for fields and conflict handling.
 
+### Projects from CLI and Studio
+
+The same developer token creates and reads projects, so a game never needs the website first:
+
+| Request | Result |
+| --- | --- |
+| `GET /api/v1/developer/projects` | the account's nick and its projects, with the open review of each |
+| `POST /api/v1/developer/projects`, `{"game","name":{"en","uk"},"description":{"en","uk"}}` | 201 creates the project; 200 when it is already yours; 409 when the Game ID is taken |
+| `GET /api/v1/developer/projects/{game}` | listing, uploads with their targets, and reviews |
+
+A reviewer approves and publishes on the website: this token cannot.
+
 ### Source releases
 
 The only way to publish is one `.arcb` source package per version:
