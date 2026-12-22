@@ -32,12 +32,12 @@ func mailboxWasm(op string) []byte {
 	i32 := func(b []byte, n int) []byte { return appendS(append(b, 0x41), n) }
 	b := []byte{0, 97, 115, 109, 1, 0, 0, 0}
 	b = section(b, 1, []byte{3, 0x60, 0, 1, 127, 0x60, 3, 127, 127, 127, 1, 127, 0x60, 2, 127, 127, 1, 127})
-	b = section(b, 3, []byte{4, 0, 1, 0, 2})
+	b = section(b, 3, []byte{5, 0, 1, 0, 2, 0})
 	b = section(b, 5, []byte{1, 1, 1, 1})
-	exports := []byte{5}
-	for i, name := range []string{"arc_buffer", "arc_event", "arc_cloud_buffer", "arc_cloud_rpc", "memory"} {
+	exports := []byte{6}
+	for i, name := range []string{"arc_buffer", "arc_event", "arc_cloud_buffer", "arc_cloud_rpc", "arc_cloud_size", "memory"} {
 		exports = append(appendU(exports, len(name)), []byte(name)...)
-		if i < 4 {
+		if i < 5 {
 			exports = append(exports, 0, byte(i))
 		} else {
 			exports = append(exports, 2, 0)
@@ -65,8 +65,8 @@ func mailboxWasm(op string) []byte {
 	body = append(body, 0xfc, 10, 0, 0)
 	body = i32(body, -5)
 	body = append(body, 0x0b, 0x0b, 0x0b)
-	codes := []byte{4}
-	for _, c := range [][]byte{{0, 0x41, 0, 0x0b}, {0, 0x41, 0, 0x0b}, append(i32([]byte{0}, 1024), 0x0b), body} {
+	codes := []byte{5}
+	for _, c := range [][]byte{{0, 0x41, 0, 0x0b}, {0, 0x41, 0, 0x0b}, append(i32([]byte{0}, 1024), 0x0b), body, append(i32([]byte{0}, 8192), 0x0b)} {
 		codes = append(appendU(codes, len(c)), c...)
 	}
 	b = section(b, 10, codes)

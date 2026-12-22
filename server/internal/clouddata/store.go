@@ -152,19 +152,26 @@ func (s *Store) getPolicy(ctx context.Context, tx *sql.Tx, a Scope, k Key, write
 	if write {
 		q += " FOR UPDATE"
 	}
+	full := a.Server && s.gameDatabase // the game's own server code
 	err := tx.QueryRowContext(ctx, q, k.args(a)[:4]...).Scan(dest...)
+	if full && errors.Is(err, sql.ErrNoRows) {
+		return p, ErrMissing
+	}
 	if errors.Is(err, sql.ErrNoRows) {
 		return p, ErrDenied
 	}
 	if err != nil {
 		return p, err
 	}
+	if full {
+		return p, nil // rules guard players only
+	}
 	if len(rawRules) > 0 {
 		p.rules, err = CompileRules(rawRules)
 		if err != nil || !p.rules.Supports(k.Kind) {
 			return p, ErrDenied
 		}
-	} else if p.shared || s.consoleKind == Files || s.gameDatabase && a.Server {
+	} else if p.shared || s.consoleKind == Files {
 		return p, ErrDenied
 	}
 	if p.rules != nil {
@@ -190,7 +197,7 @@ func (p policy) args(a Scope, k Key) []any {
 	return args
 }
 func (p policy) allows(action RuleAction, a Scope, k Key) bool {
-	return p.rules.Allows(action, RuleFacts{SignedIn: !a.Server, IsOwner: !p.shared && a.AccountID == k.Owner, IsServer: a.Server})
+	return p.rules.Allows(action, RuleFacts{SignedIn: !a.Server, IsOwner: !p.shared && a.AccountID == k.Owner})
 }
 
 func (s *Store) read(ctx context.Context, k Key, fn func(*sql.Tx, []any) error) error {
@@ -253,6 +260,9 @@ func (s *Store) List(ctx context.Context, k Key) (out []Meta, err error) {
 	return
 }
 
+// anyRevision lets game server code replace an object without reading it first.
+const anyRevision = -1
+
 // Schema is the expected collection schema. Revision zero means create only.
 type Condition struct {
 	Schema   int
@@ -287,7 +297,7 @@ func (s *Store) change(ctx context.Context, a Scope, u mutation, preflight bool)
 }
 
 func (s *Store) changeInTx(ctx context.Context, tx *sql.Tx, a Scope, u mutation, preflight bool) (int64, error) {
-	if !label.MatchString(u.k.Name) || u.cond.Revision < 0 || u.cond.Schema <= 0 {
+	if !label.MatchString(u.k.Name) || u.cond.Revision < 0 && !(a.Server && u.cond.Revision == anyRevision) || u.cond.Schema <= 0 {
 		return 0, ErrInvalid
 	}
 	if s.consoleKind != "" && s.checkTx(ctx, tx, a) != nil {
@@ -325,6 +335,12 @@ func (s *Store) changeInTx(ctx context.Context, tx *sql.Tx, a Scope, u mutation,
 				return 0, ErrInvalid
 			}
 		}
+	}
+	if u.cond.Revision == anyRevision {
+		if old == 0 && u.size == 0 {
+			return 0, ErrMissing
+		}
+		u.cond.Revision = old
 	}
 	if p.schema != u.cond.Schema || old != u.cond.Revision || old == 0 && u.size == 0 {
 		return 0, ErrConflict

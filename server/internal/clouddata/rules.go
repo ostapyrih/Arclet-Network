@@ -21,7 +21,7 @@ const (
 // Facts are supplied only by the authenticated server resolver and object lookup,
 // never by the client. A shared object has no player owner.
 type RuleFacts struct {
-	SignedIn, IsOwner, IsServer bool
+	SignedIn, IsOwner bool
 }
 
 type ruleExpr func(RuleFacts) bool
@@ -73,7 +73,7 @@ func CompileRules(data []byte) (*Rules, error) {
 }
 
 func (r *Rules) Allows(action RuleAction, facts RuleFacts) bool {
-	if r == nil || (!facts.SignedIn && !facts.IsServer) {
+	if r == nil || !facts.SignedIn {
 		return false
 	}
 	if expr := r.actions[action]; expr != nil {
@@ -104,8 +104,6 @@ func compileRuleExpr(raw json.RawMessage, depth int, budget *int) (ruleExpr, err
 			return func(f RuleFacts) bool { return f.SignedIn }, nil
 		case "isOwner":
 			return func(f RuleFacts) bool { return f.SignedIn && f.IsOwner }, nil
-		case "isServer":
-			return func(f RuleFacts) bool { return f.IsServer }, nil
 		default:
 			return nil, ErrInvalid
 		}

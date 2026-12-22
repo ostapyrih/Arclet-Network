@@ -15,8 +15,13 @@ import (
 	"github.com/ostapyrih/Arclet-Network/server/internal/clouddata"
 )
 
-const cloudModuleBufferBytes = 8192
-const cloudModuleOperations = 4
+const (
+	cloudModuleMinBuffer = 1 << 10
+	cloudModuleMaxBuffer = 128 << 10
+	// One call holds a transaction, so its time is bounded, not its operations.
+	cloudModuleTime = 2 * time.Second
+	cloudModuleCPU  = 50 * time.Millisecond
+)
 
 type cloudModuleInvocation struct {
 	Method string
@@ -60,7 +65,7 @@ func (cfg gameCloudConfig) invokeCloudModule(ctx context.Context, verify func(co
 	if e != nil || current != launch {
 		return nil, clouddata.ErrDenied
 	}
-	actor, e := clouddata.NewModuleDatabase(tx, current)
+	actor, e := clouddata.NewModuleData(ctx, tx, current, cfg.filesInspect)
 	if e != nil {
 		return nil, e
 	}
@@ -110,22 +115,25 @@ func (cfg gameCloudConfig) invokeCloudModule(ctx context.Context, verify func(co
 	return answer, tx.Commit()
 }
 
-type cloudModuleDatabase interface {
+type cloudModuleData interface {
 	Execute(context.Context, clouddata.ModuleOperation) (clouddata.ModuleResult, error)
 }
 
 // A bounded two-way mailbox keeps the original sandbox and disallows all
-// host imports. Positive lengths request a DB operation; negative lengths
+// host imports. The module picks its size, up to a whole document with room.
+// Positive lengths request a data operation; negative lengths
 // return a JSON response; zero returns null. First status is 0.
-func executeCloudModule(ctx context.Context, actor cloudModuleDatabase, code []byte, account int64, in cloudModuleInvocation) (json.RawMessage, error) {
+func executeCloudModule(ctx context.Context, actor cloudModuleData, code []byte, account int64, in cloudModuleInvocation) (json.RawMessage, error) {
 	v, e := newVM(code)
 	if e != nil {
 		return nil, e
 	}
 	defer v.close()
-	buf, run := v.module.ExportedFunction("arc_cloud_buffer"), v.module.ExportedFunction("arc_cloud_rpc")
-	if buf == nil || run == nil || len(buf.Definition().ParamTypes()) != 0 ||
-		!bytes.Equal(buf.Definition().ResultTypes(), []byte{127}) ||
+	ctx, cancel := context.WithTimeout(ctx, cloudModuleTime)
+	defer cancel()
+	buf, capacity, run := v.module.ExportedFunction("arc_cloud_buffer"), v.module.ExportedFunction("arc_cloud_size"), v.module.ExportedFunction("arc_cloud_rpc")
+	if buf == nil || capacity == nil || run == nil || len(buf.Definition().ParamTypes()) != 0 || len(capacity.Definition().ParamTypes()) != 0 ||
+		!bytes.Equal(buf.Definition().ResultTypes(), []byte{127}) || !bytes.Equal(capacity.Definition().ResultTypes(), []byte{127}) ||
 		!bytes.Equal(run.Definition().ParamTypes(), []byte{127, 127}) ||
 		!bytes.Equal(run.Definition().ResultTypes(), []byte{127}) {
 		return nil, invalidModule
@@ -135,8 +143,15 @@ func executeCloudModule(ctx context.Context, actor cloudModuleDatabase, code []b
 		return nil, e
 	}
 	ptr := uint32(result[0])
+	if result, _, e = execute(ctx, capacity); e != nil {
+		return nil, e
+	}
+	size := int64(int32(result[0]))
 	mem := v.module.ExportedMemory("memory")
-	if _, ok := mem.Read(ptr, cloudModuleBufferBytes); !ok {
+	if size < cloudModuleMinBuffer || size > cloudModuleMaxBuffer {
+		return nil, invalidModule
+	}
+	if _, ok := mem.Read(ptr, uint32(size)); !ok {
 		return nil, invalidModule
 	}
 	payload, _ := json.Marshal(struct {
@@ -145,13 +160,17 @@ func executeCloudModule(ctx context.Context, actor cloudModuleDatabase, code []b
 		Input   []byte `json:"input"`
 	}{in.Method, account, in.Input})
 	var status uint64
-	for i := 0; i <= cloudModuleOperations; i++ {
+	var spent time.Duration
+	for {
 		if !mem.Write(ptr, payload) {
 			return nil, invalidModule
 		}
-		out, _, e := execute(ctx, run, uint64(len(payload)), status)
+		out, cost, e := execute(ctx, run, uint64(len(payload)), status)
 		if e != nil {
 			return nil, e
+		}
+		if spent += cost; spent > cloudModuleCPU {
+			return nil, errRuntimeBudget
 		}
 		n := int64(int32(out[0]))
 		if n == 0 {
@@ -172,7 +191,7 @@ func executeCloudModule(ctx context.Context, actor cloudModuleDatabase, code []b
 			}
 			return normalized.Bytes(), nil
 		}
-		if i >= cloudModuleOperations || n > cloudModuleBufferBytes {
+		if n > size {
 			return nil, invalidModule
 		}
 		data, ok := mem.Read(ptr, uint32(n))
@@ -199,15 +218,19 @@ func executeCloudModule(ctx context.Context, actor cloudModuleDatabase, code []b
 			status = 409
 		case errors.Is(err, clouddata.ErrQuota):
 			status = 429
+		case errors.Is(err, clouddata.ErrQuarantine):
+			status = 422
 		default:
 			return nil, err
 		}
 		payload, e = json.Marshal(response)
-		if e != nil || len(payload) > cloudModuleBufferBytes {
+		if e != nil {
 			return nil, invalidModule
 		}
+		if int64(len(payload)) > size { // done, but the answer does not fit
+			payload, status = []byte("{}"), 413
+		}
 	}
-	return nil, invalidModule
 }
 
 // Standard 0.1.46 firmware already exposes Services::rpc. A reserved method

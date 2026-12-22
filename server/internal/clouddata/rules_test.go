@@ -3,19 +3,19 @@ package clouddata
 import "testing"
 
 func TestRules(t *testing.T) {
-	r, err := CompileRules([]byte(`{"version":1,"read":{"or":["signedIn","isServer"]},"create":"isServer","update":{"and":["signedIn","isOwner",{"not":"isServer"}]}}`))
+	r, err := CompileRules([]byte(`{"version":1,"read":{"or":["signedIn","isOwner"]},"create":false,"update":{"and":["signedIn","isOwner",{"not":false}]}}`))
 	if err != nil {
 		t.Fatal(err)
 	}
-	player, owner, server := RuleFacts{SignedIn: true}, RuleFacts{SignedIn: true, IsOwner: true}, RuleFacts{IsServer: true}
+	player, owner := RuleFacts{SignedIn: true}, RuleFacts{SignedIn: true, IsOwner: true}
 	for _, v := range []struct {
 		op RuleAction
 		f  RuleFacts
 		ok bool
 	}{
-		{RuleRead, RuleFacts{}, false}, {RuleRead, player, true}, {RuleRead, server, true},
-		{RuleCreate, owner, false}, {RuleCreate, server, true}, {RuleUpdate, player, false},
-		{RuleUpdate, owner, true}, {RuleUpdate, server, false}, {RuleDelete, server, false},
+		{RuleRead, RuleFacts{}, false}, {RuleRead, player, true},
+		{RuleCreate, owner, false}, {RuleUpdate, player, false},
+		{RuleUpdate, owner, true}, {RuleDelete, owner, false},
 	} {
 		if got := r.Allows(v.op, v.f); got != v.ok {
 			t.Errorf("%s %+v got %v want %v", v.op, v.f, got, v.ok)
@@ -27,7 +27,7 @@ func TestMalformedRulesDenyBeforeUse(t *testing.T) {
 		`{}`, `{"version":2}`, `{"version":1,"unexpected":true}`, `{"version":1,"read":"admin"}`,
 		`{"version":1,"read":null}`, `{"version":1,"read":true,"read":false}`,
 		`{"version":1,"read":{"and":["signedIn"],"and":[true,true]}}`,
-		`{"version":1,"read":{"or":[]}}`, `{"version":1,"read":{"not":{"foo":true}}}`,
+		`{"version":1,"read":{"or":[]}}`, `{"version":1,"read":"isServer"}`, `{"version":1,"read":{"not":{"foo":true}}}`,
 	} {
 		if r, err := CompileRules([]byte(raw)); err == nil || r != nil {
 			t.Errorf("accepted %s", raw)
@@ -40,7 +40,7 @@ func TestMalformedRulesDenyBeforeUse(t *testing.T) {
 }
 
 func TestResourceValidation(t *testing.T) {
-	doc, err := CompileRules([]byte(`{"version":1,"create":"isServer","validate":{"fields":{"gold":{"type":"integer","required":true,"min":0,"max":100},"name":{"type":"string","maxLength":3}}}}`))
+	doc, err := CompileRules([]byte(`{"version":1,"create":"signedIn","validate":{"fields":{"gold":{"type":"integer","required":true,"min":0,"max":100},"name":{"type":"string","maxLength":3}}}}`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -54,7 +54,7 @@ func TestResourceValidation(t *testing.T) {
 			t.Errorf("accepted %s", value)
 		}
 	}
-	files, err := CompileRules([]byte(`{"version":1,"create":"isServer","validate":{"file":{"maxBytes":1024,"contentTypes":["image/png"]}}}`))
+	files, err := CompileRules([]byte(`{"version":1,"create":"signedIn","validate":{"file":{"maxBytes":1024,"contentTypes":["image/png"]}}}`))
 	if err != nil {
 		t.Fatal(err)
 	}

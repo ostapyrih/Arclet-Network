@@ -467,7 +467,7 @@ func (cfg gameCloudConfig) verifyCloudLaunch(ctx context.Context, tx *sql.Tx, so
 	var out clouddata.Launch
 	where := "l.lease=$1"
 	if source == "session" {
-		where = "l.session=$1 AND l.kind='database'"
+		where = "l.session=$1" // the newest lease, of Database or Files
 	} else if source != "lease" {
 		return out, errDenied
 	}
@@ -493,7 +493,7 @@ func (cfg gameCloudConfig) verifyCloudLaunch(ctx context.Context, tx *sql.Tx, so
 	var fingerprint []byte
 	e := tx.QueryRowContext(ctx, `SELECT l.lease,l.session,s.device,s.slot,l.environment,l.game,l.epoch,l.version,l.sha512,l.private_sha512,l.review,l.job,l.valid_until,l.kind
  FROM arclet_game_cloud.game_leases l JOIN public.sessions s ON s.digest=l.session
- WHERE `+where+` AND l.valid_until>statement_timestamp()`+lock, key).Scan(
+ WHERE `+where+` AND l.valid_until>statement_timestamp() ORDER BY l.valid_until DESC LIMIT 1`+lock, key).Scan(
 		&fingerprint, &a.session, &a.device, &a.slot, &a.realm, &a.game, &epoch, &a.version, &a.public, &a.private, &a.review, &a.job, &a.expiry, &a.kind)
 	if e != nil {
 		return out, e

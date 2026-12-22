@@ -445,7 +445,7 @@ func verifyPrimaryGameCloud(t *testing.T, db *sql.DB) {
 		t.Fatal("owner usage leaked raw state or missing")
 	}
 	rulesPath := strings.Replace(gameCloudOwnerPath, "{game}", game, 1)
-	const rulesJSON = `{"version":1,"read":"signedIn","create":"signedIn","update":"isServer","delete":"isServer","validate":{"fields":{"score":{"type":"integer","required":true,"min":0,"max":100}}}}`
+	const rulesJSON = `{"version":1,"read":"signedIn","create":"signedIn","update":false,"delete":false,"validate":{"fields":{"score":{"type":"integer","required":true,"min":0,"max":100}}}}`
 	rulesCommand := func(action string, rev int) []byte {
 		return []byte(fmt.Sprintf(`{"environment":"testers","action":%q,"name":"shared-score","shared":true,"rulesRevision":%d,"rules":%s}`, action, rev, rulesJSON))
 	}
@@ -776,7 +776,7 @@ SELECT environment,game,name,kind,2,'other_player',schema_version,bytes,sha256
 	moduleLaunch := local
 	moduleLaunch.Version, moduleLaunch.SHA512 = &moduleV, moduleDigest
 	moduleLease := launch(moduleLaunch, ownerSession, 200)
-	moduleRules := []byte(`{"environment":"development","action":"apply-rules","name":"module-only","shared":true,"rulesRevision":0,"rules":{"version":1,"read":"signedIn","create":"isServer","update":"isServer","delete":"isServer","validate":{"fields":{"score":{"type":"integer","required":true,"min":0,"max":100}}}}}`)
+	moduleRules := []byte(`{"environment":"development","action":"apply-rules","name":"module-only","shared":true,"rulesRevision":0,"rules":{"version":1,"read":"signedIn","validate":{"fields":{"score":{"type":"integer","required":true,"min":0,"max":10}}}}}`)
 	call("POST", rulesPath, ownerCLI, "", moduleRules, "", 200)
 	moduleKey := gameCloudDBPath + "module-only/round1"
 	call("PUT", moduleKey, moduleLease, "", []byte(`{"score":37}`), "0", 403)
@@ -819,6 +819,7 @@ SELECT environment,game,name,kind,2,'other_player',schema_version,bytes,sha256
 	if snapshot() != persisted {
 		t.Fatal("generic service modified canary data")
 	}
+	t.Run("server-rights", func(t *testing.T) { verifyModuleData(t, db, game) })
 	t.Run("files-storage", func(t *testing.T) { verifyPrimaryFilesStorage(t, db, game) })
 	t.Log("same primary: owner config, actual Testers queue + device claim, signed Store catalog/variant launch, owner Development grants, readbacks and three-realm isolation, CAS, expired/removed permissions")
 }
