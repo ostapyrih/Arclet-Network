@@ -130,6 +130,29 @@ func TestConsoleUnlinkWebHTTP(t *testing.T) {
 	}
 	call("me", selected, nil, 401)
 	call("me", request{Device: d, Slot: slot, Token: fresh.Token}, nil, 200)
+	// The answer to a refused sign-in names the player to use instead.
+	conflict := func(op string, in request, code string) {
+		t.Helper()
+		if v, _ := call(op, in, nil, 409); v.Code != code || v.Token != "" {
+			t.Fatalf("%s: want conflict %q, got %q", op, code, v.Code)
+		}
+	}
+	conflict("login", request{Nick: a.nick, Password: a.pwd, Device: d, Slot: 0}, "slot:2")
+	conflict("login", request{Nick: a.nick, Password: a.pwd, Device: d, Slot: 1}, "slot:2")
+	conflict("login", request{Nick: c.nick, Password: c.pwd, Device: d, Slot: 1}, "account")
+	conflict("register", request{Nick: b.nick, Password: b.pwd, Device: d, Slot: 3}, "")
+	pair, _ := call("start", request{Device: d, Slot: 0}, nil, 200)
+	call("approve", request{Code: pair.Code}, a.web, 200)
+	moved := request{Device: d, Slot: 0, Nick: a.nick, Ticket: pair.Ticket}
+	conflict("finish", moved, "slot:2")
+	moved.Slot = slot
+	call("poll", moved, nil, 401)
+	foreign := moved
+	foreign.Device = e
+	call("finish", foreign, nil, 401)
+	fresh, _ = call("finish", moved, nil, 200)
+	call("me", request{Device: d, Slot: slot, Token: fresh.Token}, nil, 200)
+	call("finish", moved, nil, 401)
 	// Single account on a different device: no successor required.
 	var sole int64
 	if err = db.QueryRow("SELECT number FROM consoles WHERE device=$1", digest(e)).Scan(&sole); err != nil {

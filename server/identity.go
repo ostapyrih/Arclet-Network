@@ -34,6 +34,13 @@ var keyRE = regexp.MustCompile("^[a-f0-9]{64}$")
 var errDenied = errors.New("invalid credentials")
 var errConflict = errors.New("profile conflict")
 
+// linkConflict says why an account cannot sign in on this player of a console,
+// so that the console can offer the right player instead: "account" = the player
+// is linked to another account, "slot:N" = the account is linked to player N.
+type linkConflict string
+
+func (e linkConflict) Error() string { return "player link conflict" }
+
 type request struct {
 	CatalogRevision                            string `json:"catalog_revision,omitempty"`
 	Environment                                string `json:"environment,omitempty"` // optional Developer Console view, never an auth realm
@@ -213,13 +220,20 @@ func issue(ctx context.Context, tx *sql.Tx, in request, uid int64, out *result) 
 		return err
 	}
 	var linked int64
-	err := tx.QueryRowContext(ctx, `INSERT INTO profile_links(device,slot,account_id) VALUES($1,$2,$3)
- ON CONFLICT(device,slot) DO UPDATE SET slot=excluded.slot RETURNING account_id`, device, in.Slot, uid).Scan(&linked)
-	if err != nil {
+	var slot int
+	err := tx.QueryRowContext(ctx, `SELECT slot,account_id FROM profile_links WHERE device=$1 AND (slot=$2 OR account_id=$3)
+ ORDER BY account_id=$3 DESC LIMIT 1`, device, in.Slot, uid).Scan(&slot, &linked)
+	switch {
+	case err == sql.ErrNoRows:
+		if _, err = tx.ExecContext(ctx, "INSERT INTO profile_links(device,slot,account_id) VALUES($1,$2,$3)", device, in.Slot, uid); err != nil {
+			return err
+		}
+	case err != nil:
 		return err
-	}
-	if linked != uid {
-		return errConflict
+	case linked != uid:
+		return linkConflict("account")
+	case slot != in.Slot:
+		return linkConflict("slot:" + strconv.Itoa(slot))
 	}
 	if _, err = tx.ExecContext(ctx, "DELETE FROM pair_requests WHERE device=$1 AND slot=$2", device, in.Slot); err != nil {
 		return err
@@ -265,9 +279,10 @@ func action(ctx context.Context, tx *sql.Tx, op string, in request, out *result)
 			return errDenied
 		}
 		// Lock the account before consuming the ticket so recovery revokes pending approvals.
+		// The console may finish on another player after a link conflict.
 		err = tx.QueryRowContext(ctx, `SELECT a.id,a.nick FROM accounts a JOIN pair_requests p ON p.approved_by=a.id
-   WHERE ticket=$1 AND device=$2 AND slot=$3 AND expires>now() FOR UPDATE OF a,p`,
-			digest(in.Ticket), digest(in.Device), in.Slot).Scan(&uid, &out.Nick)
+   WHERE ticket=$1 AND device=$2 AND (slot=$3 OR $4) AND expires>now() FOR UPDATE OF a,p`,
+			digest(in.Ticket), digest(in.Device), in.Slot, op == "finish").Scan(&uid, &out.Nick)
 		if err == sql.ErrNoRows {
 			var pending bool
 			err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM pair_requests WHERE ticket=$1 AND device=$2 AND slot=$3 AND expires>now())", digest(in.Ticket), digest(in.Device), in.Slot).Scan(&pending)
@@ -281,6 +296,9 @@ func action(ctx context.Context, tx *sql.Tx, op string, in request, out *result)
 		}
 		if out.Nick != in.Nick {
 			return errDenied
+		}
+		if _, err = tx.ExecContext(ctx, "DELETE FROM pair_requests WHERE ticket=$1", digest(in.Ticket)); err != nil {
+			return err
 		}
 		return issue(ctx, tx, in, uid, out)
 	case "developer", "usage", "store-analytics", "store-analytics-overview", "profile-activity", "me", "approve", "logout", "devices", "console-unlink", "console-name", "storage-preference", "enqueue", "accept", "reject", "cancel", "sync", "pending", "import", "package", "social", "links", "detach", "lobby", "award-art":
@@ -674,9 +692,12 @@ func identityWithCatalog(db *sql.DB, matches *hub, publish storeDispatcher, stor
 		}
 		if err != nil {
 			var pg *pq.Error
+			var link linkConflict
 			var awardGate *achievementReviewIncomplete
 			var needSpace *insufficientInstallSpace
 			switch {
+			case errors.As(err, &link):
+				send(409, result{Error: "conflict", Code: string(link)})
 			case errors.As(err, &needSpace):
 				fail(http.StatusInsufficientStorage, needSpace.Error())
 			case errors.Is(err, errGameStorageConflict):

@@ -25,6 +25,7 @@ body and Set-Cookie. Never log request bodies, authorization data or cookies.
   retrieve the approved nick. Confirm the nickname on the console with
   finish using the same fields plus nick. A successful finish consumes the
   request. It expires after five minutes. Starting again invalidates it.
+  finish may name another slot of the same device than start did.
 - First successful console binding wins ownership. Each slot stays bound to
   one account even after sign-out. Local names and saves never leave the
   device. Resetting NVS generates a new device identity. A factory reset first
@@ -32,6 +33,11 @@ body and Set-Cookie. Never log request bodies, authorization data or cookies.
   player links; accounts stay. If that call was missed, the old record merges
   into the new one by serial (see developer.md). Transfer, PINs,
   remote package management and cloud saves are separate features.
+
+A sign-in that the player links of a console refuse answers 409 with a code:
+"account" when this slot is linked to another account, or "slot:N" when the
+account is linked to slot N. The console offers that player or a new one and
+repeats the request. A 409 without a code from register is a taken nickname.
 
 Responses use 200 for success, 400 for malformed JSON, 401 for invalid
 credentials or code, 409 for conflicting links or nickname, 429 for a busy
