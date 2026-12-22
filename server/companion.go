@@ -233,6 +233,11 @@ func companion(ctx context.Context, tx *sql.Tx, uid int64, device []byte, op str
 				}
 			}
 		}
+		if uid == owner && in.Action == "home" {
+			if err := mergeConsoles(ctx, tx, device, owner); err != nil {
+				return err
+			}
+		}
 		if in.Job > 0 {
 			if in.Outcome != "done" && in.Outcome != "failed" && in.Outcome != "running" {
 				return errDenied

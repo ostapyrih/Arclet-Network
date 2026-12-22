@@ -243,6 +243,13 @@ func action(ctx context.Context, tx *sql.Tx, op string, in request, out *result)
 			return err
 		}
 		return issue(ctx, tx, in, uid, out)
+	case "reset":
+		// A factory reset signs out every player of the console. Only the console
+		// knows its installation key, and it forgets the key right after this.
+		if in.Device == "" {
+			return errDenied
+		}
+		return removeConsole(ctx, tx, digest(in.Device))
 	case "start":
 		if in.Device == "" {
 			return errDenied

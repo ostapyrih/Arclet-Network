@@ -27,7 +27,10 @@ body and Set-Cookie. Never log request bodies, authorization data or cookies.
   request. It expires after five minutes. Starting again invalidates it.
 - First successful console binding wins ownership. Each slot stays bound to
   one account even after sign-out. Local names and saves never leave the
-  device. Resetting NVS generates a new device identity. Transfer, PINs,
+  device. Resetting NVS generates a new device identity. A factory reset first
+  calls reset with device alone, which removes the console, its sessions and its
+  player links; accounts stay. If that call was missed, the old record merges
+  into the new one by serial (see developer.md). Transfer, PINs,
   remote package management and cloud saves are separate features.
 
 Responses use 200 for success, 400 for malformed JSON, 401 for invalid

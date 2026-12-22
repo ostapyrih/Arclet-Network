@@ -297,13 +297,15 @@ normal home sync. It is not sent by built-in simulators, guests or firmware
 against an older API. Only the derived serial is stored; do not capture API
 request bodies in proxy or application logs. Only the owner sees the serial,
 in the authenticated Consoles API. It is not proof of hardware identity and
-cannot pair, claim, link, reset or authenticate a console.
+cannot pair, claim, link, reset or authenticate a console of another owner.
 
 The v1 serial is a domain-separated HMAC-SHA256 truncated to 60 bits and
 represented in Crockford Base32 (`ARC-XXXX-XXXX-XXXX`). It is stable for the
 same eFuse value and deployment key even after a flash erase and relink.
-Multiple installation records can legitimately have the same serial; a rare
-60-bit collision is also possible. Serial matches never merge installations.
+When a console syncs, earlier installations with the same serial and the same
+owner are merged into it: they lose their sessions, player links and queued
+commands, and the new record keeps the name. Consoles of different owners and
+emulators never merge, so a shared serial can still exist between accounts.
 Rotation, removal, or invalid configuration does not rewrite an existing
 serial. A new enrollment after rotation may show a different serial for the
 same hardware; keeping the original key is required for continuity across

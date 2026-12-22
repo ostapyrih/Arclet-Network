@@ -158,25 +158,66 @@ func TestPrivateDeviceSerial(t *testing.T) {
 	}
 	checkDevices(webOwner, serialTestOutput)
 	checkDevices(webGuest, "")
-	relink := func(mac string) {
+	relink := func(mac string) (string, string) {
 		t.Helper()
 		relinked := secret(32)
 		exec("INSERT INTO consoles(device,owner_id) VALUES ($1,$2)", digest(relinked), owner)
-		sync(relinked, link(relinked, owner, 0), 0, "home", mac)
+		token := link(relinked, owner, 0)
+		sync(relinked, token, 0, "home", mac)
+		return relinked, token
 	}
+	// The same console after a reset replaces its earlier installation and keeps the name.
+	exec("UPDATE consoles SET name='Den' WHERE device=$1", digest(installation))
+	exec("INSERT INTO commands(device,requester,game,operation,state) VALUES($1,$2,'snake','install','queued')", digest(installation), owner)
+	gone := func(installation string) {
+		t.Helper()
+		var left int
+		if err := tx.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM consoles WHERE device=$1)+(SELECT count(*) FROM sessions WHERE device=$1)
+ +(SELECT count(*) FROM profile_links WHERE device=$1)+(SELECT count(*) FROM commands WHERE device=$1)`, digest(installation)).Scan(&left); err != nil || left != 0 {
+			t.Fatalf("installation still has %d records (%v)", left, err)
+		}
+	}
+	// Two emulators, or another owner's console, never merge.
 	relink(strings.ToUpper(serialTestMAC))
 	checkDevices(webOwner, serialTestOutput, serialTestOutput)
+	exec("UPDATE consoles SET emulator=false WHERE owner_id=$1", owner)
+	stranger := secret(32)
+	exec("INSERT INTO consoles(device,owner_id) VALUES ($1,$2)", digest(stranger), guest)
+	sync(stranger, link(stranger, guest, 0), 0, "home", serialTestMAC)
+	checkDevices(webOwner, serialTestOutput, serialTestOutput)
+	latest, latestToken := relink(serialTestMAC)
+	gone(installation)
+	checkDevices(webOwner, serialTestOutput)
+	var name string
+	if err := tx.QueryRowContext(ctx, "SELECT name FROM consoles WHERE device=$1", digest(latest)).Scan(&name); err != nil || name != "Den" {
+		t.Fatalf("merged console is named %q (%v)", name, err)
+	}
+	// Two records that already share a serial merge on the next sync.
+	twin := secret(32)
+	exec("INSERT INTO consoles(device,owner_id,serial) VALUES ($1,$2,$3)", digest(twin), owner, serialTestOutput)
+	link(twin, owner, 0)
+	sync(latest, latestToken, 0, "", "")
+	checkDevices(webOwner, serialTestOutput, serialTestOutput)
+	sync(latest, latestToken, 0, "home", "")
+	gone(twin)
+	installation, ownerToken = latest, latestToken
+	// A factory reset removes the console for every player, and may be repeated.
+	call("reset", request{Device: stranger})
+	call("reset", request{Device: stranger})
+	gone(stranger)
+	if err := action(ctx, tx, "reset", request{}, &result{}); err != errDenied {
+		t.Fatalf("reset without a console: %v", err)
+	}
 	t.Setenv("ARCLET_DEVICE_SERIAL_KEY", strings.Repeat("27", 32))
 	if sync(installation, ownerToken, 0, "home", "246f28a1b2c4").NeedsFactorySerial {
 		t.Fatal("server requested replacement serial after key rotation")
 	}
-	checkDevices(webOwner, serialTestOutput, serialTestOutput)
-	checkDevices(webGuest, "")
+	checkDevices(webOwner, serialTestOutput)
 	relink(serialTestMAC)
 	rotated := deviceSerial(serialKey(), serialTestMAC)
 	if rotated == serialTestOutput || rotated == "" {
 		t.Fatal("a new installation must derive from the current key")
 	}
 	t.Setenv("ARCLET_DEVICE_SERIAL_KEY", "")
-	checkDevices(webOwner, serialTestOutput, serialTestOutput, rotated)
+	checkDevices(webOwner, serialTestOutput, rotated)
 }
