@@ -118,7 +118,7 @@ func TestSourceReleaseFlow(t *testing.T) {
 		}
 		return w
 	}
-	source := sourceFixture(game, "1.0.0", "0.2.1", "one")
+	source := sourceFixture(game, "1.0.0", "0.2.7", "one")
 	native := func(target byte, version uint32) []byte {
 		return compatibilityFixture(true, func(b []byte) {
 			le.PutUint16(b[fxSDK+4:], 1)
@@ -132,14 +132,14 @@ func TestSourceReleaseFlow(t *testing.T) {
 	call("POST", "releases/"+game, cli, sourceContent, native(2, 0x10000), 422)
 	call("POST", "releases/"+game, other, sourceContent, source, 404)
 	call("POST", "releases/"+game, secret(32), sourceContent, source, 401)
-	call("POST", "releases/"+game, cli, sourceContent, sourceFixture("other-game", "1.0.0", "0.2.1", ""), 422)
+	call("POST", "releases/"+game, cli, sourceContent, sourceFixture("other-game", "1.0.0", "0.2.7", ""), 422)
 	call("POST", "releases/"+game, cli, sourceContent, sourceFixture(game, "1.0.0", "0.1.9", ""), 422)
 	if len(objects) != 0 {
 		t.Fatal("a rejected upload reached storage")
 	}
 	call("POST", "releases/"+game, cli, sourceContent, source, 201)
 	call("POST", "releases/"+game, cookie, sourceContent, source, 200)
-	call("POST", "releases/"+game, cli, sourceContent, sourceFixture(game, "1.0.0", "0.2.1", "two"), 409)
+	call("POST", "releases/"+game, cli, sourceContent, sourceFixture(game, "1.0.0", "0.2.7", "two"), 409)
 	if len(objects) != 1 || !bytes.Equal(objects[sourcePath(game, hashHex(source))], source) {
 		t.Fatalf("stored %d objects", len(objects))
 	}
@@ -321,7 +321,7 @@ func TestReleaseBuildTimeoutAndDamage(t *testing.T) {
 	 INSERT INTO developer_projects(game,owner_id,title) SELECT 'test-game',id,'Test' FROM accounts`); err != nil {
 		t.Fatal(err)
 	}
-	pkg, err := readSourcePackage(sourceFixture("test-game", "1.0.0", "0.2.1", ""))
+	pkg, err := readSourcePackage(sourceFixture("test-game", "1.0.0", "0.2.7", ""))
 	if err != nil {
 		t.Fatal(err)
 	}
