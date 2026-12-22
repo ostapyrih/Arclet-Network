@@ -197,6 +197,10 @@ func verifyServiceLaunchProvenance(t *testing.T, db *sql.DB) {
 	call(prodUnknown, 403)
 	devel := base
 	devel.Developer = true
+	call(devel, 403) // the console is not in developer mode
+	exec("UPDATE consoles SET developer_mode=true,developer_allowed=false")
+	call(devel, 403)
+	exec("UPDATE consoles SET developer_allowed=true")
 	call(devel, 200)
 	if proved.Build != dev {
 		t.Fatal("owner's exact registration didn't resolve Development")

@@ -120,7 +120,7 @@ func unlink(ctx context.Context, tx *sql.Tx, uid int64, device []byte, op string
 		}
 	}
 	if successor != 0 {
-		_, err := tx.ExecContext(ctx, "UPDATE consoles SET owner_id=$2 WHERE device=$1", device, successor)
+		_, err := tx.ExecContext(ctx, "UPDATE consoles SET owner_id=$2,developer_mode=false,developer_allowed=true WHERE device=$1", device, successor)
 		return err
 	}
 	_, err := tx.ExecContext(ctx, "DELETE FROM consoles WHERE device=$1", device)

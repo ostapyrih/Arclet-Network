@@ -34,7 +34,7 @@ func removeConsole(ctx context.Context, tx *sql.Tx, device []byte) error {
 // new installation key but the same serial. The serial is derived from a value
 // the client sends, so it never reaches the consoles of another owner.
 func mergeConsoles(ctx context.Context, tx *sql.Tx, device []byte, owner int64) error {
-	rows, err := tx.QueryContext(ctx, `SELECT old.device,old.name FROM consoles old JOIN consoles c ON c.serial=old.serial
+	rows, err := tx.QueryContext(ctx, `SELECT old.device,old.name,old.developer_allowed FROM consoles old JOIN consoles c ON c.serial=old.serial
  WHERE c.device=$1 AND c.owner_id=$2 AND old.owner_id=$2 AND old.device<>c.device AND NOT c.emulator AND NOT old.emulator
  ORDER BY old.number DESC`, device, owner)
 	if err != nil {
@@ -42,14 +42,15 @@ func mergeConsoles(ctx context.Context, tx *sql.Tx, device []byte, owner int64) 
 	}
 	defer rows.Close()
 	var old [][]byte
-	name := ""
+	name, allowed := "", true
 	for rows.Next() {
 		var key []byte
 		var given string
-		if err := rows.Scan(&key, &given); err != nil {
+		var trusted bool
+		if err := rows.Scan(&key, &given, &trusted); err != nil {
 			return err
 		}
-		old = append(old, key)
+		old, allowed = append(old, key), allowed && trusted
 		if name == "" {
 			name = given
 		}
@@ -63,6 +64,6 @@ func mergeConsoles(ctx context.Context, tx *sql.Tx, device []byte, owner int64) 
 			return err
 		}
 	}
-	_, err = tx.ExecContext(ctx, "UPDATE consoles SET name=$2 WHERE device=$1 AND name=''", device, name)
+	_, err = tx.ExecContext(ctx, `UPDATE consoles SET name=coalesce(nullif(name,''),$2),developer_allowed=developer_allowed AND $3 WHERE device=$1`, device, name, allowed)
 	return err
 }

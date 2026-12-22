@@ -115,6 +115,11 @@ func TestStudioDevelopment(t *testing.T) {
 	exec("INSERT INTO arclet_game_cloud.cd_collections(environment,game,name,kind,schema_version) VALUES('development',$1,'inventory','database',1)", game)
 	req := gameCloudLaunch{Game: game, Version: &v, Device: device, Slot: &zero, Job: &job, SHA512: hash, Developer: true}
 	launch(req, 403)
+	mode := func(on, allowed bool) {
+		t.Helper()
+		exec("UPDATE consoles SET developer_mode=$1,developer_allowed=$2", on, allowed)
+	}
+	mode(true, true)
 	control(guest, dev, "grant-player", nick, 403)
 	for _, env := range []string{"testers", "production"} {
 		control(owner, env, "grant-player", nick, 400)
@@ -139,6 +144,14 @@ func TestStudioDevelopment(t *testing.T) {
 	call("PUT", key, lease, `{"d":7}`, "0", 204)
 	call("GET", key, lease, "", "", 200)
 	call("PUT", key, lease, `{"d":8}`, "0", 409)
+	// Both the mode on the console and its owner's trust are read on every request.
+	for _, state := range [][2]bool{{false, true}, {true, false}} {
+		mode(state[0], state[1])
+		call("GET", key, lease, "", "", 403)
+		launch(req, 403)
+	}
+	mode(true, true)
+	call("GET", key, lease, "", "", 200)
 	control(owner, dev, "revoke-player", nick, 200)
 	call("GET", key, lease, "", "", 403)
 	launch(req, 403)

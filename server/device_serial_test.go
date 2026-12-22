@@ -139,6 +139,46 @@ func TestPrivateDeviceSerial(t *testing.T) {
 	checkEmulator(webOwner, true)
 	checkEmulator(webGuest, true)
 
+	// Only the owner's session on the console reports developer mode; only the owner's
+	// site session revokes it, and turning the mode off and on does not undo that.
+	checkDeveloper := func(want string) {
+		t.Helper()
+		var devices []struct{ Developer string }
+		if out := call("devices", request{Token: webOwner}); json.Unmarshal(out.Devices, &devices) != nil || devices[0].Developer != want {
+			t.Fatalf("want developer %q: %s", want, out.Devices)
+		}
+	}
+	report := func(token string, slot int, on bool) {
+		t.Helper()
+		call("sync", request{Device: installation, Token: token, Slot: slot, DevMode: on, Games: map[string]int64{}})
+	}
+	var number int64
+	if err := tx.QueryRowContext(ctx, "SELECT number FROM consoles WHERE device=$1", digest(installation)).Scan(&number); err != nil {
+		t.Fatal(err)
+	}
+	refused := func(in request) {
+		t.Helper()
+		if err := action(ctx, tx, "console-developer", in, &result{}); err != errDenied {
+			t.Fatalf("console-developer was not refused: %v", err)
+		}
+	}
+	report(guestToken, 1, true)
+	checkDeveloper("")
+	report(ownerToken, 0, true)
+	checkDeveloper("allowed")
+	refused(request{Token: webGuest, Console: number, Action: "revoke"})
+	refused(request{Token: ownerToken, Device: installation, Action: "allow"})
+	call("console-developer", request{Token: webOwner, Console: number, Action: "revoke"})
+	checkDeveloper("revoked")
+	report(guestToken, 1, false)
+	checkDeveloper("revoked")
+	report(ownerToken, 0, false)
+	checkDeveloper("")
+	report(ownerToken, 0, true)
+	checkDeveloper("revoked")
+	call("console-developer", request{Token: webOwner, Console: number, Action: "allow"})
+	checkDeveloper("allowed")
+
 	t.Setenv("ARCLET_DEVICE_SERIAL_KEY", "")
 	if sync(installation, ownerToken, 0, "home", serialTestMAC).NeedsFactorySerial {
 		t.Fatal("disabled deployment requested a factory MAC")

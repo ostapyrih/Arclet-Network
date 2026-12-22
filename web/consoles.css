@@ -104,6 +104,7 @@
 .consoles .storage-setting{margin-top:16px;padding:16px 0 0;background:none;border:0;border-top:1px solid var(--edge);border-radius:0}
 .consoles details[open]>.tools .b{color:var(--lime)}
 .consoles .rename{margin-top:16px}
+.consoles .console-developer{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px 16px;margin-top:16px}
 .consoles .rename button{margin-right:8px}
 @media(max-width:730px){
  .arc-header{gap:8px;min-height:55px;margin-bottom:20px}

@@ -385,7 +385,7 @@ func (cfg gameCloudConfig) gameCloudIdentity(ctx context.Context, tx *sql.Tx, a 
 	var identityExpiry time.Time
 	e := tx.QueryRowContext(ctx, `SELECT s.account_id,s.expires,CASE WHEN $6='files' THEN a.files_epoch ELSE a.epoch END FROM public.sessions s
  JOIN public.profile_links p ON p.device=s.device AND p.slot=s.slot AND p.account_id=s.account_id
- JOIN public.consoles c ON c.device=s.device
+ JOIN public.consoles c ON c.device=s.device AND ($4<>'development' OR c.developer_mode AND c.developer_allowed)
  JOIN arclet_game_cloud.game_access a ON a.environment=$4 AND a.game=$5 AND CASE WHEN $6='files' THEN a.files_enabled ELSE a.enabled END
  WHERE s.digest=$1 AND s.slot=$2 AND s.device=$3 AND s.expires>statement_timestamp()`+lock, a.session, a.slot, a.device, a.realm, a.game, a.kind).Scan(&a.uid, &identityExpiry, &a.epoch)
 	if e != nil {

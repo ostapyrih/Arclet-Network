@@ -569,6 +569,8 @@ func verifyPrimaryGameCloud(t *testing.T, db *sql.DB) {
 	// One owner/slot/collection/key, with three independent realms.
 	local := ownTest
 	local.Job, local.Developer = &zjob, true
+	launch(local, ownerSession, 403) // the owner's console is not in developer mode
+	id("", "sync", request{Token: ownerSession, Device: ownerDevice, DevMode: true, Games: map[string]int64{}}, 200)
 	if file := os.Getenv("ARCLET_GAME_CLOUD_NATIVE_HARNESS"); file != "" {
 		runGameCloudNative(t, file, srv, local, ownerSession)
 		runGameCloudNative(t, file, srv, other, ownerSession)

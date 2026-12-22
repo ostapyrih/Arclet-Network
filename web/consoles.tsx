@@ -92,6 +92,13 @@ function ConsoleCard({device:d,nick,send,busy,onUnlinked}:{device:Device}&Pick<P
    <button className="b lime" disabled={busy||!valid}>{t('Save name','Зберегти назву')}</button>
    <button className="b" type="button" disabled={busy} onClick={()=>setDraft(undefined)}>{t('Cancel','Скасувати')}</button>
   </form>}
+  {d.developer&&<div className="console-developer">
+   <p className="sub"><b>{t('Developer mode','Режим розробника')}</b> · {d.developer==='allowed'?
+    t('Your games on this console can use Development services.','Твої ігри на цій консолі можуть користуватися сервісами Development.'):
+    t('Development services do not answer this console.','Сервіси Development не відповідають цій консолі.')}</p>
+   <button className="b" disabled={busy} onClick={()=>void send('console-developer',{action:d.developer==='allowed'?'revoke':'allow'})}>
+    {d.developer==='allowed'?t('Revoke access','Відкликати доступ'):t('Allow access','Дозволити доступ')}</button>
+  </div>}
   <div className="stats">
    <div><small>{t('Firmware','Прошивка')}</small><strong>{d.firmware||'—'}</strong></div>
    <InternalFreeSpace device={d}/>

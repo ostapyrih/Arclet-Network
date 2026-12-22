@@ -79,6 +79,7 @@ type request struct {
 	FactoryMAC string `json:"factoryMac"`
 	Board      string `json:"board"`
 	Target     string `json:"target"` // the binaries this console runs
+	DevMode    bool   `json:"devMode"`
 
 	javaIcon, javaCover []byte
 	javaIcons           bool
@@ -300,7 +301,7 @@ func action(ctx context.Context, tx *sql.Tx, op string, in request, out *result)
 			return err
 		}
 		return issue(ctx, tx, in, uid, out)
-	case "developer", "usage", "store-analytics", "store-analytics-overview", "profile-activity", "me", "approve", "logout", "devices", "console-unlink", "console-name", "storage-preference", "enqueue", "accept", "reject", "cancel", "sync", "pending", "import", "package", "social", "links", "detach", "lobby", "award-art":
+	case "developer", "usage", "store-analytics", "store-analytics-overview", "profile-activity", "me", "approve", "logout", "devices", "console-unlink", "console-name", "console-developer", "storage-preference", "enqueue", "accept", "reject", "cancel", "sync", "pending", "import", "package", "social", "links", "detach", "lobby", "award-art":
 		if op == "links" && in.Device != "" {
 			var linked bool
 			if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT FROM profile_links WHERE device=$1 AND slot=$2)", digest(in.Device), in.Slot).Scan(&linked); err != nil || !linked {

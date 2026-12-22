@@ -82,6 +82,14 @@ func developerProjects(db *sql.DB) http.Handler {
 		if err == nil {
 			err = tx.QueryRowContext(r.Context(), "SELECT nick FROM accounts WHERE id=$1", uid).Scan(&nick)
 		}
+		reply := map[string]any{}
+		if err == nil && in.Action == "list" {
+			var consoles json.RawMessage
+			err = tx.QueryRowContext(r.Context(), `SELECT coalesce(json_agg(json_build_object('number',number,'name',`+consoleLabel+`,
+ 'online',coalesce(seen>now()-interval '45 seconds',false),'allowed',developer_allowed) ORDER BY number),'[]')
+ FROM consoles WHERE owner_id=$1 AND developer_mode`, uid).Scan(&consoles)
+			reply["consoles"] = consoles
+		}
 		if err == nil && status == http.StatusCreated {
 			err = tx.Commit()
 		}
@@ -99,6 +107,7 @@ func developerProjects(db *sql.DB) http.Handler {
 		}
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(status)
-		json.NewEncoder(w).Encode(map[string]any{"nick": nick, key: out.Developer})
+		reply["nick"], reply[key] = nick, out.Developer
+		json.NewEncoder(w).Encode(reply)
 	})
 }

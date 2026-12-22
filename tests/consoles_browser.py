@@ -8,7 +8,7 @@ from playwright.sync_api import sync_playwright, expect
 
 web = Path(__file__).resolve().parents[1] / 'web'
 origin = 'https://arclet.test'
-owner = dict(number=12, name='Breadboard Mono', owner=True, serial='ARC-7C4M-2F9A-32KV', online=True, firmware='0.1.34', free=872*1024,
+owner = dict(number=12, name='Breadboard Mono', owner=True, developer='allowed', serial='ARC-7C4M-2F9A-32KV', online=True, firmware='0.1.34', free=872*1024,
              games=dict(microcity=65792, ardubreakout=257, arduventure=65538),
              titles=dict(microcity='MicroCity', ardubreakout='ArduBreakout', arduventure='Arduventure'),
              queue=[dict(id=4, operation='update', state='running', game='microcity', nick='ostap', detail='download'),
@@ -157,6 +157,9 @@ with sync_playwright() as pw:
     button('Зберегти назву').click()
     expect(p.locator('.rename')).not_to_be_visible()
     assert writes.pop() == ('console-name',dict(console=12,action='rename',text='Mono'))
+    button('Відкликати доступ').click()
+    expect(button('Відкликати доступ')).to_be_enabled()
+    assert writes.pop() == ('console-developer',dict(console=12,action='revoke'))
     p.get_by_role('searchbox').fill('break')
     expect(p.locator('.game')).to_have_count(1)
     p.get_by_label('Дії ArduBreakout').click()

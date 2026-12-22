@@ -94,9 +94,9 @@ func resolveServiceProof(ctx context.Context, tx *sql.Tx, in serviceLaunchReques
 	k := serviceBuildKey{in.Game, realmProduction, in.Hash, *in.Version}
 	e := tx.QueryRowContext(ctx, `SELECT s.account_id,s.expires FROM sessions s
  JOIN profile_links p ON (p.device,p.slot,p.account_id)=(s.device,s.slot,s.account_id)
- JOIN consoles c ON c.device=s.device
+ JOIN consoles c ON c.device=s.device AND (NOT $4 OR c.developer_mode AND c.developer_allowed)
  WHERE s.digest=$1 AND s.device=$2 AND s.slot=$3 AND s.expires>statement_timestamp() FOR SHARE OF s,p,c`,
-		out.Session, out.Device, out.Slot).Scan(&out.AccountID, &out.Until)
+		out.Session, out.Device, out.Slot, in.Developer).Scan(&out.AccountID, &out.Until)
 	if e != nil {
 		return zero, e
 	}

@@ -44,6 +44,8 @@ func companion(ctx context.Context, tx *sql.Tx, uid int64, device []byte, op str
     FROM console_game_storage s WHERE s.device=c.device),'{}'::jsonb)
  || CASE WHEN owner_id=$1 AND c.serial IS NOT NULL
  THEN jsonb_build_object('serial',c.serial) ELSE '{}'::jsonb END
+ || CASE WHEN owner_id=$1 AND c.developer_mode
+ THEN jsonb_build_object('developer',CASE WHEN c.developer_allowed THEN 'allowed' ELSE 'revoked' END) ELSE '{}'::jsonb END
  || CASE WHEN owner_id=$1 THEN jsonb_build_object('java_media',coalesce(
  (SELECT jsonb_object_agg(m.game,jsonb_strip_nulls(jsonb_build_object(
  'icon',replace(encode(m.icon,'base64'),chr(10),''),'cover',CASE WHEN m.cover IS NOT NULL THEN true END)))
@@ -73,6 +75,14 @@ func companion(ctx context.Context, tx *sql.Tx, uid int64, device []byte, op str
 		}
 		view, err := stageGameStorage(ctx, tx, device, in.StorageTarget, in.StorageRevision)
 		out.GameStorage = view
+		return err
+	case "console-developer":
+		// Only the console can turn its developer mode on; the site says whether
+		// Development services trust it.
+		if in.Device != "" || uid != owner || (in.Action != "allow" && in.Action != "revoke") {
+			return errDenied
+		}
+		_, err := tx.ExecContext(ctx, `UPDATE consoles SET developer_allowed=$2 WHERE device=$1`, device, in.Action == "allow")
 		return err
 	case "console-name":
 		out.Owner = uid == owner
@@ -202,8 +212,9 @@ func companion(ctx context.Context, tx *sql.Tx, uid int64, device []byte, op str
 		}
 		if _, err = tx.ExecContext(ctx, `UPDATE consoles SET seen=now(),firmware=$2,available=$3,games=$4,
   game_titles=coalesce((SELECT jsonb_object_agg(key,value) FROM jsonb_each(game_titles) WHERE $4::jsonb ? key),'{}') || $5::jsonb,
-  emulator=emulator OR $6, storage_snapshot=$7::jsonb, placement_v1=$8, target=coalesce(nullif($9,''),target)
-  WHERE device=$1`, device, in.Firmware, in.Free, string(games), string(names), uid == owner && in.Board == "studio-s3", storage, in.placement, in.Target); err != nil {
+  emulator=emulator OR $6, storage_snapshot=$7::jsonb, placement_v1=$8, target=coalesce(nullif($9,''),target),
+  developer_mode=CASE WHEN $10 THEN $11 ELSE developer_mode END
+  WHERE device=$1`, device, in.Firmware, in.Free, string(games), string(names), uid == owner && in.Board == "studio-s3", storage, in.placement, in.Target, uid == owner, in.DevMode); err != nil {
 			return err
 		}
 		if in.GameStorage != nil && in.Action != "home" {
