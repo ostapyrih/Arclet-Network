@@ -47,7 +47,8 @@ func releaseUploader(w http.ResponseWriter, r *http.Request, db *sql.DB) (int64,
 
 const releaseStatusSQL = `SELECT json_build_object('game',r.project,'version',r.version,'source_digest',r.source_digest,
  'source_bytes',r.source_bytes,'sdk',r.sdk,'created_at',r.created_at,'targets',(SELECT json_agg(json_strip_nulls(json_build_object(
-  'target',t.target,'status',t.status,'attempt',t.attempt,'error',nullif(t.error,''),'compiler',nullif(t.compiler,''),
+  'target',t.target,'status',t.status,'attempt',t.attempt,
+  'waited',CASE WHEN t.status IN ('queued','building') THEN extract(epoch FROM now()-t.changed_at)::int END,'error',nullif(t.error,''),'compiler',nullif(t.compiler,''),
   'sha512',t.sha512,'bytes',b.bytes)) ORDER BY t.target)
   FROM developer_release_targets t LEFT JOIN developer_builds b ON b.project=t.project AND b.sha512=t.sha512
   WHERE t.project=r.project AND t.version=r.version))
