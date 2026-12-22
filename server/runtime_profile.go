@@ -5,6 +5,7 @@ import (
 	"io"
 	"math/bits"
 	"net/http"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -155,7 +156,7 @@ func (h *hub) runtimeProfile(w http.ResponseWriter, r *http.Request) {
 	p := &h.profiles
 	var out any
 	if in.Action == "probe" {
-		if in.Method == "" || !sessionName.MatchString(in.Method) || !p.probes.allow() {
+		if in.Method == "" || !sessionName.MatchString(in.Method) || !p.probes.allow(strconv.FormatInt(uid, 10), 120) {
 			deny()
 			return
 		}

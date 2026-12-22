@@ -72,13 +72,13 @@ func developmentCloudConsole(db *sql.DB, budget *limiter) http.HandlerFunc {
 			fail(403, "denied")
 			return
 		}
-		if !budget.allow() {
-			fail(429, "busy")
-			return
-		}
 		cookie, e := r.Cookie(cookieName)
 		if e != nil || !keyRE.MatchString(cookie.Value) {
 			fail(401, "sign_in")
+			return
+		}
+		if !budget.allow("session:"+cookie.Value, 120) {
+			fail(429, "busy")
 			return
 		}
 		var in cloudConsoleAction

@@ -41,8 +41,9 @@ repeats the request. A 409 without a code from register is a taken nickname.
 
 Responses use 200 for success, 400 for malformed JSON, 401 for invalid
 credentials or code, 409 for conflicting links or nickname, 429 for a busy
-service, 503 for database failure. The single-instance request budget is
-shared. Set proxy rate limits before opening public registration.
+service, 503 for database failure. Requests are limited
+per session, sign-in attempts per nickname (20 a minute) and new accounts in total
+(120 a minute). Client addresses are not used: set proxy rate limits for them.
 
 ## Account settings
 

@@ -11,12 +11,7 @@ import (
 	"github.com/ostapyrih/Arclet-Network/server/internal/clouddata"
 )
 
-func gameCloudCollectionLimit(kind string) int {
-	if kind == "database" {
-		return 32
-	}
-	return 8
-}
+const gameCloudCollectionLimit = 128
 
 var gameCloudCollectionQuota = errors.New("Game Cloud Data collection quota")
 var gameCloudRulesInvalid = errors.New("invalid or oversized Cloud Data rules")
@@ -37,6 +32,8 @@ type gameCloudOwnerView struct {
 	Environment     string          `json:"environment"`
 	Enabled         bool            `json:"enabled"`
 	CollectionLimit int             `json:"collectionLimit"`
+	ByteLimit       int64           `json:"byteLimit"`
+	PlayerByteLimit int64           `json:"playerByteLimit"`
 	FilesAvailable  bool            `json:"filesAvailable,omitempty"`
 	Collections     json.RawMessage `json:"collections"`
 }
@@ -101,7 +98,8 @@ func (cfg gameCloudConfig) ownerHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
-	out := gameCloudOwnerView{Game: game, Environment: in.Environment, CollectionLimit: gameCloudCollectionLimit(in.Kind), FilesAvailable: cfg.filesInspect != nil}
+	gameBytes, playerBytes := clouddata.GameVolume(clouddata.Kind(gameCloudKind(in.Kind)))
+	out := gameCloudOwnerView{Game: game, Environment: in.Environment, CollectionLimit: gameCloudCollectionLimit, ByteLimit: gameBytes, PlayerByteLimit: playerBytes, FilesAvailable: cfg.filesInspect != nil}
 	if in.Kind == "files" {
 		out.Kind = in.Kind
 	}
@@ -219,7 +217,7 @@ func gameCloudOwnerRun(ctx context.Context, tx *sql.Tx, session []byte, in gameC
 			if e = tx.QueryRowContext(ctx, `SELECT count(*) FROM arclet_game_cloud.cd_collections WHERE environment=$1 AND game=$2 AND kind=$3`, in.Environment, out.Game, kind).Scan(&n); e != nil {
 				return e
 			}
-			if n >= gameCloudCollectionLimit(kind) {
+			if n >= gameCloudCollectionLimit {
 				return gameCloudCollectionQuota
 			}
 		}
@@ -229,13 +227,9 @@ func gameCloudOwnerRun(ctx context.Context, tx *sql.Tx, session []byte, in gameC
  SET shared=$4,access_rules=$5::jsonb,rules_revision=rules_revision+1
  WHERE environment=$1 AND game=$2 AND kind=$6 AND name=$3`, in.Environment, out.Game, in.Name, *in.Shared, string(in.Rules), kind)
 			} else {
-				ownerLimit, byteLimit, itemLimit := clouddata.GameDocumentsOwnerItems, clouddata.GameDocumentsCollectionBytes, clouddata.GameDocumentsCollectionItems
-				if kind == "files" {
-					ownerLimit, byteLimit, itemLimit = 8, clouddata.GameFilesCollectionBytes, 64
-				}
 				_, e = tx.ExecContext(ctx, `INSERT INTO arclet_game_cloud.cd_collections
- (environment,game,name,kind,schema_version,owner_limit,byte_limit,item_limit,shared,access_rules,rules_revision)
- VALUES($1,$2,$3,$6,1,$7,$8,$9,$4,$5::jsonb,1)`, in.Environment, out.Game, in.Name, *in.Shared, string(in.Rules), kind, ownerLimit, byteLimit, itemLimit)
+ (environment,game,name,kind,schema_version,shared,access_rules,rules_revision)
+ VALUES($1,$2,$3,$6,1,$4,$5::jsonb,1)`, in.Environment, out.Game, in.Name, *in.Shared, string(in.Rules), kind)
 			}
 			if e != nil {
 				return e
@@ -250,12 +244,12 @@ func gameCloudOwnerRun(ctx context.Context, tx *sql.Tx, session []byte, in gameC
  WHERE environment=$1 AND game=$2 AND kind='database'`, in.Environment, out.Game).Scan(&n); e != nil {
 			return e
 		}
-		if n >= gameCloudCollectionLimit(kind) {
+		if n >= gameCloudCollectionLimit {
 			return gameCloudCollectionQuota
 		}
 		res, e := tx.ExecContext(ctx, `INSERT INTO arclet_game_cloud.cd_collections
- (environment,game,name,kind,schema_version,owner_limit,byte_limit,item_limit)
- VALUES($1,$2,$3,'database',1,$4,$5,$6) ON CONFLICT DO NOTHING`, in.Environment, out.Game, in.Name, clouddata.GameDocumentsOwnerItems, clouddata.GameDocumentsCollectionBytes, clouddata.GameDocumentsCollectionItems)
+ (environment,game,name,kind,schema_version)
+ VALUES($1,$2,$3,'database',1) ON CONFLICT DO NOTHING`, in.Environment, out.Game, in.Name)
 		if e != nil {
 			return e
 		}
@@ -265,10 +259,11 @@ func gameCloudOwnerRun(ctx context.Context, tx *sql.Tx, session []byte, in gameC
 	}
 	return tx.QueryRowContext(ctx, `SELECT coalesce((SELECT CASE WHEN $3='files' THEN files_enabled ELSE enabled END FROM arclet_game_cloud.game_access WHERE environment=$1 AND game=$2),false),
  coalesce((SELECT json_agg(entries ORDER BY entries.name) FROM (
- SELECT c.name,c.schema_version AS schema,c.owner_limit AS "ownerLimit",c.byte_limit AS "byteLimit",c.item_limit AS "itemLimit",
- c.shared,c.rules_revision AS "rulesRevision",c.access_rules AS rules,c.access_rules::text AS "rulesSource",
- COALESCE(sum(o.bytes),0) AS bytes,count(o.key) AS items
- FROM arclet_game_cloud.cd_collections c LEFT JOIN arclet_game_cloud.cd_objects o USING(environment,game,name,kind)
- WHERE c.environment=$1 AND c.game=$2 AND c.kind=$3 GROUP BY c.environment,c.game,c.name,c.kind
- ) entries),'[]')`, in.Environment, out.Game, kind).Scan(&out.Enabled, &out.Collections)
+ SELECT c.name,c.schema_version AS schema, c.shared,c.rules_revision AS "rulesRevision",c.access_rules AS rules,c.access_rules::text AS "rulesSource",
+ c.used_bytes AS bytes,c.used_items AS items
+ FROM arclet_game_cloud.cd_collections c
+ WHERE c.environment=$1 AND c.game=$2 AND c.kind=$3
+ ) entries),'[]'),
+ coalesce((SELECT CASE WHEN $3='files' THEN files_volume ELSE volume END FROM arclet_game_cloud.game_access WHERE environment=$1 AND game=$2),$4)`,
+		in.Environment, out.Game, kind, out.ByteLimit).Scan(&out.Enabled, &out.Collections, &out.ByteLimit)
 }

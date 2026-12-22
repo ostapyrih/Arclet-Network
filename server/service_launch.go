@@ -224,7 +224,7 @@ func gameServicesHTTP(db *sql.DB, signer ed25519.PublicKey, dispatch serviceGame
 			gameCloudError(w, 403, "denied")
 			return
 		}
-		if !budget.allow() {
+		if !budget.allow(in.Token, 120) {
 			gameCloudError(w, 429, "busy")
 			return
 		}

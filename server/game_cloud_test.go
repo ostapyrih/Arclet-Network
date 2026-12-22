@@ -86,11 +86,18 @@ func verifyPrimaryGameCloud(t *testing.T, db *sql.DB) {
 		t.Fatal("migration provisioned the optional schema")
 	}
 	// Exercise upgrade of the already deployed two-realm schema.
+	const shape = `SELECT string_agg(concat_ws(' ',table_name,column_name,data_type,is_nullable,column_default),E'\n' ORDER BY table_name,column_name)
+ || (SELECT string_agg(indexdef,E'\n' ORDER BY indexname) FROM pg_indexes WHERE schemaname='arclet_game_cloud' AND indexname IN ('cd_objects_player','module_receipts_created'))
+ FROM information_schema.columns WHERE table_schema='arclet_game_cloud'`
+	var freshShape, migratedShape string
 	fresh, e := db.Begin()
 	must(e)
 	_, e = fresh.Exec(string(schema))
 	must(e)
+	must(fresh.QueryRow(shape).Scan(&freshShape))
 	must(fresh.Rollback())
+	schema, e = os.ReadFile("testdata/game_cloud_data_v073.sql")
+	must(e)
 	legacy := strings.ReplaceAll(string(schema), "environment IN ('development','testers','production')", "environment IN ('testers','production')")
 	legacy = strings.ReplaceAll(legacy, "\n OR (environment='development' AND review IS NULL AND job IS NULL AND sha512=private_sha512)", "")
 	legacy = strings.ReplaceAll(legacy, " owner_id bigint REFERENCES", " owner_id bigint NOT NULL REFERENCES")
@@ -133,11 +140,15 @@ func verifyPrimaryGameCloud(t *testing.T, db *sql.DB) {
 	must(e)
 	_, e = tx.Exec(string(moduleMigration))
 	must(e)
-	for _, filename := range []string{"048_game_cloud_files_storage.sql", "049_game_cloud_files_leases.sql", "050_game_cloud_files_capacity.sql", "051_game_cloud_database_capacity.sql"} {
+	for _, filename := range []string{"048_game_cloud_files_storage.sql", "049_game_cloud_files_leases.sql", "050_game_cloud_files_capacity.sql", "051_game_cloud_database_capacity.sql", "074_rules_without_server.sql", "075_game_cloud_volume.sql"} {
 		patch, e := os.ReadFile("../migrations/" + filename)
 		must(e)
 		_, e = tx.Exec(string(patch))
 		must(e)
+	}
+	must(tx.QueryRow(shape).Scan(&migratedShape))
+	if freshShape != migratedShape {
+		t.Fatalf("a fresh install differs from a migrated one:\n%s\n---\n%s", freshShape, migratedShape)
 	}
 	must(tx.Commit())
 	t.Setenv("ARCLET_ENV", "production")
@@ -229,7 +240,10 @@ func verifyPrimaryGameCloud(t *testing.T, db *sql.DB) {
 	moduleDigest := fmt.Sprintf("%x", sha512.Sum512(modulePkg))
 	exec(`INSERT INTO developer_builds(project,sha512,version,bytes,architectures,policy,original_release,compatibility)
  VALUES($1,$2,$3,$4,'ESP32',0,false,$5)`, game, moduleDigest, moduleV, len(modulePkg), string(comp))
+	cfg.modules = &moduleCache{}
+	moduleFetches := 0
 	cfg.moduleFetch = func(_ context.Context, path string, limit int) ([]byte, error) {
+		moduleFetches++
 		if path != game+"/"+moduleDigest+".arc" || len(modulePkg) > limit {
 			return nil, errDenied
 		}
@@ -432,13 +446,13 @@ func verifyPrimaryGameCloud(t *testing.T, db *sql.DB) {
 	for i := 1; i < 8; i++ {
 		call("PUT", fmt.Sprintf("%s/inventory/record%d", strings.TrimSuffix(gameCloudDBPath, "/"), i), testLease, "", initial, "0", 204)
 	}
-	// Verify quota enforcement with a small explicit fixture; defaults are larger.
-	exec("UPDATE arclet_game_cloud.cd_collections SET owner_limit=8 WHERE environment='testers' AND game=$1 AND kind='database' AND name='inventory'", game)
+	// Volume is limited per game; the number of documents is not.
+	exec("UPDATE arclet_game_cloud.cd_collections SET used_bytes=used_bytes+$2 WHERE environment='testers' AND game=$1 AND kind='database' AND name='inventory'", game, 2<<30)
 	quota, _ := call("PUT", gameCloudDBPath+"inventory/too-many", testLease, "", initial, "0", 429)
-	if !bytes.Contains(quota, []byte("quota_owner")) {
+	if !bytes.Contains(quota, []byte("quota_bytes")) {
 		t.Fatal("wrong quota")
 	}
-	exec("UPDATE arclet_game_cloud.cd_collections SET owner_limit=$2 WHERE environment='testers' AND game=$1 AND kind='database' AND name='inventory'", game, clouddata.GameDocumentsOwnerItems)
+	exec("UPDATE arclet_game_cloud.cd_collections SET used_bytes=used_bytes-$2 WHERE environment='testers' AND game=$1 AND kind='database' AND name='inventory'", game, 2<<30)
 
 	call("GET", "/api/v1/cloud-data/files/inventory/slot1", testLease, "", nil, "", 403)
 	if data := control(ownerCookie, "testers", "status", "", 200); !bytes.Contains(data, []byte(`"items":8`)) || bytes.Contains(data, []byte("slot1")) {
@@ -722,11 +736,6 @@ SELECT environment,game,name,kind,2,'other_player',schema_version,bytes,sha256
 			raw, _ = json.Marshal(gameCloudOwnerAction{Environment: "development", Kind: "files", Action: "apply-rules", Name: "large-assets",
 				Shared: &shared, RulesRevision: &zeroRevision, Rules: json.RawMessage(`{"version":1,"read":"signedIn","validate":{"file":{"maxBytes":8388608,"contentTypes":["text/plain"]}}}`)})
 			call("POST", strings.Replace(gameCloudOwnerPath, "{game}", game, 1), "", ownerCookie, raw, "", 200)
-			var collectionBytes int
-			must(db.QueryRow("SELECT byte_limit FROM arclet_game_cloud.cd_collections WHERE environment='development' AND game=$1 AND kind='files' AND name='large-assets'", game).Scan(&collectionBytes))
-			if collectionBytes != clouddata.GameFilesCollectionBytes {
-				t.Fatalf("Files collection limit = %d", collectionBytes)
-			}
 			put.Collection, put.Key, put.Revision, put.Bytes = "large-assets", "large_map", "0", bytes.Repeat([]byte("x"), clouddata.MaxGameFileBytes)
 			must(json.Unmarshal(own(put, 200), &c))
 			read.Collection, read.Key = put.Collection, put.Key
@@ -795,6 +804,9 @@ SELECT environment,game,name,kind,2,'other_player',schema_version,bytes,sha256
 	_, secondResult := call("GET", moduleKey, moduleLease, "", nil, "", 200)
 	if outNative.Value != replayed.Value || firstResult.Get("Arclet-Revision") != secondResult.Get("Arclet-Revision") {
 		t.Fatal("replay duplicated module write")
+	}
+	if moduleFetches != 1 {
+		t.Fatalf("module fetched %d times", moduleFetches)
 	}
 	collision := nativeModuleRPC
 	collision.Text = "cdb_other"

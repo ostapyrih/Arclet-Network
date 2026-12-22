@@ -35,8 +35,8 @@ that the current Database module RPC can write Files.
 
 The service checks byte length, digest and detected media from the received
 content before committing. A realm may further limit type and size in rules.
-Server storage ceilings are 8 MiB per object, 64 MiB per collection, 64 objects
-per collection and eight collections per realm. The first firmware profile allows at most 4 KiB per file; the server ceiling is not device capacity.
+Server storage ceilings are 8 MiB per object and the [volume](game-cloud-data.md) of the
+game and the player; objects are not counted. The first firmware profile allows at most 4 KiB per file; the server ceiling is not device capacity.
 
 ## Deployment and verification
 

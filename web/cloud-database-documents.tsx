@@ -16,7 +16,7 @@ const errorText=(code:string)=>({
  invalid:t('Check the document key, size and field rules.','Перевірте ключ, розмір і правила полів.'),
  denied:t('You cannot manage documents in this collection.','Ви не можете керувати документами цієї колекції.'),
  sign_in:t('Sign in as the project owner.','Увійдіть як власник проєкту.'),
- quota:t('The collection limit was reached.','Досягнуто ліміту колекції.'),
+ quota:t('The storage limit of the game or the player was reached.','Досягнуто ліміту сховища гри або гравця.'),
  busy:t('Try again in a moment.','Повторіть за мить.'),
  empty_field_key:t('Enter a key for each field.','Введіть ключ для кожного поля.'),
  duplicate_key:t('Field keys must be unique within the same object.','Ключі полів у межах одного об’єкта мають бути унікальні.'),

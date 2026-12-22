@@ -131,7 +131,7 @@ func (g *privateMatchGateway) handler() (http.Handler, error) {
 			devDeny(w, nil)
 			return
 		}
-		if !budget.allow() {
+		if !budget.allow(in.Token, 120) {
 			w.WriteHeader(http.StatusTooManyRequests)
 			return
 		}

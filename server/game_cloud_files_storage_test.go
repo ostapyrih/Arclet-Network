@@ -32,8 +32,8 @@ func verifyPrimaryFilesStorage(t *testing.T, db *sql.DB, game string) {
 	}
 	run(string(migr))
 	const rules = `{"version":1,"read":"isOwner","create":"isOwner","update":"isOwner","delete":"isOwner","validate":{"file":{"maxBytes":16,"contentTypes":["text/plain"]}}}`
-	run(`INSERT INTO arclet_game_cloud.cd_collections(environment,game,name,kind,schema_version,owner_limit,byte_limit,item_limit,access_rules)
- VALUES('development',$1,'storage','files',1,8,4194304,64,$2::jsonb)`, game, rules)
+	run(`INSERT INTO arclet_game_cloud.cd_collections(environment,game,name,kind,schema_version,access_rules)
+ VALUES('development',$1,'storage','files',1,$2::jsonb)`, game, rules)
 	exp := time.Now().Add(time.Minute)
 	h, e := clouddata.NewGameCloudAPI(db, func(_ context.Context, _ *sql.Tx, token string) (clouddata.Launch, error) {
 		a := clouddata.Scope{Environment: "development", Game: game, BuildSHA512: strings.Repeat("a", 128), Version: 1, AccountID: 1, Device: "fixture", Expires: exp, CanFiles: true}

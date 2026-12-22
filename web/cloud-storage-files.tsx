@@ -3,9 +3,10 @@ import {ModalFrame} from './modal-frame'
 import {t} from './language'
 
 type FileInfo={key:string;size:number;type:string;schema:number;revision:string}
-type FileCmd={action:'list'}|{action:'download';key:string}|{action:'upload';key:string;revision:string;schema:number;bytes:string}|{action:'delete';key:string;revision:string;schema:number}
+type FileCmd={action:'list';key?:string}|{action:'download';key:string}|{action:'upload';key:string;revision:string;schema:number;bytes:string}|{action:'delete';key:string;revision:string;schema:number}
 const mib=1<<20
 const limit=8*mib
+const pageSize=64
 const keyShape=/^[A-Za-z0-9_-]{1,48}$/
 const size=(n:number)=>n<1024?n+' B':n<mib?(n/1024).toFixed(1)+' KiB':(n/mib).toFixed(1)+' MiB'
 const failure=(code:string)=>({
@@ -13,7 +14,7 @@ const failure=(code:string)=>({
  denied:t('You cannot manage files in this collection.','Ви не можете керувати файлами цієї колекції.'),
  sign_in:t('Sign in as the project owner.','Увійдіть як власник проєкту.'),
  missing:t('This file is no longer available.','Цей файл більше недоступний.'),
- quota:t('The collection or owner limit was reached.','Досягнуто ліміту колекції або власника.'),
+ quota:t('The storage limit of the game or the player was reached.','Досягнуто ліміту сховища гри або гравця.'),
  busy:t('Storage is busy. Wait a moment and retry.','Сховище зайняте. Зачекайте й повторіть.'),
  content:t('File content was rejected.','Вміст файлу не пройшов перевірку.'),
  invalid:t('Check the file key, size and collection rules.','Перевірте ключ, розмір і правила колекції.')
@@ -30,6 +31,7 @@ const fromBase64=(raw:string)=>Uint8Array.from(atob(raw),c=>c.charCodeAt(0))
 type Mode={kind:'upload'}|{kind:'edit'|'delete';item:FileInfo}
 export function FileObjects({game,realm,collection,schema,refresh}:{game:string;realm:string;collection:string;schema:number;refresh:()=>void}){
  const [files,setFiles]=useState<FileInfo[]>([])
+ const [more,setMore]=useState(false)
  const [mode,setMode]=useState<Mode|null>(null)
  const [key,setKey]=useState('')
  const [replacement,setReplacement]=useState<File|null>(null)
@@ -52,17 +54,17 @@ export function FileObjects({game,realm,collection,schema,refresh}:{game:string;
   if(!res.ok)throw new Error(failure(data.error))
   return data
  }
- async function list(signal=abort.current.signal) {
+ async function list(after?:string,signal=abort.current.signal) {
   setLoading(true);setError('')
   try{
-   const {files:rows}=await api({action:'list'},signal)
+   const {files:rows}=await api({action:'list',...(after?{key:after}:{})},signal)
    if(!Array.isArray(rows)||!rows.every(f=>keyShape.test(f.key)&&typeof f.type==='string'&&Number.isInteger(f.size)&&f.size>0&&f.size<=limit&&f.schema===1&&/^\d+$/.test(f.revision))) throw new Error(failure(''))
-   if(!signal.aborted)setFiles(rows)
+   if(!signal.aborted){setFiles(prev=>after?[...prev,...rows]:rows);setMore(rows.length===pageSize)}
   }catch(e){if(!signal.aborted)setError(e instanceof Error?e.message:failure(''))}
   finally{if(!signal.aborted)setLoading(false)}
  }
  useEffect(()=>{
-  const controller=new AbortController();abort.current=controller;void list(controller.signal)
+  const controller=new AbortController();abort.current=controller;void list(undefined,controller.signal)
   return ()=>controller.abort()
  },[game,realm,collection])
 
@@ -116,7 +118,7 @@ export function FileObjects({game,realm,collection,schema,refresh}:{game:string;
   },true)
  }
  return <div className="cd-fileobjects">
-  <div className="cd-row cd-file-list-title"><small>{loading?t('Files','Файли'):fileCount(files.length)}</small>
+  <div className="cd-row cd-file-list-title"><small>{loading?t('Files','Файли'):more?files.length+'+ '+t('files','файлів'):fileCount(files.length)}</small>
    <button type="button" className="cd-primary" onClick={()=>open({kind:'upload'})} disabled={busy||loading}>{t('Upload','Завантажити')}</button></div>
   {loading&&<p role="status">{t('Loading files…','Завантажуємо файли…')}</p>}
   {error&&<div role="alert">{error} <button type="button" className="dev-secondary" disabled={busy||loading} onClick={()=>void list()}>{t('Refresh','Оновити')}</button></div>}
@@ -128,6 +130,7 @@ export function FileObjects({game,realm,collection,schema,refresh}:{game:string;
     <button type="button" className="dev-secondary" disabled={busy||loading} onClick={()=>open({kind:'edit',item})}>{t('Edit','Редагувати')}</button>
     <button type="button" className="dev-secondary cd-danger" disabled={busy||loading} onClick={()=>open({kind:'delete',item})}>{t('Delete','Видалити')}</button>
    </div></div>)}
+  {more&&<button type="button" className="dev-secondary" disabled={busy||loading} onClick={()=>void list(files[files.length-1]?.key)}>{t('Load more','Показати ще')}</button>}
   <ModalFrame open={mode!==null} className="cd-filemodal" label={t('Manage file','Керування файлом')} blockDismiss={busy} onDismiss={()=>setMode(null)}>
    {close=><>
     <h3>{mode?.kind==='delete'?t('Delete file?','Видалити файл?'):mode?.kind==='edit'?t('Edit file','Редагувати файл'):t('Upload file','Завантажити файл')}</h3>

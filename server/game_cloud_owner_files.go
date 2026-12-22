@@ -88,7 +88,7 @@ func (cfg gameCloudConfig) ownerObjectsHTTP(w http.ResponseWriter, r *http.Reque
 	valid := false
 	switch in.Action {
 	case "list":
-		valid = empty && in.Revision == "" && in.Schema == 0 && (in.Key == "" || kind == clouddata.Database && validKey)
+		valid = empty && in.Revision == "" && in.Schema == 0 && (in.Key == "" || validKey)
 	case "download":
 		valid = empty && in.Revision == "" && in.Schema == 0 && validKey
 	case "upload", "delete":

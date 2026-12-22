@@ -53,7 +53,7 @@ func developerCLI(db *sql.DB) http.Handler {
 		var err error
 		switch r.PathValue("action") {
 		case "start":
-			if !starts.allow() {
+			if !starts.allow("start", 600) {
 				http.Error(w, "too many requests", http.StatusTooManyRequests)
 				return
 			}
@@ -70,14 +70,14 @@ func developerCLI(db *sql.DB) http.Handler {
 				return
 			}
 		case "poll":
-			if !polls.allow() {
-				http.Error(w, "too many requests", http.StatusTooManyRequests)
-				return
-			}
 			var input struct{ Ticket string }
 			dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 256))
 			if dec.Decode(&input) != nil || dec.Decode(&struct{}{}) != io.EOF || !keyRE.MatchString(input.Ticket) {
 				http.Error(w, "invalid ticket", http.StatusBadRequest)
+				return
+			}
+			if !polls.allow(input.Ticket, 120) {
+				http.Error(w, "too many requests", http.StatusTooManyRequests)
 				return
 			}
 			var nick string

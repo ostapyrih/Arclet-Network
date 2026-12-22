@@ -32,8 +32,10 @@ const gameCloudSeconds = 120
 
 // compatibility is canonical data derived by the uploader from exact package
 // bytes. The exact build association is later rechecked, not client hints.
-const gameCloudFeature = "b.compatibility->>'sdk_version' IN ('0.2.1','0.2.2','0.2.3','0.2.4') AND b.compatibility->'permissions' ? 'cloud-database'"
-const gameCloudFilesFeature = "b.compatibility->>'sdk_version' IN ('0.2.1','0.2.2','0.2.3','0.2.4') AND b.compatibility->'permissions' ? 'cloud-files'"
+const gameCloudSDK = `CASE WHEN b.compatibility->>'sdk_version' ~ '^\d{1,5}\.\d{1,5}\.\d{1,5}$'
+ THEN string_to_array(b.compatibility->>'sdk_version','.')::int[]>=ARRAY[0,2,1] ELSE false END`
+const gameCloudFeature = gameCloudSDK + " AND b.compatibility->'permissions' ? 'cloud-database'"
+const gameCloudFilesFeature = gameCloudSDK + " AND b.compatibility->'permissions' ? 'cloud-files'"
 
 func gameCloudKind(raw string) string {
 	if raw == "" {
@@ -51,6 +53,8 @@ type gameCloudConfig struct {
 	signer       ed25519.PublicKey
 	catalog      achievementCatalogReader
 	moduleFetch  fetchFile
+	modules      *moduleCache
+	moduleSlots  chan struct{} // calls that may hold a database connection at once
 	filesInspect clouddata.Inspect
 }
 
@@ -64,14 +68,14 @@ func mountConfiguredGameCloud(db *sql.DB, mux *http.ServeMux, install ...func(ga
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	var ready bool
-	if err := db.QueryRowContext(ctx, `SELECT current_database()='arclet' AND to_regclass('arclet_game_cloud.game_access') IS NOT NULL AND to_regclass('arclet_game_cloud.game_leases') IS NOT NULL AND to_regclass('arclet_game_cloud.cd_collections') IS NOT NULL AND to_regclass('arclet_game_cloud.cd_objects') IS NOT NULL AND EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid=to_regclass('arclet_game_cloud.game_leases') AND attname='kind' AND NOT attisdropped)`).Scan(&ready); err != nil || !ready {
+	if err := db.QueryRowContext(ctx, `SELECT current_database()='arclet' AND to_regclass('arclet_game_cloud.game_access') IS NOT NULL AND to_regclass('arclet_game_cloud.game_leases') IS NOT NULL AND to_regclass('arclet_game_cloud.cd_collections') IS NOT NULL AND to_regclass('arclet_game_cloud.cd_objects') IS NOT NULL AND EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid=to_regclass('arclet_game_cloud.game_leases') AND attname='kind' AND NOT attisdropped) AND EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid=to_regclass('arclet_game_cloud.cd_collections') AND attname='used_bytes' AND NOT attisdropped)`).Scan(&ready); err != nil || !ready {
 		return errors.New("Cloud Data primary schema missing")
 	}
 	pin, e := fixedKey("ARCLET_GAME_CLOUD_TEST_PUBLIC_KEY")
 	if e != nil {
 		return errors.New("Cloud Data AT28 verification pin missing")
 	}
-	cfg := gameCloudConfig{db: db, host: parseDevOrigin(arcletProductionOrigin).host, signer: ed25519.PublicKey(pin), catalog: readAchievementCatalog}
+	cfg := gameCloudConfig{db: db, host: parseDevOrigin(arcletProductionOrigin).host, signer: ed25519.PublicKey(pin), catalog: readAchievementCatalog, modules: &moduleCache{}, moduleSlots: make(chan struct{}, 6)}
 	cfg.filesInspect, e = configuredCloudFilesInspect()
 	if e != nil {
 		return e
@@ -128,7 +132,7 @@ func mountGameCloud(mux *http.ServeMux, cfg gameCloudConfig) error {
 			gameCloudError(w, 400, "invalid")
 			return
 		}
-		if !issueBudget.allow() {
+		if !issueBudget.allow(gameCloudHeader(r, "Authorization"), 120) {
 			gameCloudError(w, 429, "busy")
 			return
 		}

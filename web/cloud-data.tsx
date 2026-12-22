@@ -5,7 +5,7 @@ import {FileObjects} from './cloud-storage-files'
 import {DatabaseDocuments} from './cloud-database-documents'
 import './cloud-data.css'
 
-type Collection={name:string;schema:number;items:number;bytes:number;byteLimit:number;itemLimit:number;ownerLimit:number;shared?:boolean;rulesRevision?:number;rules?:unknown;rulesSource?:string}
+type Collection={name:string;schema:number;items:number;bytes:number;shared?:boolean;rulesRevision?:number;rules?:unknown;rulesSource?:string}
 
 function reason(code:string,action:PrimaryAction){
   switch(code){
@@ -44,7 +44,7 @@ function StorageTitle({enabled,busy=false,refreshing=false,refresh,access,realm,
 }
 
 type Kind='database'|'files'
-type PrimaryData={game:string;environment:Realm;enabled:boolean;filesAvailable?:boolean;collections:Collection[];collectionLimit:number}
+type PrimaryData={game:string;environment:Realm;enabled:boolean;filesAvailable?:boolean;collections:Collection[];collectionLimit:number;byteLimit:number;playerByteLimit:number}
 type PrimaryAction='status'|'create'|'enable'|'disable'|'validate-rules'|'apply-rules'
 type RuleInput={name:string;shared:boolean;rulesRevision:number;rawRules:string}
 const ownerRules={version:1,read:'isOwner',create:'isOwner',update:'isOwner',delete:'isOwner'}
@@ -144,7 +144,7 @@ function PrimaryRealm({game,realm,kind}:{game:string;realm:Realm;kind:Kind}){
             {error&&<small id="cd-draft-error" role="alert">{error}</small>}
           </div>}
           {data.collections.map(c=><button type="button" key={c.name} className="dev-secondary cd-filecollection" aria-pressed={selected?.name===c.name} onClick={()=>{setCreate(false);setName('');setChosen(c.name);showPane('files')}}>
-            <strong>{c.name}</strong><small><span>{c.shared?t('Shared','Спільна'):t('Private','Приватна')}</span><span>{c.items}/{c.itemLimit} {kind==='files'?t('files','файлів'):t('documents','документів')}</span><span>{c.bytes.toLocaleString()} B</span></small></button>)}
+            <strong>{c.name}</strong><small><span>{c.shared?t('Shared','Спільна'):t('Private','Приватна')}</span><span>{c.items.toLocaleString()} {kind==='files'?t('files','файлів'):t('documents','документів')}</span><span>{c.bytes.toLocaleString()} B</span></small></button>)}
         </div>
         <div className="cd-card">
           {selected?<><h4>{selected.name}</h4><small>{realmLabel(realm)} · {selected.shared?t('Shared','Спільна'):t('Private','Приватна')}</small>
@@ -157,7 +157,7 @@ function PrimaryRealm({game,realm,kind}:{game:string;realm:Realm;kind:Kind}){
             </>:<p>{kind==='files'?t('Create a collection to manage files.','Створіть колекцію, щоб керувати файлами.'):t('Create a collection to manage documents.','Створіть колекцію, щоб керувати документами.')}</p>}
         </div>
       </div>
-      <p className="cd-filehint">{kind==='files'?t('Limits: 64 MiB per collection · 8 MiB per file via Console · 4 KiB via device.','Ліміти: 64 МіБ на колекцію · 8 МіБ на файл через консоль · 4 КіБ через пристрій.'):t('Server limits: 64 MiB per collection · 64 KiB per document · 1,024 documents. Current devices: 4 KiB per document.','Ліміти сервера: 64 МіБ на колекцію · 64 КіБ на документ · 1 024 документи. Пристрої: 4 КіБ на документ.')}</p>
+      <p className="cd-filehint">{t('Limits: ','Ліміти: ')}{data.byteLimit>>20} {t('MiB per game','МіБ на гру')} · {data.playerByteLimit>>20} {t('MiB per player','МіБ на гравця')} · {kind==='files'?t('8 MiB per file via Console · 4 KiB via device.','8 МіБ на файл через консоль · 4 КіБ через пристрій.'):t('64 KiB per document. Current devices: 4 KiB per document.','64 КіБ на документ. Пристрої: 4 КіБ на документ.')}</p>
     </>}
 
   </>

@@ -29,16 +29,15 @@ func verifyModuleData(t *testing.T, db *sql.DB, game string) {
 		name, kind, realm string
 		shared            bool
 		rules             any
-		limits            [3]int
 	}{
-		{"srv-plain", "database", "development", false, nil, [3]int{256, 64 << 20, 1024}},
-		{"srv-locked", "database", "development", false, deny, [3]int{256, 64 << 20, 1024}},
-		{"srv-shared", "database", "development", true, deny, [3]int{256, 64 << 20, 1024}},
-		{"srv-files", "files", "development", true, `{"version":1,"validate":{"file":{"maxBytes":4,"contentTypes":["image/png"]}}}`, [3]int{8, 64 << 20, 64}},
-		{"srv-elsewhere", "database", "testers", true, deny, [3]int{256, 64 << 20, 1024}},
+		{"srv-plain", "database", "development", false, nil},
+		{"srv-locked", "database", "development", false, deny},
+		{"srv-shared", "database", "development", true, deny},
+		{"srv-files", "files", "development", true, `{"version":1,"validate":{"file":{"maxBytes":4,"contentTypes":["image/png"]}}}`},
+		{"srv-elsewhere", "database", "testers", true, deny},
 	} {
-		run(`INSERT INTO arclet_game_cloud.cd_collections(environment,game,name,kind,schema_version,shared,access_rules,owner_limit,byte_limit,item_limit)
- VALUES($1,$2,$3,$4,1,$5,$6::jsonb,$7,$8,$9)`, c.realm, game, c.name, c.kind, c.shared, c.rules, c.limits[0], c.limits[1], c.limits[2])
+		run(`INSERT INTO arclet_game_cloud.cd_collections(environment,game,name,kind,schema_version,shared,access_rules)
+ VALUES($1,$2,$3,$4,1,$5,$6::jsonb)`, c.realm, game, c.name, c.kind, c.shared, c.rules)
 	}
 	run("UPDATE arclet_game_cloud.game_access SET enabled=true,files_enabled=true WHERE environment='development' AND game=$1", game)
 	tx, e := db.Begin()
@@ -127,6 +126,37 @@ func verifyModuleData(t *testing.T, db *sql.DB, game string) {
 	}
 	do(`{"operation":"get","kind":"files","collection":"srv-files","key":"map","size":10,"revision":1}`, clouddata.ErrConflict)
 	do(`{"operation":"delete","kind":"files","collection":"srv-files","key":"map"}`, nil)
+	// One player's private data is bounded, however many documents it takes.
+	if _, e = tx.Exec("SAVEPOINT volume"); e != nil {
+		t.Fatal(e)
+	}
+	large := `","document":{"s":"` + strings.Repeat("x", 65000) + `"}}`
+	if _, e = tx.Exec(`INSERT INTO arclet_game_cloud.cd_objects(environment,game,name,kind,owner_id,key,schema_version,bytes,document)
+ SELECT 'development',$1,'srv-plain','database',2,'v'||i,1,65536,'{}' FROM generate_series(1,1019) i`, game); e != nil {
+		t.Fatal(e)
+	}
+	do(`{"operation":"put","collection":"srv-plain","owner":2,"key":"over`+large, clouddata.ErrQuota)
+	do(`{"operation":"put","collection":"srv-plain","owner":2,"key":"v1","document":{"n":1}}`, nil)
+	do(`{"operation":"put","collection":"srv-plain","owner":1,"key":"mine`+large, nil)
+	// A large game's volume is one value an operator changes.
+	for _, v := range []struct {
+		bytes any
+		want  error
+	}{{1000, clouddata.ErrQuota}, {int64(8) << 30, nil}} {
+		if _, e = tx.Exec("UPDATE arclet_game_cloud.game_access SET volume=$2 WHERE environment='development' AND game=$1", game, v.bytes); e != nil {
+			t.Fatal(e)
+		}
+		do(`{"operation":"put","collection":"srv-shared","key":"volume`+large, v.want)
+	}
+	if _, e = tx.Exec("ROLLBACK TO SAVEPOINT volume"); e != nil {
+		t.Fatal(e)
+	}
+	var exact bool
+	if e = tx.QueryRow(`SELECT bool_and(c.used_bytes=o.bytes AND c.used_items=o.items) FROM arclet_game_cloud.cd_collections c
+ CROSS JOIN LATERAL (SELECT coalesce(sum(bytes),0) AS bytes,count(*) AS items FROM arclet_game_cloud.cd_objects x
+ WHERE (x.environment,x.game,x.name,x.kind)=(c.environment,c.game,c.name,c.kind)) o`).Scan(&exact); e != nil || !exact {
+		t.Fatalf("collection totals drifted: %v", e)
+	}
 	if e = tx.Commit(); e != nil {
 		t.Fatal(e)
 	}

@@ -19,7 +19,6 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/lib/pq"
@@ -441,24 +440,6 @@ func action(ctx context.Context, tx *sql.Tx, op string, in request, out *result)
 	return errDenied
 }
 
-// Single-instance budget for password work and short-code attempts. Never trust
-// arbitrary forwarded IPs from clients behind a reverse proxy.
-type limiter struct {
-	sync.Mutex
-	start time.Time
-	used  int
-}
-
-func (l *limiter) allow() bool {
-	l.Lock()
-	defer l.Unlock()
-	if time.Since(l.start) >= time.Minute {
-		l.start = time.Now()
-		l.used = 0
-	}
-	l.used++
-	return l.used <= 120
-}
 func writeWebSessionCookie(w http.ResponseWriter, token string, age int) {
 	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: token, Secure: true, HttpOnly: true, Path: "/", SameSite: http.SameSiteStrictMode, MaxAge: age})
 }
@@ -480,7 +461,7 @@ func identityWithCatalog(db *sql.DB, matches *hub, publish storeDispatcher, stor
 		uploadLimit = sourceBlobLimit
 	}
 	matchHost := os.Getenv("MATCH_HOST")
-	var budget, joins, calls limiter
+	var budget limiter
 	workers := make(chan struct{}, 4)
 	settings := accountSettingsHTTP(db, &budget, workers)
 	cloudConsole := developmentCloudConsole(db, &budget)
@@ -597,15 +578,35 @@ func identityWithCatalog(db *sql.DB, matches *hub, publish storeDispatcher, stor
 		in.javaIcons = r.URL.Query().Get("javaicon") == "1"
 		in.PrivateTests = r.URL.Query().Get("tests") == "1"
 		in.testLease = r.URL.Query().Get("testlease") == "1"
-		if op == "lobby" && in.Action == "gameRPC" && !calls.allow() {
-			fail(429, "busy")
-			return
+		if in.Device == "" {
+			in.Token = ""
+			if c, err := r.Cookie(cookieName); err == nil {
+				in.Token = c.Value
+			}
 		}
-		if op == "lobby" && in.Action == "sessionJoin" && !joins.allow() {
-			fail(429, "busy")
-			return
+		who := "session:" + in.Token
+		if in.Token == "" {
+			who = "device:" + in.Device
 		}
-		if op != "me" && op != "poll" && op != "social" && op != "lobby" && op != "devices" && op != "sync" && op != "logout" && !budget.allow() {
+		allowed := true
+		switch op {
+		case "me", "poll", "social", "devices", "sync", "logout":
+		case "lobby":
+			if in.Action == "gameRPC" {
+				allowed = budget.allow("call:"+in.Game+":"+who, 300)
+			} else if in.Action == "sessionJoin" {
+				allowed = budget.allow("join:"+who, 120)
+			}
+		case "login", "recover":
+			allowed = budget.allow("nick:"+strings.ToLower(in.Nick), 20)
+		case "register":
+			allowed = budget.allow("register", 120) // new accounts have no identity yet
+		case "start":
+			allowed = budget.allow(who, 120) && budget.allow("start", 1200)
+		default:
+			allowed = budget.allow(who, 120)
+		}
+		if !allowed {
 			fail(429, "busy")
 			return
 		}
@@ -616,12 +617,6 @@ func identityWithCatalog(db *sql.DB, matches *hub, publish storeDispatcher, stor
 			default:
 				fail(429, "busy")
 				return
-			}
-		}
-		if in.Device == "" {
-			in.Token = ""
-			if c, err := r.Cookie(cookieName); err == nil {
-				in.Token = c.Value
 			}
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)

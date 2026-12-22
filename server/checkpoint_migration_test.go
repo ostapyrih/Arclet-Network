@@ -45,8 +45,8 @@ func verifyCheckpointMigration(t *testing.T, db *sql.DB) {
   INSERT INTO matchmaking_queues(game,version,transport,seats,enabled) VALUES('garden',256,'wasm',2,true);
   INSERT INTO runtime_templates(game,name,version,seats,limit_instances,idle_seconds) VALUES('garden','pilot',256,2,2,120);
   INSERT INTO arclet_game_cloud.game_access(environment,game,enabled,files_enabled) VALUES('production','garden',true,true);
-  INSERT INTO arclet_game_cloud.cd_collections(environment,game,name,kind,schema_version,access_rules,owner_limit,byte_limit,item_limit)
-    VALUES('production','garden','scores','database',1,NULL,8,65536,64), ('production','garden','assets','files',1,'{}',8,4194304,64);
+  INSERT INTO arclet_game_cloud.cd_collections(environment,game,name,kind,schema_version,access_rules)
+    VALUES('production','garden','scores','database',1,NULL), ('production','garden','assets','files',1,'{}');
   INSERT INTO arclet_game_cloud.cd_objects(environment,game,name,kind,owner_id,key,schema_version,bytes,document,sha256)
     VALUES('production','garden','scores','database',1,'best',1,12,'{"score":42}',NULL),
           ('production','garden','assets','files',1,'fixture',1,1,NULL,decode(repeat('00',32),'hex'));
@@ -77,6 +77,7 @@ func verifyCheckpointMigration(t *testing.T, db *sql.DB) {
     AND EXISTS(SELECT FROM session_policy WHERE game='garden' AND version=256)
     AND EXISTS(SELECT FROM arclet_game_cloud.cd_objects WHERE kind='database' AND document='{"score":42}')
     AND EXISTS(SELECT FROM arclet_game_cloud.cd_local_blocks WHERE payload=decode('aa','hex'))
+    AND EXISTS(SELECT FROM arclet_game_cloud.cd_collections WHERE name='scores' AND used_bytes=12 AND used_items=1)
 `).Scan(&intact)
 		if err != nil || !intact {
 			t.Fatalf("migration %d changed an unrelated row or left the legacy table: %v", i, err)

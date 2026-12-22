@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strconv"
 
 	"github.com/lib/pq"
 )
@@ -56,7 +57,7 @@ func developerProjects(db *sql.DB) http.Handler {
 			var owner int64
 			err = tx.QueryRowContext(r.Context(), "SELECT owner_id FROM developer_projects WHERE game=$1", body.Game).Scan(&owner)
 			if err == sql.ErrNoRows {
-				if !creates.allow() {
+				if !creates.allow(strconv.FormatInt(uid, 10), 120) {
 					http.Error(w, "too many requests", http.StatusTooManyRequests)
 					return
 				}

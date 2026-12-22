@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/ostapyrih/Arclet-Network/server/internal/clouddata"
@@ -39,6 +40,9 @@ func (cfg gameCloudConfig) moduleBytes(ctx context.Context, launch clouddata.Lau
  WHERE project=$1 AND $2 IN (sha512,release_digest) ORDER BY target LIMIT 1`, launch.Game, launch.SourceSHA512).Scan(&hash); e != nil {
 		return nil, e
 	}
+	if code := cfg.modules.get(launch.Game + "/" + hash); code != nil {
+		return code, nil
+	}
 	blob, e := cfg.moduleFetch(ctx, launch.Game+"/"+hash+".arc", 2<<20)
 	if e != nil {
 		return nil, e
@@ -49,7 +53,49 @@ func (cfg gameCloudConfig) moduleBytes(ctx context.Context, launch clouddata.Lau
 	if e != nil || version != v {
 		return nil, invalidModule
 	}
+	cfg.modules.put(launch.Game+"/"+hash, code)
 	return code, nil
+}
+
+func databaseDeadlock(e error) bool {
+	var state interface{ SQLState() string }
+	return errors.As(e, &state) && state.SQLState() == "40P01"
+}
+
+// moduleCache keeps the modules (at most 64 KiB each) of recently called
+// builds. A build's bytes never change, so an entry cannot become stale.
+type moduleCache struct {
+	sync.Mutex
+	code  map[string][]byte
+	order []string
+}
+
+func (c *moduleCache) get(build string) []byte {
+	if c == nil {
+		return nil
+	}
+	c.Lock()
+	defer c.Unlock()
+	return c.code[build]
+}
+
+func (c *moduleCache) put(build string, code []byte) {
+	if c == nil {
+		return
+	}
+	c.Lock()
+	defer c.Unlock()
+	if c.code == nil {
+		c.code = map[string][]byte{}
+	}
+	if c.code[build] != nil {
+		return
+	}
+	if len(c.order) == 128 {
+		delete(c.code, c.order[0])
+		c.order = c.order[1:]
+	}
+	c.code[build], c.order = code, append(c.order, build)
 }
 
 // A caller provides only the gameplay method, nonce and bytes. Game/account/
@@ -75,7 +121,9 @@ func (cfg gameCloudConfig) invokeCloudModule(ctx context.Context, verify func(co
 		return nil, e
 	}
 	const receipt = `environment=$1 AND game=$2 AND build=$3 AND account_id=$4`
-	if _, e = tx.ExecContext(ctx, "DELETE FROM arclet_game_cloud.module_receipts WHERE "+receipt+" AND created<now()-interval '24 hours'", args[:4]...); e != nil {
+	// Any call also clears a few old receipts of players who never came back.
+	if _, e = tx.ExecContext(ctx, `DELETE FROM arclet_game_cloud.module_receipts WHERE ctid IN (
+ SELECT ctid FROM arclet_game_cloud.module_receipts WHERE created<now()-interval '1 hour' ORDER BY created LIMIT 100 FOR UPDATE SKIP LOCKED)`); e != nil {
 		return nil, e
 	}
 	fingerprint := digest(fmt.Sprintf("%s/%x", in.Method, in.Input))
@@ -89,13 +137,6 @@ func (cfg gameCloudConfig) invokeCloudModule(ctx context.Context, verify func(co
 	}
 	if !errors.Is(e, sql.ErrNoRows) {
 		return nil, e
-	}
-	var count int
-	if e = tx.QueryRowContext(ctx, "SELECT count(*) FROM arclet_game_cloud.module_receipts WHERE "+receipt, args[:4]...).Scan(&count); e != nil {
-		return nil, e
-	}
-	if count >= 512 {
-		return nil, clouddata.ErrQuota
 	}
 	answer, e = executeCloudModule(ctx, actor, code, current.AccountID, in)
 	if e != nil {
@@ -275,7 +316,21 @@ func (cfg gameCloudConfig) legacyCloudRPC(ctx context.Context, in request) (resu
 		return out, e
 	}
 	nonce := hex.EncodeToString(digest("services-rpc:" + in.Code)[:16])
-	answer, e := cfg.invokeCloudModule(ctx, verify, launch, code, cloudModuleInvocation{Method: method, Nonce: nonce, Input: input}, 128)
+	if cfg.moduleSlots != nil {
+		select {
+		case cfg.moduleSlots <- struct{}{}:
+			defer func() { <-cfg.moduleSlots }()
+		case <-ctx.Done():
+			return out, clouddata.ErrQuota
+		}
+	}
+	call := cloudModuleInvocation{Method: method, Nonce: nonce, Input: input}
+	answer, e := cfg.invokeCloudModule(ctx, verify, launch, code, call, 128)
+	// Two calls may lock the same collections in a different order. The loser
+	// was rolled back whole, so it simply runs again.
+	for i := 0; i < 3 && databaseDeadlock(e); i++ {
+		answer, e = cfg.invokeCloudModule(ctx, verify, launch, code, call, 128)
+	}
 	if e == nil {
 		out.Value = hex.EncodeToString(answer)
 	}

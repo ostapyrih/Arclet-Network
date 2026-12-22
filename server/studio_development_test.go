@@ -13,8 +13,6 @@ import (
 	"os"
 	"strings"
 	"testing"
-
-	"github.com/ostapyrih/Arclet-Network/server/internal/clouddata"
 )
 
 func TestStudioDevelopment(t *testing.T) {
@@ -114,7 +112,7 @@ func TestStudioDevelopment(t *testing.T) {
 	const dev = "development"
 	const nick = "GardenTester"
 	control(owner, dev, "enable", "", 200)
-	exec("INSERT INTO arclet_game_cloud.cd_collections(environment,game,name,kind,schema_version,owner_limit,byte_limit,item_limit) VALUES('development',$1,'inventory','database',1,$2,$3,$4)", game, clouddata.GameDocumentsOwnerItems, clouddata.GameDocumentsCollectionBytes, clouddata.GameDocumentsCollectionItems)
+	exec("INSERT INTO arclet_game_cloud.cd_collections(environment,game,name,kind,schema_version) VALUES('development',$1,'inventory','database',1)", game)
 	req := gameCloudLaunch{Game: game, Version: &v, Device: device, Slot: &zero, Job: &job, SHA512: hash, Developer: true}
 	launch(req, 403)
 	control(guest, dev, "grant-player", nick, 403)

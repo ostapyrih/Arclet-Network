@@ -156,7 +156,7 @@ func devIssuer(c devIssueConfig) http.Handler {
 			devDeny(w, nil)
 			return
 		}
-		if !rate.allow() {
+		if !rate.allow(bearer, 120) {
 			w.WriteHeader(http.StatusTooManyRequests)
 			return
 		}
@@ -306,7 +306,7 @@ func devCredentials(c devCredentialConfig) http.Handler {
 				devDeny(w, nil)
 				return
 			}
-			if !exchanges.allow() {
+			if !exchanges.allow(in.Delegation, 120) {
 				w.WriteHeader(http.StatusTooManyRequests)
 				return
 			}
@@ -318,7 +318,7 @@ func devCredentials(c devCredentialConfig) http.Handler {
 				devDeny(w, nil)
 				return
 			}
-			if !operations.allow() {
+			if !operations.allow(bearer, 120) {
 				w.WriteHeader(http.StatusTooManyRequests)
 				return
 			}

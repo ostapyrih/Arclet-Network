@@ -32,10 +32,10 @@ type ConsoleFile struct {
 	Revision string `json:"revision"`
 }
 
-// ConsoleListFiles is bounded by the collection's hard 64-object ceiling.
+// ConsoleListFiles returns a page of keys after k.Name.
 // Use verified stored bytes, not a filename or an upload's claimed MIME type.
 func (s *Store) ConsoleListFiles(ctx context.Context, k Key) (out []ConsoleFile, err error) {
-	if s.consoleKind != Files || k.Kind != Files || k.Name != "" {
+	if s.consoleKind != Files || k.Kind != Files || k.Name != "" && !label.MatchString(k.Name) {
 		return nil, ErrDenied
 	}
 	out = make([]ConsoleFile, 0)
@@ -43,7 +43,7 @@ func (s *Store) ConsoleListFiles(ctx context.Context, k Key) (out []ConsoleFile,
 		const namespace = "arclet_game_cloud."
 		rows, e := tx.QueryContext(ctx, `SELECT o.key,o.bytes,o.schema_version,o.revision::text,substring(b.payload FOR 512)
 FROM `+namespace+`cd_objects o LEFT JOIN `+namespace+`cd_local_blocks b ON b.revision=o.revision AND b.ordinal=0
-WHERE o.environment=$1 AND o.game=$2 AND o.name=$3 AND o.kind=$4 AND o.owner_id IS NOT DISTINCT FROM $5 ORDER BY o.key LIMIT 64`, args[:5]...)
+WHERE o.environment=$1 AND o.game=$2 AND o.name=$3 AND o.kind=$4 AND o.owner_id IS NOT DISTINCT FROM $5 AND o.key>$6 ORDER BY o.key LIMIT 64`, args...)
 		if e != nil {
 			return e
 		}

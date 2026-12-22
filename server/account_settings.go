@@ -140,7 +140,7 @@ func accountSettingsHTTP(db *sql.DB, budget *limiter, workers chan struct{}) htt
 			}
 		}
 
-		if op != "account-settings" && !budget.allow() {
+		if op != "account-settings" && !budget.allow("session:"+c.Value, 120) {
 			fail(http.StatusTooManyRequests, "busy")
 			return
 		}

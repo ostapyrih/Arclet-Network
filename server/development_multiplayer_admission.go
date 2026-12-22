@@ -69,7 +69,7 @@ func developmentMultiplayerAdmissionHandler(c devCredentialConfig, dispatch priv
 			devDeny(w, nil)
 			return
 		}
-		if !budget.allow() {
+		if !budget.allow(token, 120) {
 			w.WriteHeader(http.StatusTooManyRequests)
 			return
 		}

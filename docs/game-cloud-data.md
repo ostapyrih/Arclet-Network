@@ -50,7 +50,7 @@ A modified host sharing its own credential is not proof of what code it runs;
 it still cannot override data owner, project or realm after launch. Do not
 store secrets that depend on the trustworthiness of a player host.
 
-Both paths require game SDK 0.1.6–0.1.9 metadata (OS floor 0.1.43)
+Both paths require game SDK 0.2.1 or newer metadata
 and the Cloud Database capability (manifest bit 9), projected
 from the actual immutable uploaded package, and an active owner-enabled realm.
 Success: 200 `{"credential":"cd1.<64 lowercase hex digits>","expiresIn":119}`.
@@ -89,8 +89,8 @@ data, never data in another environment.
 - DELETE `/{key}`: exact schema/revision, no body; 204.
 - 400 invalid fields; 401 missing launch bearer; 403 unavailable/unauthorized
   scope or collection; 404 missing document; 409 stale revision; 413 too large;
-  415 unsupported content type. 429: `quota_bytes`, `quota_items`,
-  `quota_owner`, or `busy` (retry only transient busy respecting Retry-After).
+  415 unsupported content type. 429: `quota_bytes` (the game's volume),
+  `quota_owner` (the player's volume), or `busy` (retry only transient busy respecting Retry-After).
   A 503 is unavailable; never bypass authorization or retry against another realm.
 
 ## Developer Console · owner control plane
@@ -107,8 +107,11 @@ Origin and the existing owner web session cookie. Body application/json:
 Environment is **only**
 a control-plane field. Supported environments: development, testers and production.
 Actions: status, enable, disable, create (also supplies `"name":"inventory"`).
-Maximum 32 Database collections per project per realm, each 64 MiB, 1,024 documents, 256 per
-player. Removing/repurposing state is not a Console action. Returns enabled,
+Maximum 128 collections of each kind per project per realm. Documents are not counted. By
+default a game stores 2 GiB in Database and 2 GiB in Files in each realm, and one player
+64 MiB and 128 MiB of private data; an object takes its bytes and 256 more. For a large
+game the operator sets `volume` or `files_volume` (bytes) in its
+`arclet_game_cloud.game_access` row after checking free disk space. Removing/repurposing state is not a Console action. Returns enabled,
 collection/schema/quota/status aggregates, never content, keys or tokens.
 Runtime/cloud policy is separate from signed builds and the old SDK draft.
 
@@ -170,6 +173,5 @@ own private documents; another player's private documents are not exposed.
 Project-owner administration still obeys document validation and revision checks;
 client access remains governed by the collection's rules.
 
-The primary Network accepts documents up to 64 KiB, with up to 64 MiB and
-1,024 documents per collection (256 private documents per player per collection).
+The primary Network accepts documents up to 64 KiB.
 Current device buffers and older isolated Development bridges are unchanged.

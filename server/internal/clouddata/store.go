@@ -24,7 +24,7 @@ var (
 	ErrQuota      = errors.New("cloud data: limit reached")
 	errBytes      = fmt.Errorf("%w: collection bytes", ErrQuota)
 	errItems      = fmt.Errorf("%w: collection items", ErrQuota)
-	errOwner      = fmt.Errorf("%w: owner items", ErrQuota)
+	errOwner      = fmt.Errorf("%w: owner", ErrQuota)
 	ErrQuarantine = errors.New("cloud data: cannot promote file")
 	gameID        = regexp.MustCompile("^[A-Za-z0-9_.-]{1,63}$")
 	label         = regexp.MustCompile("^[A-Za-z0-9_-]{1,48}$")
@@ -141,12 +141,15 @@ func (s *Store) getPolicy(ctx context.Context, tx *sql.Tx, a Scope, k Key, write
 	if k.Owner < 1 || !label.MatchString(k.Collection) || s.consoleKind != "" && (k.Owner != a.AccountID || k.Kind != s.consoleKind) {
 		return p, ErrInvalid
 	}
-	cols := "schema_version,owner_limit,byte_limit,item_limit,read_acl,write_acl"
-	dest := []any{&p.schema, &p.perOwner, &p.bytes, &p.items, &p.read, &p.write}
+	cols := "schema_version,read_acl,write_acl"
+	dest := []any{&p.schema, &p.read, &p.write}
 	var rawRules []byte
 	if s.gameDatabase {
 		cols += ",shared,access_rules"
 		dest = append(dest, &p.shared, &rawRules)
+	} else {
+		cols += ",owner_limit,byte_limit,item_limit"
+		dest = append(dest, &p.perOwner, &p.bytes, &p.items)
 	}
 	q := "SELECT " + cols + " FROM " + s.relation("cd_collections") + " WHERE " + collection
 	if write {
@@ -345,7 +348,26 @@ func (s *Store) changeInTx(ctx context.Context, tx *sql.Tx, a Scope, u mutation,
 	if p.schema != u.cond.Schema || old != u.cond.Revision || old == 0 && u.size == 0 {
 		return 0, ErrConflict
 	}
-	if u.size > 0 {
+	if u.size > 0 && s.gameDatabase {
+		var used, own int64
+		game, player := GameVolume(u.k.Kind)
+		if err = tx.QueryRowContext(ctx, `SELECT (SELECT COALESCE(sum(used_bytes+used_items*$5),0)::bigint FROM arclet_game_cloud.cd_collections WHERE environment=$1 AND game=$2 AND kind=$3),
+ (SELECT COALESCE(sum(bytes+$5),0)::bigint FROM arclet_game_cloud.cd_objects WHERE environment=$1 AND game=$2 AND kind=$3 AND owner_id=$4),
+ COALESCE((SELECT CASE WHEN $3='files' THEN files_volume ELSE volume END FROM arclet_game_cloud.game_access WHERE environment=$1 AND game=$2),$6)`,
+			a.Environment, a.Game, u.k.Kind, args[4], objectOverhead, game).Scan(&used, &own, &game); err != nil {
+			return 0, err
+		}
+		grow := int64(u.size - size)
+		if old == 0 {
+			grow += objectOverhead
+		}
+		switch {
+		case grow > 0 && used+grow > game:
+			return 0, errBytes
+		case grow > 0 && !p.shared && own+grow > player:
+			return 0, errOwner
+		}
+	} else if u.size > 0 {
 		var used, count, own int
 		if err = tx.QueryRowContext(ctx, "SELECT COALESCE(sum(bytes),0),count(*),count(*) FILTER(WHERE owner_id=$5) FROM "+s.relation("cd_objects")+" WHERE "+collection, args[:5]...).Scan(&used, &count, &own); err != nil {
 			return 0, err
@@ -476,9 +498,19 @@ func uniqueGameDocument(b []byte) bool {
 }
 
 const MaxGameDocumentBytes = 64 << 10
-const GameDocumentsCollectionBytes = 64 << 20
-const GameDocumentsCollectionItems = 1024
-const GameDocumentsOwnerItems = 256
+
+// objectOverhead is charged for each object's key, revision and indexes.
+const objectOverhead = 256
+
+// GameVolume is what a game may store in one environment unless its
+// game_access row sets another volume, and one player in the game's private
+// collections. Objects themselves are not counted.
+func GameVolume(kind Kind) (game, player int64) {
+	if kind == Files {
+		return 2 << 30, 128 << 20
+	}
+	return 2 << 30, 64 << 20
+}
 
 func (s *Store) documentSizeLimit() int {
 	if s.gameDatabase {
