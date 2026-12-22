@@ -100,6 +100,7 @@ func TestSourceReleaseFlow(t *testing.T) {
 	mux.Handle("POST /api/v1/developer/releases/{game}", releases)
 	mux.Handle("GET /api/v1/developer/releases/{game}/{version}", releases)
 	mux.Handle("POST /api/v1/developer/releases/{game}/{version}/rebuild", releases)
+	mux.Handle("POST /api/v1/developer/releases/{game}/{version}/submit", developerReleaseSubmit(db))
 	mux.Handle("GET /api/v1/developer/builds/{game}/{hash}", developerBuildDownload(db, make(chan struct{}, 1), store))
 	call := func(method, path, token, content string, body []byte, want int) *httptest.ResponseRecorder {
 		t.Helper()
@@ -181,16 +182,11 @@ func TestSourceReleaseFlow(t *testing.T) {
 		raw, _ := json.Marshal(result)
 		objects[fmt.Sprintf("/contents/results/%s/%s/%d-%s.json", game, digest, attempt, target)] = raw
 	}
-	submit := func() error {
-		tx, err := db.BeginTx(t.Context(), nil)
-		if err != nil {
-			t.Fatal(err)
+	submit := func(token string, want int, text string) {
+		t.Helper()
+		if got := call("POST", "releases/"+game+"/1.0.0/submit", token, "", nil, want).Body.String(); !strings.Contains(got, text) {
+			t.Fatalf("submit: %q, want %q", got, text)
 		}
-		defer tx.Rollback()
-		if err := developerProject(t.Context(), tx, owner, request{Action: "submit", Game: game, Code: hashHex(source)}, &result{}); err != nil {
-			return err
-		}
-		return tx.Commit()
 	}
 	esp32, s3 := native(1, 0x10000), native(2, 0x10000)
 	finish(hashHex(source), "esp32", 1, esp32, "")
@@ -200,9 +196,7 @@ func TestSourceReleaseFlow(t *testing.T) {
 	states(0x10000, "esp32=built esp32s3=failed")
 	call("POST", "releases/"+game+"/1.0.0/rebuild", cli, "", nil, 200)
 	states(0x10000, "esp32=built esp32s3=queued")
-	if err := submit(); err == nil {
-		t.Fatal("a release still building went to review")
-	}
+	submit(cli, 409, "still being built")
 	advance(false)
 	finish(hashHex(source), "esp32s3", 2, nil, "main.cpp:1: error: boom")
 	advance(false)
@@ -257,8 +251,15 @@ func TestSourceReleaseFlow(t *testing.T) {
 	}
 
 	// One review covers both exact binaries and dispatches both to the Store.
-	if err := submit(); err != nil {
-		t.Fatal(err)
+	submit(other, 404, "")
+	exec("UPDATE developer_projects SET genre=NULL,assets=assets-'screen2' WHERE game=$1", game)
+	submit(cli, 409, "choose a category and add at least two different screenshots")
+	exec("UPDATE developer_projects SET genre='puzzle',assets=$2 WHERE game=$1", game, string(shots))
+	submit(cli, 200, hashHex(source))
+	submit(cli, 200, hashHex(source))
+	var reviews int
+	if err := db.QueryRow("SELECT count(*) FROM developer_submissions").Scan(&reviews); err != nil || reviews != 1 {
+		t.Fatalf("repeated submit made %d reviews: %v", reviews, err)
 	}
 	t.Setenv("ARCLET_ENV", "production")
 	t.Setenv("DEVELOPER_STORE_TOKEN", "test-not-used-for-network")

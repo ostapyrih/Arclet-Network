@@ -191,6 +191,7 @@ func main() {
 	handler.Handle("POST /api/v1/developer/releases/{game}", releases)
 	handler.Handle("GET /api/v1/developer/releases/{game}/{version}", releases)
 	handler.Handle("POST /api/v1/developer/releases/{game}/{version}/rebuild", releases)
+	handler.Handle("POST /api/v1/developer/releases/{game}/{version}/submit", developerReleaseSubmit(db))
 	handler.Handle("GET /api/v1/developer/builds/{game}/{hash}", developerBuildDownload(db, buildSlots, buildStorage))
 	handler.Handle("POST /api/v1/developer/assets/{game}/{key}", assets)
 	handler.Handle("GET /api/v1/developer/assets/{game}/{key}", assets)

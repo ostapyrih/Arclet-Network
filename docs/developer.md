@@ -99,8 +99,9 @@ In **Builds**, expand a version to download it, test it privately, submit it
 for review, or read reviewer comments. Run `arclet login`, confirm the
 terminal code in the browser, and then run `arclet upload .` in the project, or
 drop an `.arcb` made by `arclet bundle` or Studio on Builds. The 30-day CLI
-token is stored in macOS Keychain or Linux Secret Service and only permits
-uploads to owned projects. Revoke it with `arclet logout` or in Account settings → CLI access (/id/account/). Existing CLI sign-in links at /developer/cli/ remain valid.
+token is stored in macOS Keychain or Linux Secret Service. For owned projects it permits
+uploads, draft listing and service sync, and `arclet upload . --submit`, which sends the built
+version to review with the saved listing. It cannot approve or publish a review. Revoke it with `arclet logout` or in Account settings → CLI access (/id/account/). Existing CLI sign-in links at /developer/cli/ remain valid.
 A one-use password also works with `upload --nick DeveloperNick`.
 Owners can set the English listing and an optional Ukrainian translation, upload a cover, an
 optional square game icon and 2–6 distinct screenshots for review, and invite other Arclet IDs to download private builds. To test
