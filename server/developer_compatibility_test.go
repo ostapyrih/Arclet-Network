@@ -57,7 +57,7 @@ func compatibilityFixture(certified bool, mutate func([]byte)) []byte {
 	le.PutUint16(m[6:], abiManifestBytes)
 	le.PutUint32(m[8:], 0x010000)
 	le.PutUint16(b[fxSDK+2:], 2)
-	le.PutUint16(b[fxSDK+4:], 8) // SDK 0.2.8
+	le.PutUint16(b[fxSDK+4:], 9) // SDK 0.2.9
 	setVersion3(b, fxMinOS, 0, 2, 1)
 	setVersion3(b, fxFloor, 0, 2, 0)
 	b[fxPanels], b[fxPanels+1] = 3, 1
@@ -121,7 +121,7 @@ func TestBuildCompatibilityUpload(t *testing.T) {
 		{"minimum", "minimum Arclet OS", compatibilityFixture(false, func(b []byte) { setVersion3(b, fxMinOS, 0, 0, 0) })},
 		{"minimum below floor", "minimum Arclet OS", compatibilityFixture(false, func(b []byte) { setVersion3(b, fxMinOS, 0, 1, 99) })},
 		{"SDK", "pinned SDK version", compatibilityFixture(false, func(b []byte) { clear(b[fxSDK : fxSDK+6]) })},
-		{"unsupported SDK", "Unsupported pinned SDK version", compatibilityFixture(false, func(b []byte) { le.PutUint16(b[fxSDK+4:], 9) })},
+		{"unsupported SDK", "Unsupported pinned SDK version", compatibilityFixture(false, func(b []byte) { le.PutUint16(b[fxSDK+4:], 99) })},
 		{"low floor", "compatibility floor is too low", compatibilityFixture(false, func(b []byte) {
 			setVersion3(b, fxFloor, 0, 1, 54)
 		})},
