@@ -62,6 +62,7 @@ h1 strong{color:var(--green);display:block;font-weight:inherit}
 .game:hover{border-color:var(--green)}
 .dev{margin-top:22px;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,.94fr);align-items:center;gap:34px;background:linear-gradient(130deg,#232c25,#171d25 66%)}
 .dev .note{font-size:13px;color:#b9c9b9;margin-top:10px}
+.dev .note a{color:var(--green);font-weight:700;text-underline-offset:4px;white-space:nowrap}
 .command{border:1px solid #39474a;border-radius:11px;background:#10171b;overflow:hidden}
 .cmdhead{padding:10px 14px;color:#b6cbbd;border-bottom:1px solid #364344;display:flex;justify-content:space-between;gap:10px}
 .cmdhead b{color:var(--green)}
