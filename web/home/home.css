@@ -73,6 +73,7 @@ pre b{color:var(--green);font-weight:500;user-select:none}
 .capture figcaption{font-size:10px;margin:0;padding:4px 6px;background:#222b32;color:#cfdae5}
 .callout{display:flex;justify-content:space-between;align-items:center;gap:20px;border-top:1px solid var(--border);padding-top:26px;margin-top:42px}
 .callout h2{font-size:30px}
+.support>span:first-child{color:var(--green)}
 .footer{border-top:1px solid #2c343e;padding:22px 0;color:#adbac8}
 .footer .wrap{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
 .footer .brand{color:#e9f2f4;font-size:23px}

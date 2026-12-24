@@ -14,6 +14,7 @@ export function SiteFooter(){
       <a href={developerDocsURL+'start/'} rel="noreferrer">{t('Docs','Документація')}</a>
       <a href="https://github.com/ostapyrih/Arclet" rel="noreferrer">GitHub</a>
       <a href="https://hackaday.io/project/207746-arclet-an-open-source-gaming-platform-for-esp32" rel="noreferrer">{t('Project log','Щоденник проєкту')}</a>
+      <a href="https://github.com/sponsors/ostapyrih" rel="noreferrer">{t('Support Arclet','Підтримати Arclet')}</a>
     </nav>
   </footer>
 }
