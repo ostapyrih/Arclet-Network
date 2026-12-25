@@ -1,3 +1,4 @@
+import {pageURL} from './site-hosts'
 import {apiFetch} from './api'
 import {networkArg} from './cli-network'
 import {useEffect, useId, useState} from 'react'
@@ -90,7 +91,7 @@ export function DeveloperCLI({nick,legacy,onSignedOut}:{nick:string;legacy:boole
     <p className="cli-connect">{t('To connect a terminal, run','Щоб під’єднати термінал, запустіть')} <code>arclet login</code>{' '}
       {t('and confirm the code in your browser.','і підтвердьте код у браузері.')}</p>
     <div className="cli-link-row">
-      {!legacy&&<a className="account-button primary" href="/developer/cli/">{t('Enter terminal code','Ввести код із термінала')}</a>}
+      {!legacy&&<a className="account-button primary" href={pageURL('/developer/cli/')}>{t('Enter terminal code','Ввести код із термінала')}</a>}
       <a href={cliDocsURL}>{t('CLI documentation','Документація CLI')} <span aria-hidden="true">↗</span></a>
     </div>
   </div>

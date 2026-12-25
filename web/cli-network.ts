@@ -1,4 +1,4 @@
-import {apiOrigin} from './api'
+import {apiOrigin} from './site-hosts'
 
 // The CLI already uses the public Network; any other host has to be named.
 const network=apiOrigin||location.origin

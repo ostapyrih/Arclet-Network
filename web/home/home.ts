@@ -1,4 +1,5 @@
 import {legacyStoreCandidate,storeGamePath} from '../site-route'
+import {pageURL} from '../site-hosts'
 import {readStoreCatalog,readStoreGame} from '../store-catalog-read'
 import {localeRedirect,updateLanguageLink} from './locale'
 
@@ -22,7 +23,7 @@ async function checkOldLink() {
   // Replace rather than push; Back should leave the old deep link instead
   // of landing in a redirect loop. Do not steal a newer landing anchor.
   if (!controller.signal.aborted && target === candidate() && game)
-   location.replace(storeGamePath(target))
+   location.replace(pageURL(storeGamePath(target)))
  } catch {
   if (request === controller && target === candidate() &&
       (!controller.signal.aborted || controller.signal.reason === 'timeout')) notice.hidden = false

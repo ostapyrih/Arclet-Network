@@ -1,3 +1,4 @@
+import {pageURL} from './site-hosts'
 import {apiFetch} from './api'
 import {useEffect,useState,type ReactNode} from 'react'
 import {AsyncState} from './async-state'
@@ -47,7 +48,7 @@ function GameBreakdown({games,sort,setSort}:{games:Game[];sort:Sort;setSort:(key
     <div className="overall-columns" aria-hidden="true">
       <span>{t('Game','Гра')}</span>{metrics.map(key=><span key={key}>{labels[key]}</span>)}
     </div>
-    {rows.map(g=><a key={g.game} className="overall-row" href={'/developer/games/'+encodeURIComponent(g.game)+'/?view=analytics'}>
+    {rows.map(g=><a key={g.game} className="overall-row" href={pageURL('/developer/games/'+encodeURIComponent(g.game)+'/?view=analytics')}>
       <GameTitle className="overall-name" title={<strong>{g.title}</strong>} icon={g.icon}
         initials={{className:'overall-icon',text:g.title.slice(0,2).toLocaleUpperCase(language)}}/>
       {metrics.map(key=><span key={key} className="overall-number">

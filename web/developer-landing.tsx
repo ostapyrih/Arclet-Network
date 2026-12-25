@@ -1,3 +1,4 @@
+import {pageURL} from './site-hosts'
 import {AsyncState} from './async-state'
 import {useState,type ReactNode} from 'react'
 import {DeveloperWorkspaceLabel,studioURL} from './developer-docs'
@@ -27,7 +28,7 @@ export function ProjectsLanding({projects,loaded,error,notice,navigation}:{
         <h1 id="projects-title">{t('Your projects','Ваші проєкти')}</h1>
         <p>{t('Build and listing status in one place.','Статус збірок і лістингів на одному екрані.')}</p>
       </div>
-      <a className="release-action primary" href="/developer/new/"><span aria-hidden="true">＋ </span>{t('New project','Новий проєкт')}</a>
+      <a className="release-action primary" href={pageURL('/developer/new/')}><span aria-hidden="true">＋ </span>{t('New project','Новий проєкт')}</a>
     </header>
     {navigation}
     {notice}
@@ -57,7 +58,7 @@ export function ProjectsLanding({projects,loaded,error,notice,navigation}:{
               ?{text:kind==='listing'?t('Listing approved','Лістинг схвалено'):t('Build approved','Збірку схвалено'),tone:'wait' as const}
               :published?{text:t('In Store','У магазині'),tone:'live' as const}
               :{text:catalog.games?t('Not in Store','Не в магазині'):catalog.status==='error'?t('Store unavailable','Магазин недоступний'):t('Checking Store…','Перевіряємо магазин…'),tone:'draft' as const}
-          const href='/developer/games/'+encodeURIComponent(p.game)+'/'
+          const href=pageURL('/developer/games/'+encodeURIComponent(p.game)+'/')
           return <tr role="row" key={p.game}>
             <td role="cell"><GameTitle className="projects-name" icon={published?.icon_base64}
               initials={{className:'projects-icon',text:p.title.slice(0,2).toLocaleUpperCase(language)}}

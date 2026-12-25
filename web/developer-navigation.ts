@@ -1,8 +1,9 @@
 import {useSyncExternalStore, type MouseEvent} from 'react'
+import {pagePath} from './site-hosts'
 
 // The developer workspace owns these paths. Native links still work when
 // copied, opened in another tab, or loaded directly from the server.
-const route=()=>location.pathname+location.search
+const route=()=>pagePath()+location.search
 const changed='arclet:developer-navigation'
 function subscribe(update:()=>void){
   window.addEventListener('popstate',update)
@@ -19,7 +20,7 @@ export function openDeveloperPage(href:string){
   const previous=new URL(location.href)
   history.pushState(null,'',href)
   window.dispatchEvent(new Event(changed))
-  if(previous.pathname+previous.search===route()&&previous.hash!==location.hash)
+  if(pagePath(previous.pathname)+previous.search===route()&&previous.hash!==location.hash)
     window.dispatchEvent(new HashChangeEvent('hashchange',{oldURL:previous.href,newURL:location.href}))
   if(!location.hash)window.scrollTo(0,0)
 }
@@ -28,9 +29,9 @@ export function followDeveloperLink(event:MouseEvent){
   const link=event.target instanceof Element?event.target.closest<HTMLAnchorElement>('a[href]'):null
   if(!link||link.hasAttribute('download')||link.target&&link.target!=='_self')return
   const next=new URL(link.href)
-  if(next.origin!==location.origin||!next.pathname.startsWith('/developer/'))return
+  if(next.origin!==location.origin||!pagePath(next.pathname).startsWith('/developer/'))return
   // Leave native in-page anchors (including Services) to hashchange.
-  if(next.pathname+next.search===route()&&next.hash)return
+  if(pagePath(next.pathname)+next.search===route()&&next.hash)return
   event.preventDefault()
   if(next.href!==location.href)openDeveloperPage(next.href)
 }

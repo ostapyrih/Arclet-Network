@@ -9,6 +9,7 @@ import {Developer} from './developer'
 import {followDeveloperLink,useDeveloperRoute} from './developer-navigation'
 import {DeveloperDocsLink} from './developer-docs'
 import {SiteFooter} from './site-footer'
+import {pagePath,pageURL} from './site-hosts'
 import {homePath,storePath,storeGamePath,storeInstallReturn} from './site-route'
 import {AccountSettings,accountSettingsTitle} from './account-settings'
 import {MyProfile,Social} from './social'
@@ -35,20 +36,21 @@ async function request(op:Mode|'me', body:Record<string,string>={}):Promise<Acco
   return res.json()
 }
 
-const testerInvite=location.pathname===invitePath
+const page=pagePath()
+const testerInvite=page===invitePath
 const inviteToken=testerInvite?location.hash.slice(1):''
 // A bearer invitation belongs only to this page's memory. Its fragment
 // never reaches the server, and clearing it avoids leaving it in history.
 if(testerInvite&&location.hash)history.replaceState(history.state,'',location.pathname+location.search)
-const developer=!testerInvite&&location.pathname.startsWith('/developer/')
-const admin=location.pathname.startsWith('/admin/')
-const profile=location.pathname==='/profile/'
-const settings=location.pathname==='/id/account/'
-const social=location.pathname==='/social/'
-const shop=location.pathname===storePath
+const developer=!testerInvite&&page.startsWith('/developer/')
+const admin=page.startsWith('/admin/')
+const profile=page==='/profile/'
+const settings=page==='/id/account/'
+const social=page==='/social/'
+const shop=page===storePath
 const publicPage=shop
-const returnGame=storeInstallReturn(location.pathname,location.search)
-const back=storeGamePath(returnGame)
+const returnGame=storeInstallReturn(page,location.search)
+const back=pageURL(storeGamePath(returnGame))
 const developerTitle=t('Developer Console','Кабінет розробника')
 const profileTitle=t('My profile','Мій профіль')
 const communityTitle=t('Community','Спільнота')
@@ -115,11 +117,11 @@ function App(){
   }
   return <>
     <header className="arc-header">
-      <a className="brand" href={language==='uk'?homePath+'?lang=uk':homePath} aria-label={t('Arclet home','Головна Arclet')}><svg width="26" height="23" viewBox="0 0 10 8" aria-hidden="true"><path fill="currentColor" fillRule="evenodd" d="M3 0h4v1h1v2h1v2h1v3H7V6H3v2H0V5h1V3h1V1h1zM4 3v2h2V3z"/></svg>Arclet <span>{shop?'Store':'ID'}</span></a>
+      <a className="brand" href={pageURL(language==='uk'?homePath+'?lang=uk':homePath)} aria-label={t('Arclet home','Головна Arclet')}><svg width="26" height="23" viewBox="0 0 10 8" aria-hidden="true"><path fill="currentColor" fillRule="evenodd" d="M3 0h4v1h1v2h1v2h1v3H7V6H3v2H0V5h1V3h1V1h1zM4 3v2h2V3z"/></svg>Arclet <span>{shop?'Store':'ID'}</span></a>
        <nav className="site-nav" aria-label={t('Main navigation','Головна навігація')}>
          <a href={back} aria-current={shop?'page':undefined}>{t('Store','Магазин')}</a>
-         <a href="/id/" aria-current={!testerInvite&&!developer&&!admin&&!publicPage&&!social&&!profile&&!settings?'page':undefined}>{consolesTitle}</a>
-         <a href="/social/" aria-current={social?'page':undefined}>{communityTitle}</a>
+         <a href={pageURL('/id/')} aria-current={!testerInvite&&!developer&&!admin&&!publicPage&&!social&&!profile&&!settings?'page':undefined}>{consolesTitle}</a>
+         <a href={pageURL('/social/')} aria-current={social?'page':undefined}>{communityTitle}</a>
        </nav>
        <Actions label={t('Account menu','Меню акаунта')+(user?' · @'+user.nick:'')} trigger={<>
          <span className="arc-initial" aria-hidden="true">{user?.avatar&&hasPixelAvatar(user.avatar)
@@ -128,10 +130,10 @@ function App(){
            <span className="arc-account-label">{t('Account','Акаунт')}</span>}
          <span className="arc-account-caret" aria-hidden="true">⌄</span>
        </>}>
-        <a href="/profile/" aria-current={profile?'page':undefined}>{profileTitle}</a>
-        <a href="/developer/" aria-current={developer&&!legacyCLI?'page':undefined}>{developerTitle}</a>
-        {user?.role&&<a href="/admin/" aria-current={admin?'page':undefined}>{adminTitle}</a>}
-        {signedIn&&<a href="/id/account/" aria-current={accountPage?'page':undefined}>{accountSettingsTitle}</a>}
+        <a href={pageURL('/profile/')} aria-current={profile?'page':undefined}>{profileTitle}</a>
+        <a href={pageURL('/developer/')} aria-current={developer&&!legacyCLI?'page':undefined}>{developerTitle}</a>
+        {user?.role&&<a href={pageURL('/admin/')} aria-current={admin?'page':undefined}>{adminTitle}</a>}
+        {signedIn&&<a href={pageURL('/id/account/')} aria-current={accountPage?'page':undefined}>{accountSettingsTitle}</a>}
         <div className="arc-language-row">
           <span aria-hidden="true">{t('Language','Мова')}</span>
           <div className="arc-language-switch" role="group" aria-label={t('Website language','Мова сайту')}>
@@ -141,7 +143,7 @@ function App(){
               onClick={()=>changeLanguage('uk')}>UK</button>
           </div>
         </div>
-        {user?<button className="link" disabled={busy} onClick={()=>submit('logout')}>{labels.logout}</button>:session==='ready'&&<a href="/id/">{labels.login}</a>}
+        {user?<button className="link" disabled={busy} onClick={()=>submit('logout')}>{labels.logout}</button>:session==='ready'&&<a href={pageURL('/id/')}>{labels.login}</a>}
        </Actions>
     </header>
     {!publicPage&&session==='checking'?<p role="status">{t('Loading…','Завантаження…')}</p>:

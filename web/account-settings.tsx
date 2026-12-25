@@ -4,6 +4,7 @@ import {DeveloperCLI} from './developer-cli'
 import {openDeveloperPage} from './developer-navigation'
 import {hasPixelAvatar,PixelAvatar} from './pixel-avatar'
 import {t} from './language'
+import {pageURL} from './site-hosts'
 import {utf8Bytes} from './utf8-limit'
 import './account-settings.css'
 
@@ -69,7 +70,7 @@ export function AccountSettings({user,route,legacy,onSignedOut}:{user:Identity;r
     <div className="account-settings-heading"><p>Arclet ID</p><h1>{accountSettingsTitle}</h1></div>
     <div className="account-settings-layout">
       <nav className="account-settings-nav" aria-label={accountSettingsTitle}>
-        {(Object.keys(title) as Tab[]).map(tab=><a key={tab} href={legacy&&tab==='cli'?'/developer/cli/':tabLink(tab)} onClick={legacy?undefined:followTab} aria-current={tab===active?'page':undefined}><AccountIcon name={tab}/>{title[tab]}</a>)}
+        {(Object.keys(title) as Tab[]).map(tab=><a key={tab} href={pageURL(legacy&&tab==='cli'?'/developer/cli/':tabLink(tab))} onClick={legacy?undefined:followTab} aria-current={tab===active?'page':undefined}><AccountIcon name={tab}/>{title[tab]}</a>)}
       </nav>
       <div className="account-settings-content">
         {!legacy&&(profileVisited||active==='profile')&&<section className="account-panel" hidden={active!=='profile'} aria-labelledby="account-profile-heading">

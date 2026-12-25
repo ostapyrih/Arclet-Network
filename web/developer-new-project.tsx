@@ -1,3 +1,4 @@
+import {pageURL} from './site-hosts'
 import {useEffect,useRef,useState} from 'react'
 import type {FormEvent} from 'react'
 import {developerDocsURL,studioURL} from './developer-docs'
@@ -104,7 +105,7 @@ export function NewProject({create,onCreated}:Props){
   }
 
   return <div className="new-project">
-    <a className="new-project-back" href="/developer/"><Glyph type="back"/>{t('All projects','Усі проєкти')}</a>
+    <a className="new-project-back" href={pageURL('/developer/')}><Glyph type="back"/>{t('All projects','Усі проєкти')}</a>
     <header className="new-project-heading">
       <div className="developer-workspace-links">
         <span className="release-workspace">{t('Developer Console','Кабінет розробника')}</span>

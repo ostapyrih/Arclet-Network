@@ -269,7 +269,7 @@ func main() {
 		handler.ServeHTTP(w, r)
 	})
 
-	srv := http.Server{Addr: ":8080", Handler: website.allow(secured), ReadHeaderTimeout: 3 * time.Second, ReadTimeout: 90 * time.Second, WriteTimeout: 120 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16384}
+	srv := http.Server{Addr: ":8080", Handler: website.allow(website.sections(secured)), ReadHeaderTimeout: 3 * time.Second, ReadTimeout: 90 * time.Second, WriteTimeout: 120 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16384}
 	quit, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	go func() { <-quit.Done(); srv.Close() }()

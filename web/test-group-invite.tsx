@@ -1,3 +1,4 @@
+import {pageURL} from './site-hosts'
 import {useRef,useState} from 'react'
 import {t} from './language'
 import {testGroupAction,validTestInvite} from './test-group-api'
@@ -21,7 +22,7 @@ export function TesterInvite({token,nick}:{token:string;nick?:string}){
  return <div className="identity"><section>
   {game?<><h1>{t('You joined the test group','Ви приєдналися до тестової групи')}</h1>
    <p>{t('You can now download builds shared with the group.','Тепер ви можете завантажувати збірки, доступні групі.')}</p>
-   <a className="cta" href={'/developer/games/'+encodeURIComponent(game)+'/?view=builds'}>{t('Open test builds','Відкрити тестові збірки')}</a></>:
+   <a className="cta" href={pageURL('/developer/games/'+encodeURIComponent(game)+'/?view=builds')}>{t('Open test builds','Відкрити тестові збірки')}</a></>:
    <><h1>{t('Test group invitation','Запрошення до тестової групи')}</h1>
     {!validTestInvite(token)?<p>{t('This invitation link is incomplete. Ask the developer for a new one.','У посиланні бракує даних. Попросіть у розробника нове запрошення.')}</p>:
      <><p>{t('Join as @','Приєднатися як @')}{nick}{t(' to get access to builds shared by the developer.',' й отримати доступ до збірок, якими поділився розробник.')}</p>

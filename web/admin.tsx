@@ -9,6 +9,7 @@ import {DeveloperTabs} from './developer-tabs'
 import {formatGameVersion as version} from './game-version'
 import {language,t} from './language'
 import {PolicyLabel} from './services'
+import {pagePath,pageURL} from './site-hosts'
 import {storeGamePath} from './site-route'
 import {genreLabel,isStoreGenre} from './store-genres'
 import './admin.css'
@@ -92,7 +93,7 @@ function Reviews(){
       <h3>{item.title_en||item.title} · {item.listing_only?t('Store listing','Сторінка в магазині'):version(item.version)}</h3>
       <p>{item.project} · {item.nick}{item.listing_only?'':' · '+item.builds.map(b=>targetName(b.target)).join(', ')}{isStoreGenre(item.genre)&&` · ${genreLabel(item.genre)}`}</p>
       {item.listing_only
-        ?<p><a href={storeGamePath(item.project)}>{t('Compare with the published listing','Порівняти з опублікованою сторінкою')}</a></p>
+        ?<p><a href={pageURL(storeGamePath(item.project))}>{t('Compare with the published listing','Порівняти з опублікованою сторінкою')}</a></p>
         :<><PolicyLabel flags={item.builds[0].policy}/>{item.builds.map(b=><div key={b.sha512}><h4>{targetName(b.target)} · <a href={apiURL(buildURL(item.project,b.sha512))}>{t('Download build','Завантажити збірку')}</a></h4>
           <BuildDetailsFacts compatibility={b.compatibility} inspection={b.package_inspection}/></div>)}
           <TestBuild game={item.project} digest={item.sha512} builds={item.builds}/></>}
@@ -224,15 +225,15 @@ export function Admin({role}:{role?:Role}){
   if(!role)return <div className="developer"><div className="dev-panel">
     <h2>{t('This page is for the Arclet team','Ця сторінка для команди Arclet')}</h2>
     <p>{t('Your games and builds are in the Developer Console.','Ваші ігри та збірки — у кабінеті розробника.')}</p>
-    <a href="/developer/">{t('Open the Developer Console','Відкрити кабінет розробника')}</a>
+    <a href={pageURL('/developer/')}>{t('Open the Developer Console','Відкрити кабінет розробника')}</a>
   </div></div>
-  const page=role==='admin'&&location.pathname.match(/^\/admin\/(team|servers|log)\/$/)?.[1]||'review'
+  const page=role==='admin'&&pagePath().match(/^\/admin\/(team|servers|log)\/$/)?.[1]||'review'
   return <div className="developer admin">
     {role==='admin'&&<DeveloperTabs label={adminTitle} active={page} tabs={[
-      {id:'review',label:t('Review','Перевірка'),href:'/admin/'},
-      {id:'team',label:t('Team','Команда'),href:'/admin/team/'},
-      {id:'servers',label:t('Servers','Сервери'),href:'/admin/servers/'},
-      {id:'log',label:t('Log','Журнал'),href:'/admin/log/'}
+      {id:'review',label:t('Review','Перевірка'),href:pageURL('/admin/')},
+      {id:'team',label:t('Team','Команда'),href:pageURL('/admin/team/')},
+      {id:'servers',label:t('Servers','Сервери'),href:pageURL('/admin/servers/')},
+      {id:'log',label:t('Log','Журнал'),href:pageURL('/admin/log/')}
     ]}/>}
     {page==='team'?<Staff/>:page==='servers'?<Servers/>:page==='log'?<Log/>:<Reviews/>}
   </div>

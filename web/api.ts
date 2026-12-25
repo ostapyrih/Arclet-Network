@@ -1,6 +1,4 @@
-// The sections of arcletos.com on their own subdomains share the main host's API
-// and so its sign-in. Every other host serves its own API.
-export const apiOrigin=/^(store|admin|id|developer)\.arcletos\.com$/.test(location.hostname)?'https://arcletos.com':''
+import {apiOrigin} from './site-hosts'
 
 export const apiURL=(path:string)=>apiOrigin+path
 

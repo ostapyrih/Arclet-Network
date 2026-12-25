@@ -1,5 +1,6 @@
 import {apiFetch,apiURL} from './api'
 import {networkArg} from './cli-network'
+import {pagePath,pageURL} from './site-hosts'
 import {storeGamePath} from './site-route'
 import {TestBuildDeadline,testBuildAccess,useTestBuildClock} from './test-build-expiry'
 import {TestGroup} from './test-group'
@@ -42,7 +43,7 @@ const changeLabels = {
 type ProjectDetail = Project & Listing & {source_upload_bytes?:number;uploads:Upload[];legacy_version?:number; listing_changes?:(keyof typeof changeLabels)[]; cover_removed?:boolean; icon_removed?:boolean; listing_review_allowed:boolean; listing_has_changes:boolean; listing_revision:number; builds:Build[]; submissions:Submission[]; testers:string[];test_group?:TestGroupState}
 type Fields = Record<string, string | number>
 
-const projectURL = (game:string) => `/developer/games/${encodeURIComponent(game)}/`
+const projectURL = (game:string) => pageURL(`/developer/games/${encodeURIComponent(game)}/`)
 export const buildURL = (game:string, hash='') => `/api/v1/developer/builds/${encodeURIComponent(game)}${hash?'/'+hash:''}`
 const releaseURL = (game:string, path='') => `/api/v1/developer/releases/${encodeURIComponent(game)}${path}`
 export const assetURL = (game:string, key:string) => `/api/v1/developer/assets/${encodeURIComponent(game)}/${encodeURIComponent(key)}`
@@ -88,7 +89,7 @@ export function DeveloperProjects({game,analytics,nick}:{game:string;nick:string
   const [loaded,setLoaded]=useState(false)
   const dragging=useRef('')
   const [dropTarget,setDropTarget]=useState('')
-  const path=location.pathname
+  const path=pagePath()
   const analyticsPage=path==='/developer/analytics/'||path==='/developer/usage/'
   const creating=path==='/developer/new/'
   const requestedView=new URLSearchParams(location.search).get('view')
@@ -154,7 +155,7 @@ export function DeveloperProjects({game,analytics,nick}:{game:string;nick:string
     const timer=window.setTimeout(()=>setRevision(n=>n+1),10_000)
     return ()=>window.clearTimeout(timer)
   },[building,busy,revision])
-  const storeURL=storeGamePath(game)
+  const storeURL=pageURL(storeGamePath(game))
   const buildsURL=projectURL(game)+'?view=builds'
   const listingURL=projectURL(game)+'?view=listing'
 
@@ -373,11 +374,11 @@ export function DeveloperProjects({game,analytics,nick}:{game:string;nick:string
   }
 
   const status=<>{error&&<AsyncState kind="error" className="dev-notice">{error}</AsyncState>}{info&&<p className="dev-notice" role="status">{info}</p>}</>
-  const home=<a className="dev-back" href="/developer/">← {t('Projects','Проєкти')}</a>
+  const home=<a className="dev-back" href={pageURL('/developer/')}>← {t('Projects','Проєкти')}</a>
   const toolbar=<DeveloperTabs label={t('Developer Console','Кабінет розробника')} variant="projects"
     active={analyticsPage?'analytics':'projects'} tabs={[
-      {id:'projects',label:t('Projects','Проєкти'),href:'/developer/'},
-      {id:'analytics',label:t('Analytics','Аналітика'),href:'/developer/analytics/'}
+      {id:'projects',label:t('Projects','Проєкти'),href:pageURL('/developer/')},
+      {id:'analytics',label:t('Analytics','Аналітика'),href:pageURL('/developer/analytics/')}
     ]}/>
   if(analyticsPage)return <AnalyticsOverview navigation={toolbar}/>
   if(game){
@@ -394,7 +395,7 @@ export function DeveloperProjects({game,analytics,nick}:{game:string;nick:string
     ]
     return <>
       <header className="dev-project-heading dev-release-header">
-        <a className="dev-back" href="/developer/">← {t('All projects','Усі проєкти')}</a>
+        <a className="dev-back" href={pageURL('/developer/')}>← {t('All projects','Усі проєкти')}</a>
         <DeveloperWorkspaceLabel/>
         <div className="dev-release-top">
         <GameTitle className="dev-project-identity" textClassName="dev-project-name" heading="h1"
@@ -655,7 +656,7 @@ export function TestBuild({game,digest,builds,development=false}:{game:string;di
     <p>{t('Run once on your own console. Only run trusted native code. A test can access device memory.','Одноразовий запуск на власній консолі. Запускайте лише довірений нативний код, він має доступ до пам’яті пристрою.')}</p>
     {devices?.map(d=>
       <button key={d.number} disabled={busy} onClick={()=>send(d.number)}>{t('Send to','Надіслати на')} {consoleLabel(d)} · {d.online?t('Online','У мережі'):t('Offline','Офлайн')}</button>)}
-    {devices?.length===0&&<a href="/id/">{t('Link a console you own','Прив’язати власну консоль')}</a>}
+    {devices?.length===0&&<a href={pageURL('/id/')}>{t('Link a console you own','Прив’язати власну консоль')}</a>}
     {development&&!!policy&&<button disabled={busy} onClick={()=>send()}>{t('Register version in Development','Зареєструвати версію в Development')}</button>}
     <button className="dev-secondary" disabled={busy} onClick={load}>{t('Refresh','Оновити')}</button>
     <p role="status">{message||status&&[status.state,status.detail].join(' ')}</p>

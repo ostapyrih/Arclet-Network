@@ -38,7 +38,7 @@ func publicPages(mux *http.ServeMux, webRoot string) {
 	mux.Handle("GET /studio/download/{system}", &studioDownloads{api: studioReleasesAPI, client: &http.Client{}})
 	mux.HandleFunc("GET /store/{$}", func(w http.ResponseWriter, r *http.Request) {
 		if page := readPage(w, "index.html"); page != nil && r.Method != http.MethodHead {
-			const storeHead = `<title>Arclet Store</title><link rel="canonical" href="` + publicSite + `/store/">`
+			const storeHead = `<title>Arclet Store</title><link rel="canonical" href="https://store.arcletos.com/">`
 			w.Write(bytes.Replace(page, []byte("<title>Arclet ID</title>"), []byte(storeHead), 1))
 		}
 	})

@@ -1,3 +1,4 @@
+import {pageURL} from './site-hosts'
 import {useRef,useState} from 'react'
 import {AsyncState} from './async-state'
 import {Dropdown} from './dropdown'
@@ -88,7 +89,7 @@ export function TestGroup({game,group,members,builds:targets,now,refresh}:{game:
   dialog?.kind==='member'?t(`@${dialog.nick} will no longer be able to download group builds.`,`@${dialog.nick} більше не зможе завантажувати збірки групи.`):
   dialog?.kind==='revoke'?t('Nobody can join using this link after you revoke it.','Після відкликання за цим посиланням уже не можна буде приєднатися.'):
   t('Share this reusable link privately. It stays valid until revoked. Only people who accept it join the group.','Поділіться цим багаторазовим посиланням приватно. Воно діє до відкликання, а до групи приєднаються лише ті, хто прийме запрошення.')
- const url=dialog?.kind==='link'?location.origin+invitePath+'#'+dialog.token:''
+ const url=dialog?.kind==='link'?new URL(pageURL(invitePath),location.href)+'#'+dialog.token:''
  const actionClass='release-action'
  return <section className="dev-panel test-group" aria-labelledby="test-group-title">
   <header>

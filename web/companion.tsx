@@ -1,3 +1,4 @@
+import {pageURL} from './site-hosts'
 import {consoleApi as api} from './console-api'
 import {storeFragmentID,storeInstallSignInPath} from './site-route'
 import {systemVersionLabel} from './build-compatibility'
@@ -206,13 +207,13 @@ export function Companion({nick,shop,link}:CompanionProps){
   else if(available.length===1)chooseConsole(g,available[0])
  }
  function install(g:Game){
-  if(!nick)return <a className="cta" href={storeInstallSignInPath(g.id)}>{t('Sign in to install','Увійти, щоб встановити')}</a>
-  if(devices?.length===0)return <a className="cta" href="/id/">{t('Link a console','Прив’язати консоль')}</a>
+  if(!nick)return <a className="cta" href={pageURL(storeInstallSignInPath(g.id))}>{t('Sign in to install','Увійти, щоб встановити')}</a>
+  if(devices?.length===0)return <a className="cta" href={pageURL('/id/')}>{t('Link a console','Прив’язати консоль')}</a>
   const choices=devices?.filter(device=>installOperation(device,g))
   const available=choices?.filter(device=>!hasJob(device,g.id))
   const operation=!available||available.some(device=>installOperation(device,g)==='install')?'install':'update'
   return <>
-   {choices?.length===0?<a href="/id/">{t('Installed','Встановлено')} ✓</a>:
+   {choices?.length===0?<a href={pageURL('/id/')}>{t('Installed','Встановлено')} ✓</a>:
     <button disabled={busy||!placementEnabled||available?.length===0} onClick={e=>void startInstall(g,e.currentTarget)}>
      {available?.length===0?labels.queued:(devices?.length===1&&!devices[0].owner?t('Request · ','Запит · '):'')+labels[operation]}
     </button>}

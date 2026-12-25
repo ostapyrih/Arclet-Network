@@ -40,13 +40,17 @@ func TestPublicStoreRoutes(t *testing.T) {
 		{"/?lang=unknown", "/", "Arclet", "en"},
 		{"/studio/", "/studio/", "Arclet Studio", "en"},
 		{"/studio/?lang=uk", "/studio/?lang=uk", "Arclet Studio", "uk"},
-		{"/store/", "/store/", "Arclet Store", ""},
-		{"/store/?source=docs", "/store/", "Arclet Store", ""},
+		{"/store/", "store", "Arclet Store", ""},
+		{"/store/?source=docs", "store", "Arclet Store", ""},
 	} {
+		canonical := publicSite + test.canonical
+		if test.canonical == "store" {
+			canonical = "https://store.arcletos.com/"
+		}
 		rec := httptest.NewRecorder()
 		mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, test.path, nil))
 		if body := rec.Body.String(); rec.Code != 200 ||
-			!strings.Contains(body, `<link rel="canonical" href="`+publicSite+test.canonical+`">`) ||
+			!strings.Contains(body, `<link rel="canonical" href="`+canonical+`">`) ||
 			!strings.Contains(body, "<title>"+test.title+"</title>") ||
 			strings.Contains(body, "noindex") || rec.Header().Get("X-Robots-Tag") != "" ||
 			rec.Header().Get("Content-Language") != test.language {

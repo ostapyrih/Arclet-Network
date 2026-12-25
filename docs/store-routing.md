@@ -1,7 +1,28 @@
 # Public Store routes
 
-The Store's canonical entry is `https://arcletos.com/store/` and
-the canonical product share link is `/store/#game-id`. `/store` returns a
+## Hosts of the website
+
+| Host | Pages |
+|---|---|
+| `arcletos.com` | home, Studio, the API and downloads |
+| `store.arcletos.com` | Store |
+| `developer.arcletos.com` | Developer Console |
+| `admin.arcletos.com` | admin site |
+| `id.arcletos.com` | sign-in, consoles, profile, community, account settings |
+
+Code names a page by its long path, `/developer/games/x/`; its address drops the
+section, `developer.arcletos.com/games/x/`. `server/site_hosts.go` and
+`web/site-hosts.ts` hold the same table. A long path on `arcletos.com`, or a page
+on another section's host, is sent to its address with its query; browsers keep
+the fragment. On `arclet.ostapyrih.com` and local servers one host serves every
+long path. Every page calls the API on `arcletos.com`, so one sign-in covers all
+hosts; the language is a cookie of the whole site.
+
+## Store
+
+The Store's canonical entry is `https://store.arcletos.com/` and the canonical
+product share link is `https://store.arcletos.com/#game-id`. On a host without
+sections these are `/store/` and `/store/#game-id`; there `/store` returns a
 308 with its query intact; a browser retains the fragment. The homepage is independently indexable in English at `/` and in Ukrainian at
 `/?lang=uk`. It links to the Store without requiring JavaScript. Locale is
 compatible with the Store and ID app’s saved language.

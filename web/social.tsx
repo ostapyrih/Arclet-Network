@@ -1,3 +1,4 @@
+import {pageURL} from './site-hosts'
 import {apiFetch} from './api'
 import {avatarPalette,PixelAvatar} from './pixel-avatar'
 import {ByteLimit,utf8Bytes} from './utf8-limit'
@@ -184,7 +185,7 @@ export function Social({me}:{me:string}){
   try{
    const p=(await api('profile',nick)).items[0]
    if(lookup.current!==n)return
-   if(p.state==='self'){location.assign('/profile/');return}
+   if(p.state==='self'){location.assign(pageURL('/profile/'));return}
    select(p.nick)
   }catch(e){if(lookup.current===n)warn(errText(e))}
  }

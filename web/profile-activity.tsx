@@ -1,3 +1,4 @@
+import {pageURL} from './site-hosts'
 import {apiFetch} from './api'
 import {PlayerAchievementPresentation,useAchievementPresentation} from './player-achievement-presentation'
 import {storeGamePath} from './site-route'
@@ -72,7 +73,7 @@ function GameEntry({game,published}:{game:Game;published?:CatalogGame}){
   <div className="activity-game-summary">
    <CoverArt key={published?.cover} title={title} published={published}/>
    <div className="activity-game-name">
-    <h3>{published?<a href={storeGamePath(game.game)}>{title}</a>:title}</h3>
+    <h3>{published?<a href={pageURL(storeGamePath(game.game))}>{title}</a>:title}</h3>
     <small><LastPlayed value={game.last_played}/></small>
    </div>
    <div className="activity-game-total" data-missing={minutes===undefined}>
