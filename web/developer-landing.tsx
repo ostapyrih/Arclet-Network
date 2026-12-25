@@ -1,6 +1,6 @@
 import {AsyncState} from './async-state'
 import {useState,type ReactNode} from 'react'
-import {DeveloperWorkspaceLabel} from './developer-docs'
+import {DeveloperWorkspaceLabel,studioURL} from './developer-docs'
 import {GameTitle} from './game-title'
 import {ReleaseChip} from './developer-releases'
 import {language,t} from './language'
@@ -34,6 +34,7 @@ export function ProjectsLanding({projects,loaded,error,notice,navigation}:{
     {!loaded&&!error&&<AsyncState kind="loading">{t('Loading projects…','Завантаження проєктів…')}</AsyncState>}
     {loaded&&!projects.length&&<AsyncState kind="empty" as="div" className="dev-empty"><h2>{t('No projects yet','Проєктів ще немає')}</h2>
       <p>{t('Create a project, upload a private build, and submit it for review when it is ready.','Створіть проєкт, завантажте приватну збірку й подайте її на перевірку, коли вона буде готова.')}</p>
+      <a className="release-action" href={studioURL}>{t('Make a game in Arclet Studio','Зробити гру в Arclet Studio')}</a>
     </AsyncState>}
     {!!projects.length&&<div className="release-card projects-list">
       <div className="projects-filters">

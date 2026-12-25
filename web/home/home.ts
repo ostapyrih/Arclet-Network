@@ -1,27 +1,6 @@
 import {legacyStoreCandidate,storeGamePath} from '../site-route'
 import {readStoreCatalog,readStoreGame} from '../store-catalog-read'
-import {languageStorageKey} from '../language-storage'
-
-const preference = new URLSearchParams(location.search).get('lang')
-let localeRedirect = false
-// Static HTML still works if browser storage is unavailable or JS is disabled.
-try {
- if (preference === 'en' || preference === 'uk') localStorage.setItem(languageStorageKey, preference)
- else if (localStorage.getItem(languageStorageKey) === 'uk') {
-  const local = new URL(location.href)
-  local.searchParams.set('lang', 'uk')
-  location.replace(local)
-  localeRedirect = true
- }
-} catch {}
-
-const languageLink = document.querySelector<HTMLAnchorElement>('#lang')!
-function updateLanguageLink() {
- const local = new URL(location.href)
- local.searchParams.set('lang', document.documentElement.lang === 'uk' ? 'en' : 'uk')
- languageLink.href = local.pathname + local.search + local.hash
-}
-updateLanguageLink()
+import {localeRedirect,updateLanguageLink} from './locale'
 
 const notice = document.querySelector<HTMLElement>('#legacy-link')!
 const retry = document.querySelector<HTMLButtonElement>('#retry-legacy')!

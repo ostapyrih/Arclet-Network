@@ -1,6 +1,6 @@
 import {useEffect,useRef,useState} from 'react'
 import type {FormEvent} from 'react'
-import {developerDocsURL} from './developer-docs'
+import {developerDocsURL,studioURL} from './developer-docs'
 import {t} from './language'
 import {utf8Bytes} from './utf8-limit'
 import './developer-new-project.css'
@@ -109,6 +109,7 @@ export function NewProject({create,onCreated}:Props){
       <div className="developer-workspace-links">
         <span className="release-workspace">{t('Developer Console','Кабінет розробника')}</span>
         <a className="developer-docs-link" href={developerDocsURL}>{t('Docs','Документація')}<Glyph type="docs"/></a>
+        <a className="developer-docs-link" href={studioURL}>Arclet Studio</a>
       </div>
       <h1 id="new-project-title">{t('New project','Новий проєкт')}</h1>
       <p>{t('Give your game a title and an ID. Add a build and Store listing later.','Дайте грі назву та ID. Збірку й лістинг додасте пізніше.')}</p>

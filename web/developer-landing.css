@@ -77,3 +77,4 @@ main:has(.projects-landing){width:min(1196px,100%)}
  .developer .projects-name a.projects-title-link{font-size:12px}
  .projects-table .projects-version{padding-left:29px}
 }
+.projects-landing .dev-empty .release-action{margin-top:14px}

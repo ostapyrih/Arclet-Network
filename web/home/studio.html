@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="{{locale}}"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{studioTitle}}</title>
+<meta name="description" content="{{studioDescription}}">
+<link rel="canonical" href="https://arclet.ostapyrih.com/studio/{{canonicalSuffix}}">
+<link rel="alternate" hreflang="en" href="https://arclet.ostapyrih.com/studio/">
+<link rel="alternate" hreflang="uk" href="https://arclet.ostapyrih.com/studio/?lang=uk">
+<link rel="alternate" hreflang="x-default" href="https://arclet.ostapyrih.com/studio/">
+<link rel="icon" type="image/svg+xml" href="/id/favicon.svg">
+<link rel="stylesheet" href="/id/home/home.css">
+</head>
+<body>
+<svg width="0" height="0" class="sprite" aria-hidden="true">
+ <symbol id="pixel" viewBox="0 0 10 8"><path fill-rule="evenodd" d="M3 0h4v1h1v2h1v2h1v3H7V6H3v2H0V5h1V3h1V1h1zM4 3v2h2V3z"/></symbol>
+ <symbol id="right" viewBox="0 0 18 18"><path d="M3 9h11m-5-5 5 5-5 5"/></symbol>
+ <symbol id="down" viewBox="0 0 18 18"><path d="M9 2v10m-4-4 4 4 4-4M3 13v3h12v-3"/></symbol>
+</svg>
+<a class="skip" href="#content">{{skip}}</a>
+<header><div class="wrap nav">
+ <a class="brand" href="{{homeURL}}" aria-label="Arclet"><svg aria-hidden="true"><use href="#pixel"/></svg>rclet</a>
+ <nav class="navlinks" aria-label="{{mainNav}}"><a href="{{homeURL}}">{{home}}</a><a href="/store/">{{store}}</a><a href="{{homeURL}}#boards">{{hardware}}</a><a aria-current="page" href="{{studioURL}}">Studio</a><a href="https://ostapyrih.github.io/Arclet-Docs/{{docsLocale}}">{{docs}}</a></nav>
+ <div class="navtools"><a class="github" href="https://github.com/ostapyrih/Arclet">GitHub&nbsp; ↗</a><a class="lang" id="lang" href="?lang={{nextLocale}}" lang="{{nextLocale}}" hreflang="{{nextLocale}}" aria-label="{{localeSwitch}}">{{localeButton}}</a></div>
+</div></header>
+<main id="content" tabindex="-1">
+<section class="hero studio-hero" aria-labelledby="headline"><div class="wrap">
+ <div>
+  <div class="kicker"><i class="sq"></i><span>Arclet Studio</span></div>
+  <h1 id="headline"><span>{{hero1}}</span> <strong>{{hero2}}</strong></h1>
+  <p class="intro">{{intro}}</p>
+  <div class="actions">
+    <a class="btn primary" href="/studio/download/windows"><svg aria-hidden="true"><use href="#down"/></svg><span>{{windows}}</span></a>
+    <a class="btn" href="/studio/download/linux"><svg aria-hidden="true"><use href="#down"/></svg><span>{{linux}}</span></a>
+   </div>
+  <ul class="chips"><li>Windows 10 / 11</li><li>Ubuntu 22.04+ / Debian 12+</li><li>{{mac}}</li></ul>
+ </div>
+ <figure class="window"><img src="/id/home/assets/studio-scene-{{locale}}.webp" width="1280" height="772" alt="{{sceneAlt}}" fetchpriority="high"></figure>
+</div></section>
+
+<div class="wrap body-content">
+ <section class="feature">
+  <div><p class="kicker">01 / <span>{{playLabel}}</span></p><h2>{{playHeading}}</h2><p class="blurb">{{playText}}</p></div>
+  <figure class="window"><img src="/id/home/assets/studio-play-{{locale}}.webp" width="1280" height="772" alt="{{playAlt}}" loading="lazy" decoding="async"></figure>
+ </section>
+ <section class="feature flip">
+  <div><p class="kicker">02 / <span>{{spaceLabel}}</span></p><h2>{{spaceHeading}}</h2><p class="blurb">{{spaceText}}</p></div>
+  <figure class="window"><img src="/id/home/assets/studio-3d-{{locale}}.webp" width="1280" height="772" alt="{{spaceAlt}}" loading="lazy" decoding="async"></figure>
+ </section>
+ <section aria-labelledby="more">
+  <h2 class="section-title" id="more">{{moreHeading}}</h2>
+  <ul class="features">
+  <li class="card"><h3>{{deviceTitle}}</h3><p>{{deviceText}}</p></li>
+  <li class="card"><h3>{{codeTitle}}</h3><p>{{codeText}}</p></li>
+  <li class="card"><h3>{{gitTitle}}</h3><p>{{gitText}}</p></li>
+  <li class="card"><h3>{{agentsTitle}}</h3><p>{{agentsText}}</p></li>
+  <li class="card"><h3>{{onlineTitle}}</h3><p>{{onlineText}}</p></li>
+  <li class="card"><h3>{{publishTitle}}</h3><p>{{publishText}}</p></li>
+  </ul>
+ </section>
+ <section class="card dev start">
+  <div><p class="kicker">{{startLabel}}</p><h2>{{startHeading}}</h2>
+   <div class="actions">
+    <a class="btn primary" href="/studio/download/windows"><svg aria-hidden="true"><use href="#down"/></svg><span>{{windows}}</span></a>
+    <a class="btn" href="/studio/download/linux"><svg aria-hidden="true"><use href="#down"/></svg><span>{{linux}}</span></a>
+   </div>
+   <p class="note">{{smartscreen}} <a href="https://ostapyrih.github.io/Arclet-Docs/{{docsLocale}}studio/">{{guide}}</a></p></div>
+  <ol class="steps"><li>{{step1}}</li><li>{{step2}}</li><li>{{step3}}</li></ol>
+ </section>
+</div></main>
+<footer class="footer"><div class="wrap">
+ <a class="brand" href="{{homeURL}}" aria-label="Arclet"><svg aria-hidden="true"><use href="#pixel"/></svg>rclet</a>
+ <nav aria-label="{{footerNav}}"><a href="/id/">{{consoles}}</a><a href="/social/">{{community}}</a><a href="https://ostapyrih.github.io/Arclet-Docs/{{docsLocale}}">{{docs}}</a><a href="https://github.com/ostapyrih/Arclet">GitHub</a><a href="https://github.com/sponsors/ostapyrih">{{support}}</a></nav>
+</div></footer>
+<script src="/id/home/locale.js" defer></script>
+</body></html>

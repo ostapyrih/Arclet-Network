@@ -24,6 +24,10 @@ func TestPublicStoreRoutes(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(dir, "home", locale+".html"), []byte(doc), 0600); err != nil {
 			t.Fatal(err)
 		}
+		doc = strings.ReplaceAll(strings.Replace(doc, publicSite+"/", publicSite+"/studio/", 1), "<title>Arclet<", "<title>Arclet Studio<")
+		if err := os.WriteFile(filepath.Join(dir, "home", "studio-"+locale+".html"), []byte(doc), 0600); err != nil {
+			t.Fatal(err)
+		}
 	}
 	mux := http.NewServeMux()
 	publicPages(mux, dir)
@@ -34,6 +38,8 @@ func TestPublicStoreRoutes(t *testing.T) {
 		{"/?game=microcity", "/", "Arclet", "en"},
 		{"/?lang=uk", "/?lang=uk", "Arclet", "uk"},
 		{"/?lang=unknown", "/", "Arclet", "en"},
+		{"/studio/", "/studio/", "Arclet Studio", "en"},
+		{"/studio/?lang=uk", "/studio/?lang=uk", "Arclet Studio", "uk"},
 		{"/store/", "/store/", "Arclet Store", ""},
 		{"/store/?source=docs", "/store/", "Arclet Store", ""},
 	} {
@@ -60,6 +66,9 @@ func TestPublicStoreRoutes(t *testing.T) {
 	}{
 		{http.MethodHead, "/store/", 200},
 		{http.MethodHead, "/?lang=uk", 200},
+		{http.MethodHead, "/studio/", 200},
+		{http.MethodGet, "/studio", 308},
+		{http.MethodGet, "/studio/unrelated", 404},
 		{http.MethodGet, "/store/unrelated", 404},
 		{http.MethodPost, "/store/", 405},
 	} {
