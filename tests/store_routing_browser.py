@@ -66,7 +66,7 @@ with sync_playwright() as pw:
         for width in (320,390,1440):
             page.set_viewport_size(dict(width=width,height=920))
             assert page.evaluate('document.documentElement.scrollWidth <= document.documentElement.clientWidth')
-            assert page.locator('header .navlinks a').count()==4
+            assert page.locator('header .navlinks a').count()==5
         if locale=='en':
             page.locator('#lang').click()
             expect(page.locator('html')).to_have_attribute('lang','uk')
