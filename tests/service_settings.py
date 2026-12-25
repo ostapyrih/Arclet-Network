@@ -77,7 +77,7 @@ def exercise(directory):
             expect(page.locator(f'a[href="#{tab}"]')).to_have_attribute('aria-current','page')
             if tab=='runtime':
                 expect(page.locator('.svc-runtime-docs')).to_have_attribute('href',
-                    'https://ostapyrih.github.io/Arclet-Docs/uk/matchmaking/#runtime-інстанси')
+                    'https://docs.arcletos.com/uk/matchmaking/#runtime-інстанси')
                 expect(page.locator('.svc-draft, .svc-sdk-toggle')).to_have_count(0)
             if tab=='matches':
                 expect(page.locator('.svc-sdk-toggle, [name=max_players]')).to_have_count(0)

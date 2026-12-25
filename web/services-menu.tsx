@@ -10,7 +10,7 @@ const docs:Record<ServicePage,readonly [string,string]>={
   'cloud-data':['cloud-database/','uk/cloud-database/'],
   'cloud-storage':['cloud-files/','uk/cloud-files/'],
 }
-const docsBase='https://ostapyrih.github.io/Arclet-Docs/'
+const docsBase='https://docs.arcletos.com/'
 
 export function ServicesMenu({page,owner,awardsPending}:{page:ServicePage;owner:boolean;awardsPending:boolean}){
   const items:[ServicePage,string][]=[

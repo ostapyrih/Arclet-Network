@@ -1,7 +1,7 @@
 import {pageURL} from './site-hosts'
 import {t} from './language'
 
-export const developerDocsURL=t('https://ostapyrih.github.io/Arclet-Docs/','https://ostapyrih.github.io/Arclet-Docs/uk/')
+export const developerDocsURL=t('https://docs.arcletos.com/','https://docs.arcletos.com/uk/')
 
 export const studioURL=pageURL(t('/studio/','/studio/?lang=uk'))
 export const cliDocsURL=developerDocsURL+'cli/'

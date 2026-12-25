@@ -18,7 +18,7 @@ import (
 const devTLSAddr = ":8443"
 
 // Separate lab hosts cannot use the known Production Arclet Network origin.
-const arcletProductionOrigin = "https://arclet.ostapyrih.com"
+const arcletProductionOrigin = "https://arcletos.com"
 
 func developmentTLSHandler(ctx context.Context, db *sql.DB, origin string, signer ed25519.PrivateKey, kid string, nbf, end time.Time, meter func(string, consumption)) (http.Handler, error) {
 	if os.Getenv("ARCLET_ENV") != "development" || os.Getenv("ARCLET_ENABLE_SCOPED_DEVELOPMENT_SERVICES") != "1" ||

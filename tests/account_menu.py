@@ -154,7 +154,7 @@ with sync_playwright() as pw:
         page.evaluate("locale=>localStorage.setItem('arclet-language',locale)",locale)
         for width in (320,1120):
             page.set_viewport_size(dict(width=width,height=820))
-            docs_home='https://ostapyrih.github.io/Arclet-Docs/'+suffix
+            docs_home='https://docs.arcletos.com/'+suffix
             for signed_in in (False,True):
                 mode['signed_in']=signed_in
                 for path in ('/store/','/store/#demo','/id/','/profile/','/social/','/id/account/',
@@ -185,7 +185,7 @@ with sync_playwright() as pw:
                 docs = page.locator(container).get_by_role('link', name='Docs' if locale=='en' else 'Документація', exact=True)
                 expect(docs).to_have_count(1)
                 expect(page.locator(container).locator('a.developer-docs-link')).to_be_visible()
-                expect(docs).to_have_attribute('href', 'https://ostapyrih.github.io/Arclet-Docs/'+suffix)
+                expect(docs).to_have_attribute('href', 'https://docs.arcletos.com/'+suffix)
                 assert docs.bounding_box()['height'] >= 44
                 assert page.evaluate('document.documentElement.scrollWidth <= document.documentElement.clientWidth')
     browser.close()

@@ -82,8 +82,8 @@ with sync_playwright() as pw:
     expect(p.get_by_role('heading',name='CLI sign-in')).to_be_visible()
     expect(p.get_by_role('textbox',name='Code from your terminal')).to_have_value('')
     for locale, cli, upload, copy, settings, docs in [
-        ('en','Upload via CLI','↑ Upload build','Copy commands','Account settings','https://ostapyrih.github.io/Arclet-Docs/cli-ship/'),
-        ('uk','Завантажити через CLI','↑ Завантажити збірку','Копіювати команди','Налаштування акаунта','https://ostapyrih.github.io/Arclet-Docs/uk/cli-ship/')]:
+        ('en','Upload via CLI','↑ Upload build','Copy commands','Account settings','https://docs.arcletos.com/cli-ship/'),
+        ('uk','Завантажити через CLI','↑ Завантажити збірку','Копіювати команди','Налаштування акаунта','https://docs.arcletos.com/uk/cli-ship/')]:
         p.evaluate("lang=>localStorage.setItem('arclet-language',lang)",locale)
         for width in (320,390,1280):
             p.set_viewport_size(dict(width=width,height=920))

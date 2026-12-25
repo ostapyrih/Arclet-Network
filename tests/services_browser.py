@@ -278,7 +278,7 @@ with sync_playwright() as pw:
     expect(svc.locator('.svc-sdk-toggle, [name=max_players]')).to_have_count(0)
     tab('runtime')
     expect(svc.get_by_role('link',name='Docs',exact=True)).to_have_attribute('href',
-        'https://ostapyrih.github.io/Arclet-Docs/matchmaking/#runtime-instances')
+        'https://docs.arcletos.com/matchmaking/#runtime-instances')
     expect(svc.locator('.svc-sdk-toggle, .svc-draft, #service-sdk-settings')).to_have_count(0)
     tab('matches')
 
@@ -504,7 +504,7 @@ with sync_playwright() as pw:
                 expect(menu.locator('[aria-current=page]')).to_have_attribute('href','#'+key)
                 assert menu.evaluate("(el)=>[getComputedStyle(el).flexDirection,getComputedStyle(el).borderRightWidth]")==menu_style
                 expect(svc.get_by_role('link',name='Docs' if locale=='en' else 'Документація',exact=True)).to_have_attribute(
-                    'href','https://ostapyrih.github.io/Arclet-Docs/'+urls[locale=='uk'])
+                    'href','https://docs.arcletos.com/'+urls[locale=='uk'])
                 if key=='runtime':
                     expect(svc.locator('.svc-sdk-toggle, .svc-draft, #service-sdk-settings')).to_have_count(0)
                     for panel in (('Servers','Templates','Diagnostics') if locale=='en' else ('Сервери','Шаблони','Діагностика')):
