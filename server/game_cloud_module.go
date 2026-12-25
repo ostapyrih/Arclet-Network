@@ -104,7 +104,7 @@ func (cfg gameCloudConfig) invokeCloudModule(ctx context.Context, verify func(co
 	if e != nil || current != launch {
 		return nil, clouddata.ErrDenied
 	}
-	actor, e := clouddata.NewModuleData(current.Environment, current.Game, current.BuildSHA512, current.AccountID, cfg.filesInspect)
+	actor, e := clouddata.NewModuleData(current.Environment, current.Game, current.BuildSHA512, current.AccountID, cfg.filesInspect, cfg.blobs)
 	if e != nil {
 		return nil, e
 	}

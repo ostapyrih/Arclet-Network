@@ -1,3 +1,4 @@
+import {apiFetch} from './api'
 import {Dropdown} from './dropdown'
 import {serviceRealms,isServiceRealm,realmLabel,useServiceSignal,type ServiceRealm} from './service-environment'
 import {ServicesMenu,ServiceDocs,type ServicePage} from './services-menu'
@@ -56,7 +57,7 @@ function RuntimeProbe({game,build}:{game:string;build:Release}){
     lock(true)
     setMessage('')
     try{
-      const response=await fetch('/api/v1/id/developer',{method:'POST',headers:{'Content-Type':'application/json'},
+      const response=await apiFetch('/api/v1/id/developer',{method:'POST',headers:{'Content-Type':'application/json'},
         body:JSON.stringify({action:'probeRuntime',game,version:build.version,code:build.development_build_sha512}),signal})
       if(response.status===401||response.status===409){
         setMessage(t('This build is no longer available for a Development check. Refresh and verify registration.',
@@ -117,7 +118,7 @@ function useUsage(game:string,period:string,realm:ServiceRealm){
       if(disposed||running)return
       running=true;load(true)
       try{
-        const r=await fetch('/api/v1/id/usage',{method:'POST',headers:{'Content-Type':'application/json'},
+        const r=await apiFetch('/api/v1/id/usage',{method:'POST',headers:{'Content-Type':'application/json'},
           body:JSON.stringify({game,code:period,environment:realm}),signal:ac.signal})
         if([401,403,404].includes(r.status)&&!disposed)set(undefined)
         if(!r.ok)throw Error()

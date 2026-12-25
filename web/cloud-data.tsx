@@ -1,3 +1,4 @@
+import {apiFetch} from './api'
 import type {ServiceRealm as Realm} from './service-environment'
 import {useEffect,useRef,useState} from 'react'
 import {t} from './language'
@@ -68,8 +69,8 @@ function PrimaryRealm({game,realm,kind}:{game:string;realm:Realm;kind:Kind}){
     try{
       const {rawRules,...ruleMeta}=rules??{}
       const payload=JSON.stringify({environment:realm,...(kind==='files'?{kind}:{}),action,...(action==='create'?{name}:{}),...ruleMeta})
-      const res=await fetch('/api/v1/developer/cloud-data/'+encodeURIComponent(game),{
-        method:'POST',credentials:'same-origin',redirect:'error',headers:{'Content-Type':'application/json'},
+      const res=await apiFetch('/api/v1/developer/cloud-data/'+encodeURIComponent(game),{
+        method:'POST',redirect:'error',headers:{'Content-Type':'application/json'},
         signal:controller.signal,body:rawRules===undefined?payload:payload.slice(0,-1)+',"rules":'+rawRules+'}' })
       if(controller.signal.aborted)return
       if(res.status===403||res.status===404){

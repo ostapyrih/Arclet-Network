@@ -1,3 +1,4 @@
+import {apiFetch} from './api'
 import {useServiceSignal,isBuildDigest,type ServiceRealm} from './service-environment'
 import {Dropdown} from './dropdown'
 import {useEffect,useState} from 'react'
@@ -41,7 +42,7 @@ export function RuntimeInstances({game,realm,releases,view,selectView,revision}:
   const endpoint='/api/v1/developer/runtime/'+encodeURIComponent(game)
   const available=releases.filter(r=>isBuildDigest(r.build_sha512)&&r.kind==='sessions'&&r.registered&&r.wasm&&r.wasm_registered)
   const send=async (patch:object,signal?:AbortSignal)=>{
-    const r=await fetch(endpoint,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...patch,environment:realm}),signal})
+    const r=await apiFetch(endpoint,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...patch,environment:realm}),signal})
     if(!r.ok&&[401,403,404].includes(r.status)&&!signal?.aborted)set(undefined)
     if(!r.ok)throw Error(r.status===429?t('Instance limit reached.','Досягнуто ліміту інстансів.'):r.status===409?t('Check the build, or stop running instances before editing.','Перевір збірку або зупини активні інстанси перед змінами.'):t('Runtime request failed.','Запит до Runtime не пройшов.'))
     return await r.json()

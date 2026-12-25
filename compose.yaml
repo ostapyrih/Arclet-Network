@@ -39,6 +39,10 @@ services:
       ARCLET_ENV: ${ARCLET_ENV:-production}
       STORAGE_WARNING_BYTES: ${STORAGE_WARNING_BYTES:-0}
       MATCH_HOST: ${MATCH_HOST:-}
+      ARCLET_FILES_DIR: /data/files
+      ARCLET_STORE_DIR: /data/store
+      ARCLET_API_HOST: ${ARCLET_API_HOST:-}
+      ARCLET_WEB_ORIGINS: ${ARCLET_WEB_ORIGINS:-}
       DEVELOPER_BUILD_REPO: ${DEVELOPER_BUILD_REPO:-}
       DEVELOPER_BUILD_TOKEN: ${DEVELOPER_BUILD_TOKEN:-}
       DEVELOPER_STORE_TOKEN: ${DEVELOPER_STORE_TOKEN:-}
@@ -48,6 +52,10 @@ services:
     ports:
       - "${MATCH_BIND:-0.0.0.0}:${MATCH_PORT:-8788}:8788/udp"
       - "127.0.0.1:${API_PORT:-8787}:8080"
+    # Owned by 65532, the user of the image: see docs/server-data.md.
+    volumes:
+      - ${ARCLET_DATA_DIR:-./data}/files:/data/files
+      - ${ARCLET_DATA_DIR:-./data}/store:/data/store
     healthcheck:
       test: ["CMD", "/arclet", "check"]
       interval: 10s

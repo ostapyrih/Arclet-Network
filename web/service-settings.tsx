@@ -1,3 +1,5 @@
+import {apiFetch} from './api'
+import {networkArg} from './cli-network'
 import {useServiceSignal} from './service-environment'
 import type {Manifest} from './project-settings'
 import {useEffect,useState} from 'react'
@@ -28,7 +30,7 @@ export function useSettings(game:string,owner:boolean){
       if(reading||disposed)return
       reading=true
       try{
-        const r=await fetch('/api/v1/developer/services/'+game,{method:'POST',headers:{'Content-Type':'application/json'},body:'{}',signal:controller.signal})
+        const r=await apiFetch('/api/v1/developer/services/'+game,{method:'POST',headers:{'Content-Type':'application/json'},body:'{}',signal:controller.signal})
         if(!r.ok)throw Error()
         const data:Config=await r.json()
         if(!disposed)set(old=>!old||data.revision>=old.revision?data:old)
@@ -45,7 +47,7 @@ export function useSettings(game:string,owner:boolean){
     const signal=serviceSignal()
     lock(true)
     try{
-      const r=await fetch('/api/v1/developer/services/'+game,{method:'POST',headers:{'Content-Type':'application/json'},
+      const r=await apiFetch('/api/v1/developer/services/'+game,{method:'POST',headers:{'Content-Type':'application/json'},
         body:JSON.stringify({revision,services,manifest,listing}),signal})
       if(!r.ok){onFailure?.(r.status);throw Error()}
       const next:Config=await r.json()
@@ -58,7 +60,7 @@ export function useSettings(game:string,owner:boolean){
   }
   async function reload(){
     const signal=serviceSignal()
-    const response=await fetch('/api/v1/developer/services/'+game,{method:'POST',headers:{'Content-Type':'application/json'},body:'{}',signal})
+    const response=await apiFetch('/api/v1/developer/services/'+game,{method:'POST',headers:{'Content-Type':'application/json'},body:'{}',signal})
     if(!response.ok)throw Error(t('Refresh the draft.','Оновіть чернетку.'))
     const next:Config=await response.json()
     if(signal.aborted)throw new DOMException('Aborted','AbortError')
@@ -151,7 +153,6 @@ export function ServiceHeader({game,id,state,owner}:{game:string;id:DraftKey;sta
   const [,help,example]=guides[id]
   const dirty=changed.includes(id)
   const enabled=flags[id]
-  const network=location.origin==='https://arclet.ostapyrih.com'?'':' --network '+location.origin
   return <>
     <form className="match-options svc-draft" onSubmit={e=>{e.preventDefault();void state.save(id)}}>
       <div className="svc-switch"><h3>{t('SDK draft','Чернетка SDK')}</h3>
@@ -180,7 +181,7 @@ export function ServiceHeader({game,id,state,owner}:{game:string;id:DraftKey;sta
     </form>
     <details className="dev-help" key={id}><summary>{t('Connect via SDK','Як підключити через SDK')}</summary>
       <p>{t('Sync before building. This also syncs listing text and media in both directions.','Синхронізуйте перед збіркою. Тексти й медіа лістингу також синхронізуються в обидва боки.')}</p>
-      <code>{'./arclet login'+network+'\n./arclet services games/'+game+' --watch'+network}</code>
+      <code>{'./arclet login'+networkArg+'\n./arclet services games/'+game+' --watch'+networkArg}</code>
       <p>{t('game.json flag and C++ build constant','Прапорець game.json і константа C++')}</p>
       <code>{'"services": {"'+id+'": true}\n#include "arclet_services.h"\nARCLET_SERVICE_'+id.toUpperCase()}</code>
       <p>{help}</p><small>{t('Example only','Приклад')}</small><code>{example}</code>

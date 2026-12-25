@@ -1,3 +1,5 @@
+import {apiURL} from './api'
+
 export const storeBase='https://ostapyrih.github.io/Arclet-Store/'
 
 type IconPath={fill:string,d:string}
@@ -32,7 +34,8 @@ export function mediaURL(path?:string){
  if(!path)return undefined
  try{
   const url=new URL(path,storeBase)
-  if(url.href.startsWith(storeBase))return url.href
+  // The server's own copy of the Store has the same paths.
+  if(url.href.startsWith(storeBase))return apiURL('/store/files/'+url.href.slice(storeBase.length))
  }catch{
   // Ignore malformed catalog paths.
  }

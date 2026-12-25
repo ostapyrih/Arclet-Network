@@ -26,7 +26,24 @@ var (
 	catalogGameID    = regexp.MustCompile("^[a-z0-9][a-z0-9_-]{0,26}$")
 )
 
+// storeFetch reads this server's copy of the Store, or GitHub without one.
 func storeFetch(ctx context.Context, client *http.Client, path string, limit int) ([]byte, error) {
+	if data, ok, err := storeMirror.read(path, limit); ok {
+		return data, err
+	}
+	return storeDownload(ctx, client, path, limit)
+}
+
+func storeDownload(ctx context.Context, client *http.Client, path string, limit int) ([]byte, error) {
+	body, err := storeOpen(ctx, client, path)
+	if err != nil {
+		return nil, err
+	}
+	defer body.Close()
+	return io.ReadAll(io.LimitReader(body, int64(limit)+1))
+}
+
+func storeOpen(ctx context.Context, client *http.Client, path string) (io.ReadCloser, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, storeSite+path, nil)
 	if err != nil {
 		return nil, err
@@ -35,14 +52,14 @@ func storeFetch(ctx context.Context, client *http.Client, path string, limit int
 	if err != nil {
 		return nil, err
 	}
-	defer response.Body.Close()
+	if response.StatusCode == http.StatusOK {
+		return response.Body, nil
+	}
+	response.Body.Close()
 	if response.StatusCode == http.StatusNotFound {
 		return nil, fmt.Errorf("%s: %w", path, errStoreNotFound)
 	}
-	if response.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("%s: Store HTTP %d", path, response.StatusCode)
-	}
-	return io.ReadAll(io.LimitReader(response.Body, int64(limit)+1))
+	return nil, fmt.Errorf("%s: Store HTTP %d", path, response.StatusCode)
 }
 
 type catalogSummary struct {

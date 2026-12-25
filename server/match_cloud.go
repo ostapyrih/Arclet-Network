@@ -68,7 +68,7 @@ func (h *hub) matchData(ctx context.Context, r *match) (*gameCloudConfig, *cloud
 			return nil, nil, clouddata.ErrDenied
 		}
 	}
-	d, e := clouddata.NewModuleData(k.Environment, k.Game, k.SHA512, 0, cfg.filesInspect)
+	d, e := clouddata.NewModuleData(k.Environment, k.Game, k.SHA512, 0, cfg.filesInspect, cfg.blobs)
 	return cfg, d, e
 }
 

@@ -1,3 +1,4 @@
+import {apiFetch} from './api'
 import {useEffect,useRef,useState} from 'react'
 import {ModalFrame} from './modal-frame'
 import {t} from './language'
@@ -45,8 +46,8 @@ export function FileObjects({game,realm,collection,schema,refresh}:{game:string;
  const abort=useRef(new AbortController())
  const locked=useRef(false)
  async function api(cmd:FileCmd,signal=abort.current.signal){
-  const res=await fetch('/api/v1/developer/cloud-data/'+encodeURIComponent(game),{
-   method:'POST',credentials:'same-origin',redirect:'error',signal,
+  const res=await apiFetch('/api/v1/developer/cloud-data/'+encodeURIComponent(game),{
+   method:'POST',redirect:'error',signal,
    headers:{'Content-Type':'application/json','Arclet-Console-Files':'1'},
    body:JSON.stringify({environment:realm,collection,...cmd})
   })

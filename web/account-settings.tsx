@@ -1,3 +1,4 @@
+import {apiFetch} from './api'
 import {useEffect,useRef,useState,type FormEvent,type MouseEvent,type ReactNode} from 'react'
 import {DeveloperCLI} from './developer-cli'
 import {openDeveloperPage} from './developer-navigation'
@@ -18,7 +19,7 @@ class SettingsError extends Error {
 }
 
 async function request<Op extends AccountOp>(op:Op, body:Record<string,string>, signal:AbortSignal):Promise<AccountResult[Op]>{
-  const res=await fetch('/api/v1/id/'+op,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),cache:'no-store',signal})
+  const res=await apiFetch('/api/v1/id/'+op,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),cache:'no-store',signal})
   if(res.status===401)throw new SettingsError('signed_out')
   if(res.status===429)throw new SettingsError('busy')
   if(!res.ok){

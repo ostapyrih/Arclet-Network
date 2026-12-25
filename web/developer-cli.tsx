@@ -1,3 +1,5 @@
+import {apiFetch} from './api'
+import {networkArg} from './cli-network'
 import {useEffect, useId, useState} from 'react'
 import {language,t} from './language'
 import type {FormEvent} from 'react'
@@ -8,7 +10,7 @@ type Login = {id:number; created_at:string; expires:string}
 
 class CLIExpired extends Error {}
 async function request(action:string, fields:Record<string,string|number>={}) {
-  const response=await fetch('/api/v1/id/developer',{
+  const response=await apiFetch('/api/v1/id/developer',{
     method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,...fields})
   })
   if(response.status===401&&action!=='cliApprove')throw new CLIExpired()
@@ -93,12 +95,11 @@ export function DeveloperCLI({nick,legacy,onSignedOut}:{nick:string;legacy:boole
     </div>
   </div>
 }
-export function BuildCLIUpload({game,networkArg,busy,onUpload}:{game:string;networkArg:string;busy:boolean;onUpload:()=>void}){
+export function BuildCLIUpload({game,busy,onUpload}:{game:string;busy:boolean;onUpload:()=>void}){
   const [open,setOpen]=useState(false)
   const [copy,setCopy]=useState<'ready'|'copied'|'failed'>('ready')
   const id=useId()
-  const network=networkArg?' --network '+JSON.stringify(location.origin):''
-  const command=`arclet login${network}\narclet upload .${network}`
+  const command=`arclet login${networkArg}\narclet upload .${networkArg}`
   return <>
     <div className="cli-build-actions">
       <button type="button" className="release-action primary" disabled={busy} onClick={onUpload}>{t('↑ Upload sources','↑ Завантажити сорси')}</button>

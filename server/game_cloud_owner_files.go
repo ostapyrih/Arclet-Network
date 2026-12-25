@@ -42,7 +42,7 @@ func (cfg gameCloudConfig) ownerObjectsHTTP(w http.ResponseWriter, r *http.Reque
 	game := r.PathValue("game")
 	if !cfg.transport(r) || !projectID.MatchString(game) || kind == clouddata.Files && cfg.filesInspect == nil ||
 		!gameCloudPayload(r, maxBody) || !validHeader ||
-		len(r.Header.Values("Authorization")) != 0 || gameCloudHeader(r, "Origin") != "https://"+cfg.host || !sameOriginAccountJSON(r) {
+		len(r.Header.Values("Authorization")) != 0 || !cfg.ownPage(r) || !sameOriginAccountJSON(r) {
 		gameCloudError(w, 403, "denied")
 		return
 	}
@@ -120,7 +120,7 @@ func (cfg gameCloudConfig) ownerObjectsHTTP(w http.ResponseWriter, r *http.Reque
 		}
 		return nil
 	}
-	store, e := clouddata.NewConsoleData(cfg.db, in.Environment, kind, scope, cfg.filesInspect, make(chan struct{}, 1), check)
+	store, e := clouddata.NewConsoleData(cfg.db, in.Environment, kind, scope, cfg.filesInspect, cfg.blobs, make(chan struct{}, 1), check)
 	if e != nil {
 		consoleFilesError(w, e)
 		return

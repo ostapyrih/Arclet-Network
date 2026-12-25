@@ -1,3 +1,4 @@
+import {apiFetch,apiURL} from './api'
 import {useEffect,useState,type FormEvent} from 'react'
 import {AsyncState} from './async-state'
 import {BuildDetailsFacts} from './build-inspection'
@@ -24,7 +25,7 @@ const when=new Intl.DateTimeFormat(language,{dateStyle:'medium',timeStyle:'short
 
 class NoAccess extends Error{}
 async function admin<T>(action:string,fields:Fields={},signal?:AbortSignal):Promise<{admin?:T;role?:Role;environment?:string}>{
-  const response=await fetch('/api/v1/id/admin',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,...fields}),signal})
+  const response=await apiFetch('/api/v1/id/admin',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,...fields}),signal})
   if(response.status===401||response.status===403)throw new NoAccess(t('You do not have access to this page.','У вас немає доступу до цієї сторінки.'))
   if(response.status===404)throw Error(t('There is no Arclet ID with this name.','Немає Arclet ID з таким іменем.'))
   if(response.status===422)throw Error(t('This build cannot be published: its SDK is too old or its achievements are not ready. Request changes.','Цю збірку не можна опублікувати: її SDK застарий або досягнення не готові. Запросіть зміни.'))
@@ -88,7 +89,7 @@ function Reviews(){
       <p>{item.project} · {item.nick}{item.listing_only?'':' · '+item.builds.map(b=>targetName(b.target)).join(', ')}{isStoreGenre(item.genre)&&` · ${genreLabel(item.genre)}`}</p>
       {item.listing_only
         ?<p><a href={storeGamePath(item.project)}>{t('Compare with the published listing','Порівняти з опублікованою сторінкою')}</a></p>
-        :<><PolicyLabel flags={item.builds[0].policy}/>{item.builds.map(b=><div key={b.sha512}><h4>{targetName(b.target)} · <a href={buildURL(item.project,b.sha512)}>{t('Download build','Завантажити збірку')}</a></h4>
+        :<><PolicyLabel flags={item.builds[0].policy}/>{item.builds.map(b=><div key={b.sha512}><h4>{targetName(b.target)} · <a href={apiURL(buildURL(item.project,b.sha512))}>{t('Download build','Завантажити збірку')}</a></h4>
           <BuildDetailsFacts compatibility={b.compatibility} inspection={b.package_inspection}/></div>)}
           <TestBuild game={item.project} digest={item.sha512} builds={item.builds}/></>}
       <p>{item.description_en||item.description}</p>
@@ -96,7 +97,7 @@ function Reviews(){
       {item.description_en&&item.description&&<p lang="uk">{item.description}</p>}
       <div className="developer-images">
         {Object.entries(assetSlots).map(([slot,label])=>item.assets[slot]&&
-          <img key={slot} src={assetURL(item.project,item.assets[slot])} alt={label}/>)}
+          <img key={slot} src={apiURL(assetURL(item.project,item.assets[slot]))} alt={label}/>)}
       </div>
       {!item.listing_only&&<>
         <p>{t('Test in Studio:','Тестування у Studio:')} <code>{`./arclet run ${item.project}.arc --test-build`}</code></p>

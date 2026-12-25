@@ -1,3 +1,5 @@
+import {apiFetch,apiURL} from './api'
+import {networkArg} from './cli-network'
 import {storeGamePath} from './site-route'
 import {TestBuildDeadline,testBuildAccess,useTestBuildClock} from './test-build-expiry'
 import {TestGroup} from './test-group'
@@ -54,7 +56,7 @@ export const submissionStatus = {review:t('In review','На перевірці')
 class ProjectIDConflict extends Error {}
 
 async function project<T>(action:string, fields:Fields={}, signal?:AbortSignal):Promise<{developer?:T; next?:number; environment?:string}> {
-  const response = await fetch('/api/v1/id/developer', {
+  const response = await apiFetch('/api/v1/id/developer', {
     method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({action,...fields}), signal
   })
   if(action==='create'&&response.status===409) throw new ProjectIDConflict()
@@ -86,7 +88,6 @@ export function DeveloperProjects({game,analytics,nick}:{game:string;nick:string
   const [loaded,setLoaded]=useState(false)
   const dragging=useRef('')
   const [dropTarget,setDropTarget]=useState('')
-  const networkArg=location.origin==='https://arclet.ostapyrih.com'?'':' --network '+location.origin
   const path=location.pathname
   const analyticsPage=path==='/developer/analytics/'||path==='/developer/usage/'
   const creating=path==='/developer/new/'
@@ -132,7 +133,7 @@ export function DeveloperProjects({game,analytics,nick}:{game:string;nick:string
   const published=useStoreCatalog(!!game&&!!detail,revision).games?.get(game)
   const catalogIcon=detail?.icon_removed?undefined:published?.icon_base64
   const publicCover=published?.cover
-  const draftCover=detail?.assets.cover?assetURL(game,detail.assets.cover):undefined
+  const draftCover=detail?.assets.cover?apiURL(assetURL(game,detail.assets.cover)):undefined
   const coverChanged=detail?.listing_changes?.includes('cover')??!!draftCover
   const coverURL=detail?.cover_removed?undefined:coverChanged?draftCover:publicCover||draftCover
   const recordedVersion=detail?.builds.reduce<number|undefined>((latest,build)=>
@@ -251,7 +252,7 @@ export function DeveloperProjects({game,analytics,nick}:{game:string;nick:string
         throw Error(t(`Choose one .arcb package up to ${limitMiB} MiB.`,`Виберіть один пакет .arcb до ${limitMiB} МіБ.`))
       setProgress(file.name)
       try{
-        const response=await fetch(releaseURL(game),{method:'POST',headers:{'Content-Type':'application/vnd.arclet.source'},body:file})
+        const response=await apiFetch(releaseURL(game),{method:'POST',headers:{'Content-Type':'application/vnd.arclet.source'},body:file})
         if(!response.ok)throw Error((await response.text()).trim()||t(`Could not upload these sources (HTTP ${response.status}).`,`Не вдалося завантажити сорси (HTTP ${response.status}).`))
       }finally{setProgress('')}
     },t('Sources uploaded. Arclet is building the game.','Сорси завантажено. Arclet збирає гру.'))
@@ -278,7 +279,7 @@ export function DeveloperProjects({game,analytics,nick}:{game:string;nick:string
       }
       for(const [i,file] of files.entries()){
         setProgress((i+1)+' / '+files.length+' · '+file.name)
-        const response=await fetch(assetURL(game,slots[i]),{
+        const response=await apiFetch(assetURL(game,slots[i]),{
           method:'POST',headers:{'Content-Type':'application/octet-stream'},body:file
         })
         if(!response.ok)throw Error(file.name+' — '+(await response.text()).trim())
@@ -356,7 +357,7 @@ export function DeveloperProjects({game,analytics,nick}:{game:string;nick:string
           event.dataTransfer.setData('application/x-arclet-screenshot',slot)
         }} onDragEnd={finishDrag}>
         <Dropzone busy={busy} title={replaceLabel} className="listing-media-button" onFiles={files=>uploadImages(files,[slot])}
-          icon={<><img src={cover?coverURL:assetURL(game,detail!.assets[slot])} alt={label} draggable={false}/>
+          icon={<><img src={cover?coverURL:apiURL(assetURL(game,detail!.assets[slot]))} alt={label} draggable={false}/>
             {cover&&<span className="listing-drop-hint"><UploadGlyph/>{t('Drop a cover or choose a file','Перетягніть кавер або натисніть')}</span>}</>}/>
         {!cover&&<span className="media-grip" aria-hidden="true">⠿</span>}
       </div>
@@ -404,7 +405,7 @@ export function DeveloperProjects({game,analytics,nick}:{game:string;nick:string
               ?t('Replace · Game icon','Замінити · Іконка гри'):t('Add game icon','Додати іконку гри')}
               onFiles={files=>uploadImages(files,['icon'])}
               icon={detail.assets.icon
-                ?<img src={assetURL(game,detail.assets.icon)} alt="" draggable={false}/>
+                ?<img src={apiURL(assetURL(game,detail.assets.icon))} alt="" draggable={false}/>
                 :catalogIcon?<GameIcon icon={catalogIcon}/>:<svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>}/>
             {(detail.assets.icon||catalogIcon)&&<button type="button" className="dev-remove-icon" disabled={busy}
               aria-label={t('Remove · Game icon','Видалити · Іконка гри')} title={t('Remove · Game icon','Видалити · Іконка гри')}
@@ -513,7 +514,7 @@ export function DeveloperProjects({game,analytics,nick}:{game:string;nick:string
             :listingPublished?t('Store version unavailable.','Версія в магазині недоступна.'):t('No Store release yet.','Релізу в магазині ще немає.')}</p>
           {detail.owned&&<>
             <Dropzone build busy={busy||buildStorageUnavailable} onFiles={upload} className="release-upload"
-              uploadAction={open=><BuildCLIUpload game={game} networkArg={networkArg} busy={busy||buildStorageUnavailable} onUpload={open}/>}
+              uploadAction={open=><BuildCLIUpload game={game} busy={busy||buildStorageUnavailable} onUpload={open}/>}
               title={progress?t('Uploading…','Завантаження…'):t('Drop your .arcb sources here','Перетягніть сорси .arcb сюди')}
               hint={progress||(buildStorageUnavailable?t('Private build storage is unavailable','Приватне сховище збірок недоступне'):limitMiB===undefined?t('One .arcb package from Studio or arclet bundle','Один пакет .arcb зі Studio або команди arclet bundle'):
                 t(`One .arcb package up to ${limitMiB} MiB, from Studio or arclet bundle`,`Один пакет .arcb до ${limitMiB} МіБ зі Studio або команди arclet bundle`))}/>
@@ -569,7 +570,7 @@ export function DeveloperProjects({game,analytics,nick}:{game:string;nick:string
                     <p className="release-build-meta"><strong>{targetName(b.target)||b.architectures}</strong>
                       <span>{Math.ceil(b.bytes/1024)} KiB</span><code title={b.sha512}>{b.sha512.slice(0,12)}</code>
                       <PolicyLabel flags={b.policy}/>
-                      {(detail.owned||testAccess==='active'||published)&&<a className="release-action" href={buildURL(game,b.sha512)}>{t('Download','Завантажити')}</a>}
+                      {(detail.owned||testAccess==='active'||published)&&<a className="release-action" href={apiURL(buildURL(game,b.sha512))}>{t('Download','Завантажити')}</a>}
                     </p>
                     <BuildDetailsFacts compatibility={b.compatibility} inspection={b.package_inspection}/>
                   </div>)}
@@ -578,7 +579,7 @@ export function DeveloperProjects({game,analytics,nick}:{game:string;nick:string
                     {published&&<a className="release-action" href={storeURL}>{t('Open in Store','Відкрити в магазині')} →</a>}
                     {detail.owned&&failed.length>0&&<button type="button" className="release-action" disabled={busy}
                       onClick={()=>void perform(async()=>{
-                        const response=await fetch(releaseURL(game,'/'+version(release.version)+'/rebuild'),{method:'POST'})
+                        const response=await apiFetch(releaseURL(game,'/'+version(release.version)+'/rebuild'),{method:'POST'})
                         if(!response.ok)throw Error((await response.text()).trim())
                       },t('Build started again.','Збірку запущено знову.'))}>{t('Build again','Зібрати ще раз')}</button>}
                     {canSubmit(release)&&<button type="button" className="release-action primary" disabled={busy||screenshotCount<2||!isStoreGenre(savedGenre)}
@@ -629,7 +630,7 @@ export function TestBuild({game,digest,builds,development=false}:{game:string;di
   async function load(){
     wait(true)
     try{
-      const r=await fetch('/api/v1/id/devices',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'})
+      const r=await apiFetch('/api/v1/id/devices',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'})
       if(!r.ok)throw Error()
       const list:Console[]=(await r.json()).devices||[]
       setDevices(list.filter(d=>d.owner))

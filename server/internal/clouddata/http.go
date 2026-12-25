@@ -34,33 +34,34 @@ type localAPI struct {
 	gameDatabase      bool
 	verify            VerifyLaunch
 	inspect           Inspect
+	blobs             *Blobs
 	requests, uploads chan struct{}
 }
 
 // NewLocalAPI constructs an isolated player-only handler. No routes are registered.
-func NewLocalAPI(db *sql.DB, env string, verify VerifyLaunch, inspect Inspect) (http.Handler, error) {
+func NewLocalAPI(db *sql.DB, env string, verify VerifyLaunch, inspect Inspect, blobs *Blobs) (http.Handler, error) {
 	if db == nil || verify == nil || (env != "development" && env != "production") {
 		return nil, ErrDenied
 	}
-	return &localAPI{db: db, env: env, verify: verify, inspect: inspect, requests: make(chan struct{}, 16), uploads: make(chan struct{}, 4)}, nil
+	return &localAPI{db: db, env: env, verify: verify, inspect: inspect, blobs: blobs, requests: make(chan struct{}, 16), uploads: make(chan struct{}, 4)}, nil
 }
 
 // NewGameDatabaseAPI accepts only the three first-party game realms. A single
 // validated lease selects one realm; a request cannot select or override it.
 func NewGameDatabaseAPI(db *sql.DB, verify VerifyLaunch) (http.Handler, error) {
-	return NewGameCloudAPI(db, verify, nil)
+	return NewGameCloudAPI(db, verify, nil, nil)
 }
 
-func NewGameCloudAPI(db *sql.DB, verify VerifyLaunch, inspect Inspect) (http.Handler, error) {
+func NewGameCloudAPI(db *sql.DB, verify VerifyLaunch, inspect Inspect, blobs *Blobs) (http.Handler, error) {
 	if db == nil || verify == nil {
 		return nil, ErrDenied
 	}
-	return &localAPI{db: db, verify: verify, gameDatabase: true, inspect: inspect, requests: make(chan struct{}, 16), uploads: make(chan struct{}, 4)}, nil
+	return &localAPI{db: db, verify: verify, gameDatabase: true, inspect: inspect, blobs: blobs, requests: make(chan struct{}, 16), uploads: make(chan struct{}, 4)}, nil
 }
 
 // Per-request binding: shared limits, but no shared mutable user identity.
 func (api *localAPI) bind(ctx context.Context, token string, kind Kind) (*Store, Scope, error) {
-	if kind == Files && api.inspect == nil {
+	if kind == Files && (api.inspect == nil || api.blobs == nil) {
 		return nil, Scope{}, ErrDenied
 	}
 	lease, err := api.verify(ctx, nil, token)
@@ -76,7 +77,7 @@ func (api *localAPI) bind(ctx context.Context, token string, kind Kind) (*Store,
 		(api.env == "development" && lease.Channel != "test") || (api.env == "production" && lease.Channel != "store") {
 		return nil, Scope{}, ErrDenied
 	}
-	s := &Store{db: api.db, env: lease.Environment, gameDatabase: api.gameDatabase, uploads: api.uploads, inspect: api.inspect}
+	s := &Store{db: api.db, env: lease.Environment, gameDatabase: api.gameDatabase, uploads: api.uploads, inspect: api.inspect, blobs: api.blobs}
 	s.checkTx = func(ctx context.Context, tx *sql.Tx, expected Scope) error {
 		current, err := api.verify(ctx, tx, token)
 		if err != nil || current != lease || expected != lease.Scope || !lease.Expires.After(time.Now()) {

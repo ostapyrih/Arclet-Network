@@ -1,3 +1,4 @@
+import {apiFetch} from './api'
 import {useEffect,useState,type ReactNode} from 'react'
 import {AsyncState} from './async-state'
 import {DeveloperWorkspaceLabel} from './developer-docs'
@@ -117,7 +118,7 @@ export function AnalyticsOverview({navigation}:{navigation:ReactNode}){
   const [error,setError]=useState(false)
   useEffect(()=>{
     const ac=new AbortController()
-    fetch('/api/v1/id/store-analytics-overview',{method:'POST',headers:{'Content-Type':'application/json'},
+    apiFetch('/api/v1/id/store-analytics-overview',{method:'POST',headers:{'Content-Type':'application/json'},
       body:JSON.stringify({period}),signal:ac.signal})
       .then(async response=>{
         if(!response.ok)throw Error()

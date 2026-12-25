@@ -30,7 +30,7 @@ func NewProductionCanary(db *sql.DB, account, launch int64,
 		}
 		return s, nil
 	}
-	store, err := NewLocal(db, "production", bound, nil)
+	store, err := NewLocal(db, "production", bound, nil, nil)
 	if err != nil {
 		return nil, err
 	}

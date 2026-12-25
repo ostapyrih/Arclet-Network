@@ -2,3 +2,4 @@
 *.key
 web/node_modules/
 web/dist/
+data/

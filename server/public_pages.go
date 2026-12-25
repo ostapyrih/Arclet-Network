@@ -42,6 +42,7 @@ func publicPages(mux *http.ServeMux, webRoot string) {
 			w.Write(bytes.Replace(page, []byte("<title>Arclet ID</title>"), []byte(storeHead), 1))
 		}
 	})
+	mux.HandleFunc("GET "+storeFilesRoute+"{file...}", storeFilesHTTP(storeMirror))
 	for _, path := range []string{"/store", "/studio"} {
 		mux.HandleFunc("GET "+path, func(w http.ResponseWriter, r *http.Request) {
 			target := path + "/"

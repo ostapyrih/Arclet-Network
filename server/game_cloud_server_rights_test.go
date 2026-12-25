@@ -44,7 +44,11 @@ func verifyModuleData(t *testing.T, db *sql.DB, game string) {
 		t.Fatal(e)
 	}
 	defer tx.Rollback()
-	d, e := clouddata.NewModuleData("development", game, strings.Repeat("a", 128), 1, func(_ context.Context, r io.Reader) error { _, e := io.Copy(io.Discard, r); return e })
+	blobs, e := clouddata.OpenBlobs(t.TempDir())
+	if e != nil {
+		t.Fatal(e)
+	}
+	d, e := clouddata.NewModuleData("development", game, strings.Repeat("a", 128), 1, func(_ context.Context, r io.Reader) error { _, e := io.Copy(io.Discard, r); return e }, blobs)
 	if e != nil {
 		t.Fatal(e)
 	}

@@ -1,3 +1,4 @@
+import {apiFetch} from './api'
 import {PlayerAchievementPresentation,useAchievementPresentation} from './player-achievement-presentation'
 import {storeGamePath} from './site-route'
 import {useEffect,useState,type ReactNode} from 'react'
@@ -89,7 +90,7 @@ export function ProfileActivity({olderAchievements}:{olderAchievements:()=>React
  const [archive,setArchive]=useState(false)
  useEffect(()=>{
   const ctrl=new AbortController()
-  fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:'{}',signal:ctrl.signal})
+  apiFetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:'{}',signal:ctrl.signal})
    .then(async r=>{
     if(r.status===404){if(!ctrl.signal.aborted)setResponse({unavailable:true});return}
     if(!r.ok)throw Error()

@@ -1,3 +1,4 @@
+import {apiFetch} from './api'
 import {TesterInvite} from './test-group-invite'
 import {invitePath,validTestInvite} from './test-group-api'
 import {Actions} from './actions'
@@ -23,7 +24,7 @@ const labels = {login:t('Sign in','Увійти'), register:t('Create an Arclet 
 type Mode = keyof typeof labels
 class SignedOut extends Error {}
 async function request(op:Mode|'me', body:Record<string,string>={}):Promise<Account> {
-  const res = await fetch('/api/v1/id/'+op, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)})
+  const res = await apiFetch('/api/v1/id/'+op, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)})
   if (!res.ok) {
     if(op==='me'&&res.status===401)throw new SignedOut()
     if(res.status===409) throw Error(t('That username is already taken.','Це ім’я користувача вже зайняте.'))

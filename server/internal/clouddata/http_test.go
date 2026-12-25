@@ -11,6 +11,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -20,6 +22,12 @@ import (
 // a verified authority, not a way to issue real launches.
 func TestLocalAPI(t *testing.T) {
 	dev, prod := disposable(t), disposable(t)
+	files := map[string]*Blobs{}
+	for _, env := range []string{"development", "production"} {
+		var err error
+		files[env], err = OpenBlobs(t.TempDir())
+		must(t, err)
+	}
 	base := Launch{Scope: scope(), Channel: "test"}
 	grants := map[string]Launch{"alice": base, "revoked": base, "changing": base, "tx-denied": base, "revoke-at-inspect": base}
 	for token, edit := range map[string]func(*Launch){
@@ -90,7 +98,7 @@ func TestLocalAPI(t *testing.T) {
 			}
 			return e
 		}
-		h, err := NewLocalAPI(db, env, verify, inspect)
+		h, err := NewLocalAPI(db, env, verify, inspect, files[env])
 		must(t, err)
 		srv := httptest.NewServer(h)
 		t.Cleanup(srv.Close)
@@ -214,9 +222,10 @@ func TestLocalAPI(t *testing.T) {
 	if !strings.Contains(b, h.Get("Arclet-SHA256")) {
 		t.Fatal(b)
 	}
-	// An incomplete snapshot must not emit any payload or success headers.
-	_, e := dev.Exec("DELETE FROM arclet_cloud_data.cd_local_blocks WHERE revision=$1 AND ordinal=1", rev)
+	// A damaged file must not emit any payload or success headers.
+	n, e := strconv.ParseInt(rev, 10, 64)
 	must(t, e)
+	must(t, os.Truncate(files["development"].path(n), blockSize))
 	h, _ = send(d, "alice", "GET", file, "", "", 422)
 	if h.Get("Arclet-Revision") != "" {
 		t.Fatal(h)

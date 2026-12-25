@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"net/netip"
@@ -53,8 +54,9 @@ type gameCloudConfig struct {
 	signer       ed25519.PublicKey
 	catalog      achievementCatalogReader
 	modules      *moduleCache
-	moduleSlots  chan struct{} // calls that may hold a database connection at once
-	filesInspect clouddata.Inspect
+	moduleSlots  chan struct{}     // calls that may hold a database connection at once
+	filesInspect clouddata.Inspect // nil without files storage
+	blobs        *clouddata.Blobs
 }
 
 func mountConfiguredGameCloud(db *sql.DB, mux *http.ServeMux, install ...func(gameCloudConfig)) error {
@@ -78,6 +80,20 @@ func mountConfiguredGameCloud(db *sql.DB, mux *http.ServeMux, install ...func(ga
 	cfg.filesInspect, e = configuredCloudFilesInspect()
 	if e != nil {
 		return e
+	}
+	if cfg.blobs, e = cloudFilesStorage(""); e != nil {
+		return e
+	}
+	if cfg.blobs == nil {
+		cfg.filesInspect = nil
+		log.Print("Cloud Files are off: ARCLET_FILES_DIR is not set")
+	} else {
+		moving, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		if e = cfg.blobs.Import(moving, db); e != nil {
+			return fmt.Errorf("Cloud Files storage: %w", e)
+		}
+		go sweepCloudFiles(db, cfg.blobs)
 	}
 	cfg.proxyKey = os.Getenv("ARCLET_GAME_CLOUD_PROXY_KEY")
 	if raw := os.Getenv("ARCLET_GAME_CLOUD_PROXY_IP"); raw != "" {
@@ -103,7 +119,7 @@ func mountGameCloud(mux *http.ServeMux, cfg gameCloudConfig) error {
 	if mux == nil || cfg.db == nil || cfg.host == "" || len(cfg.signer) != ed25519.PublicKeySize || cfg.catalog == nil {
 		return errDenied
 	}
-	api, e := clouddata.NewGameCloudAPI(cfg.db, cfg.verify, cfg.filesInspect)
+	api, e := clouddata.NewGameCloudAPI(cfg.db, cfg.verify, cfg.filesInspect, cfg.blobs)
 	if e != nil {
 		return e
 	}
@@ -162,7 +178,7 @@ func mountGameCloud(mux *http.ServeMux, cfg gameCloudConfig) error {
 }
 
 func (cfg gameCloudConfig) transport(r *http.Request) bool {
-	if cfg.host != r.Host || r.URL.RawQuery != "" || r.URL.ForceQuery || r.URL.EscapedPath() != r.URL.Path {
+	if !(r.Host == cfg.host || website.api != "" && r.Host == website.api) || r.URL.RawQuery != "" || r.URL.ForceQuery || r.URL.EscapedPath() != r.URL.Path {
 		return false
 	}
 	// HTTP is permitted only from the exact proxy peer and with a private
@@ -179,6 +195,11 @@ func (cfg gameCloudConfig) transport(r *http.Request) bool {
 	mark := r.Header.Values(gameCloudInlet)
 	return e == nil && ip.Unmap() == cfg.proxy && len(mark) == 1 &&
 		subtle.ConstantTimeCompare([]byte(mark[0]), []byte(cfg.proxyKey)) == 1
+}
+
+// ownPage accepts the Console served by this host or by the website.
+func (cfg gameCloudConfig) ownPage(r *http.Request) bool {
+	return website.trusted(r) || r.Host == cfg.host && gameCloudHeader(r, "Origin") == "https://"+cfg.host
 }
 func gameCloudHeader(r *http.Request, name string) string {
 	h := r.Header.Values(name)

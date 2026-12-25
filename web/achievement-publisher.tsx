@@ -1,3 +1,4 @@
+import {apiFetch,apiURL} from './api'
 import {useServiceSignal} from './service-environment'
 import {useEffect,useId,useState} from 'react'
 import {language,t} from './language'
@@ -25,7 +26,7 @@ export function AchievementPublisher({game,drafts,editing,fallback}:{game:string
  useEffect(()=>{
   const ac=new AbortController()
   setRelease(undefined)
-  fetch(scopedUrl,{signal:ac.signal}).then(async r=>{
+  apiFetch(scopedUrl,{signal:ac.signal}).then(async r=>{
    if(ac.signal.aborted||r.status===404)return
    if(r.status===409){setStatus(t('Publishing is disabled in Development.','У Development публікація недоступна.'));return}
    if(!r.ok)throw Error()
@@ -43,7 +44,7 @@ export function AchievementPublisher({game,drafts,editing,fallback}:{game:string
   const signal=requestSignal()
   lock(true);setStatus('');setPublished(false)
   try{
-   const r=await fetch(scopedUrl,{method:'POST',headers:{'Content-Type':'application/json'},
+   const r=await apiFetch(scopedUrl,{method:'POST',headers:{'Content-Type':'application/json'},
     body:JSON.stringify({review_id:release.review_id,build_sha512:release.build_sha512,
       publication_revision:release.publication_revision,draft_revisions:selected}),signal})
    if(!r.ok){
@@ -94,7 +95,7 @@ export function AchievementPublisher({game,drafts,editing,fallback}:{game:string
      const description=(language==='uk'?p?.description_uk:p?.description_en)||p?.description_en||p?.description_uk
      return <li key={a.id}>
       <span className="award-icon" aria-hidden="true">{p?.has_icon?
-        <img loading="lazy" decoding="async" alt="" src={url+'/'+encodeURIComponent(a.id)+'/icon?environment=production&r='+release.publication_revision}/>:p?.secret?'◈':'✦'}</span>
+        <img loading="lazy" decoding="async" alt="" src={apiURL(url)+'/'+encodeURIComponent(a.id)+'/icon?environment=production&r='+release.publication_revision}/>:p?.secret?'◈':'✦'}</span>
       <span className="award-store-copy"><strong>{name}</strong><small><code>{a.id}</code>{p?.secret?' · '+t('Secret','Секретне'):''}</small>
        <small className="award-store-description">{description||t('No published description','Опис ще не опубліковано')}</small>
       </span>

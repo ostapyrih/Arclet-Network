@@ -2,8 +2,10 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"io"
+	"log"
 	"mime"
 	"net/http"
 	"os"
@@ -35,6 +37,27 @@ func configuredCloudFilesInspect() (clouddata.Inspect, error) {
 		cmd.WaitDelay = time.Second
 		return cmd.Run()
 	}, nil
+}
+
+// cloudFilesStorage opens the directory for the contents of player files, or
+// returns nil when the deployment has not named one.
+func cloudFilesStorage(part string) (*clouddata.Blobs, error) {
+	dir := os.Getenv("ARCLET_FILES_DIR")
+	if dir == "" {
+		return nil, nil
+	}
+	return clouddata.OpenBlobs(filepath.Join(dir, part))
+}
+
+func sweepCloudFiles(db *sql.DB, blobs *clouddata.Blobs) {
+	for {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+		if e := blobs.Sweep(ctx, db); e != nil {
+			log.Print("Cloud Files cleanup: ", e)
+		}
+		cancel()
+		time.Sleep(6 * time.Hour)
+	}
 }
 
 // The stock policy accepts opaque game data and common inert game asset types,

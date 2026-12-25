@@ -1,7 +1,8 @@
+import {apiFetch} from './api'
 import {t} from './language'
 
 export async function consoleApi(op:string,body:object={}){
- const r=await fetch('/api/v1/id/'+op,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
+ const r=await apiFetch('/api/v1/id/'+op,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
  if(!r.ok)throw Error(op==='console-unlink'
    ?r.status===409?t('The linked players changed. Reopen this dialog and try again.','Склад гравців змінився. Відкрийте це вікно ще раз.'):
     t('Could not unlink the console or check its players. Please try again.','Не вдалося відв’язати консоль або перевірити її гравців. Спробуйте ще раз.')

@@ -1,3 +1,4 @@
+import {apiFetch} from './api'
 import {Dropdown} from './dropdown'
 import {useEffect,useRef,useState} from 'react'
 import {t} from './language'
@@ -71,8 +72,8 @@ export function DatabaseDocuments({game,realm,collection,refresh}:{game:string;r
  const abort=useRef(new AbortController())
  async function api(action:string,key?:string,revision?:string,documentText?:string,signal=abort.current.signal){
   const plain=JSON.stringify({environment:realm,collection,action,...(key?{key}:{}),...(revision===undefined?{}:{revision,schema:1})})
-  const res=await fetch('/api/v1/developer/cloud-data/'+encodeURIComponent(game),{
-   method:'POST',credentials:'same-origin',redirect:'error',signal,
+  const res=await apiFetch('/api/v1/developer/cloud-data/'+encodeURIComponent(game),{
+   method:'POST',redirect:'error',signal,
    headers:{'Content-Type':'application/json','Arclet-Console-Documents':'1'},
    body:documentText===undefined?plain:plain.slice(0,-1)+',"document":'+documentText+'}'
   })

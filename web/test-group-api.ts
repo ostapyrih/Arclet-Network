@@ -1,3 +1,4 @@
+import {apiFetch} from './api'
 import {t} from './language'
 
 export const invitePath='/developer/tester-invite/'
@@ -7,7 +8,7 @@ export type TestGroupState={limit:number;used:number;members:number;invites:Test
 export type CreatedInvite=TestInvite & {token:string}
 
 export async function testGroupAction<T>(action:string, fields:Record<string,string|number>):Promise<T|undefined>{
- const r=await fetch('/api/v1/id/developer',{method:'POST',headers:{'Content-Type':'application/json'},cache:'no-store',
+ const r=await apiFetch('/api/v1/id/developer',{method:'POST',headers:{'Content-Type':'application/json'},cache:'no-store',
   body:JSON.stringify({action,...fields})})
  if(r.status===409){
   const payload:unknown=await r.json().catch(()=>null)

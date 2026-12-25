@@ -1,3 +1,4 @@
+import {apiFetch} from './api'
 import {useServiceSignal,isBuildDigest,realmLabel,type ServiceRealm} from './service-environment'
 import {Dropdown} from './dropdown'
 import {useEffect,useState} from 'react'
@@ -63,7 +64,7 @@ function QueueControl({game,realm,version,digest,q,refresh,owner}:{owner:boolean
     const previous=pending
     saving(true);setPending(enabled);warn(false)
     try{
-      const response=await fetch('/api/v1/developer/matchmaking/'+encodeURIComponent(game),{
+      const response=await apiFetch('/api/v1/developer/matchmaking/'+encodeURIComponent(game),{
         method:'POST',headers:{'Content-Type':'application/json'},
         body:JSON.stringify({version,buildSHA512:digest,enabled,environment:realm}),signal
       })

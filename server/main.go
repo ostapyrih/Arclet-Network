@@ -120,6 +120,12 @@ func main() {
 		}
 		return
 	}
+	if website, err = parseWebOrigins(os.Getenv("ARCLET_API_HOST"), os.Getenv("ARCLET_WEB_ORIGINS")); err != nil {
+		log.Fatal(err)
+	}
+	if storeMirror, err = openStoreMirror(os.Getenv("ARCLET_STORE_DIR")); err != nil {
+		log.Fatal(err)
+	}
 	matches, err := beginHub(db, 8788)
 	if err != nil {
 		log.Fatal(err)
@@ -130,6 +136,9 @@ func main() {
 	}
 	cancelRuntime()
 	if allowPublicStoreWatch(os.Getenv("ARCLET_ENV")) {
+		if storeMirror.dir != "" {
+			go watchStoreMirror(storeMirror)
+		}
 		go watchStore(db)
 		go reconcileDeveloperReleases(db)
 	}
@@ -231,15 +240,21 @@ func main() {
 		var enabled bool
 		return db.QueryRowContext(ctx, "SELECT enabled FROM network_protocol WHERE version=1").Scan(&enabled) == nil && enabled
 	}))
+	// Pages on the website's subdomains call the API on its main host.
+	pageSources := "'self' https://ostapyrih.github.io"
+	if website.api != "" {
+		pageSources += " https://" + website.api
+	}
+	policy := "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; connect-src " + pageSources + "; img-src " + pageSources + "; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
 	secured := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self' https://ostapyrih.github.io; img-src 'self' https://ostapyrih.github.io; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+		w.Header().Set("Content-Security-Policy", policy)
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		w.Header().Set("Cache-Control", "no-store")
 		handler.ServeHTTP(w, r)
 	})
 
-	srv := http.Server{Addr: ":8080", Handler: secured, ReadHeaderTimeout: 3 * time.Second, ReadTimeout: 90 * time.Second, WriteTimeout: 120 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16384}
+	srv := http.Server{Addr: ":8080", Handler: website.allow(secured), ReadHeaderTimeout: 3 * time.Second, ReadTimeout: 90 * time.Second, WriteTimeout: 120 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16384}
 	quit, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	go func() { <-quit.Done(); srv.Close() }()

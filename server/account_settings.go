@@ -50,8 +50,13 @@ func sameOriginAccountJSON(r *http.Request) bool {
 		return false
 	}
 	switch r.Header.Get("Sec-Fetch-Site") {
-	case "cross-site", "same-site":
+	case "cross-site":
 		return false
+	case "same-site":
+		return website.trusted(r)
+	}
+	if website.trusted(r) {
+		return true
 	}
 	if origin := r.Header.Get("Origin"); origin != "" {
 		u, err := url.Parse(origin)

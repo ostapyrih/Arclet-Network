@@ -1,3 +1,4 @@
+import {apiFetch} from './api'
 import {useEffect,useState} from 'react'
 import {AsyncState} from './async-state'
 import {language,t} from './language'
@@ -103,7 +104,7 @@ export function ProjectAnalytics({game}:{game:string}){
  const [event,setEvent]=useState(0),[source,setSource]=useState(0)
  useEffect(()=>{
    const ac=new AbortController()
-   fetch('/api/v1/id/store-analytics',{method:'POST',headers:{'Content-Type':'application/json'},
+   apiFetch('/api/v1/id/store-analytics',{method:'POST',headers:{'Content-Type':'application/json'},
      body:JSON.stringify(period===30?{game}:{game,period}),signal:ac.signal})
      .then(async r=>{
        if(!r.ok)throw Error()

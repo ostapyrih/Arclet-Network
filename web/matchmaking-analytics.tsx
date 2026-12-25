@@ -1,3 +1,4 @@
+import {apiFetch} from './api'
 import type {ServiceRealm} from './service-environment'
 import {useEffect,useId,useState} from 'react'
 import {language,t} from './language'
@@ -45,8 +46,8 @@ export function MatchmakingAnalytics({game,realm,version,digest,window,choose,re
     setStatus({key,revision,state:'loading'})
     async function read(){
       try{
-        const r=await fetch('/api/v1/developer/matchmaking/'+encodeURIComponent(game)+'/analytics?'+new URLSearchParams({version:String(version),buildSHA512:digest,window,environment:realm}),
-          {credentials:'same-origin',signal:abort.signal,cache:'no-store'})
+        const r=await apiFetch('/api/v1/developer/matchmaking/'+encodeURIComponent(game)+'/analytics?'+new URLSearchParams({version:String(version),buildSHA512:digest,window,environment:realm}),
+          {signal:abort.signal,cache:'no-store'})
         if(!r.ok)throw Error()
         const data:unknown=await r.json()
         if(!validate(data,window,realm,digest))throw Error()

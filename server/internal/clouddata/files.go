@@ -17,7 +17,7 @@ import (
 type Inspect func(context.Context, io.Reader) error
 
 const (
-	blockSize                = 16 * 1024
+	blockSize                = 16 << 10 // of one read or write
 	maxFile                  = 1 << 20
 	MaxGameFileBytes         = 8 << 20
 	GameFilesCollectionBytes = 64 << 20
@@ -38,7 +38,7 @@ func (s *Store) Upload(ctx context.Context, k Key, c Condition, size int, sum [3
 	if err != nil {
 		return 0, err
 	}
-	if s.inspect == nil {
+	if s.inspect == nil || s.blobs == nil {
 		return 0, ErrQuarantine
 	}
 	select {
@@ -83,25 +83,14 @@ func (s *Store) Upload(ctx context.Context, k Key, c Condition, size int, sum [3
 	if err != nil || current != a {
 		return 0, ErrDenied
 	}
-	u.blocks = func(tx *sql.Tx, rev int64) error {
-		for i, offset := 0, 0; offset < size; i, offset = i+1, offset+blockSize {
-			part := buf[:min(blockSize, size-offset)]
-			if _, err := tmp.ReadAt(part, int64(offset)); err != nil {
-				return err
-			}
-			if _, err := tx.ExecContext(ctx, "INSERT INTO "+s.relation("cd_local_blocks")+"(revision,ordinal,payload) VALUES ($1,$2,$3)", rev, i, part); err != nil {
-				return err
-			}
-		}
-		return nil
-	}
+	u.body = io.NewSectionReader(tmp, 0, n)
 	return s.change(ctx, current, u, false)
 }
 
 // Download emits a single consistent revision. A failed transfer must be
 // discarded by its receiver, never treated as a successful partial object.
 func (s *Store) Download(ctx context.Context, k Key, dst io.Writer) (m Meta, err error) {
-	if k.Kind != Files || !label.MatchString(k.Name) || dst == nil {
+	if k.Kind != Files || !label.MatchString(k.Name) || dst == nil || s.blobs == nil {
 		return m, ErrInvalid
 	}
 	m.Name = k.Name
@@ -113,36 +102,17 @@ func (s *Store) Download(ctx context.Context, k Key, dst io.Writer) (m Meta, err
 		if e != nil {
 			return e
 		}
-		rows, e := tx.QueryContext(ctx, "SELECT ordinal,payload FROM "+s.relation("cd_local_blocks")+" WHERE revision=$1 ORDER BY ordinal", m.Revision)
+		f, e := s.blobs.open(m.Revision)
 		if e != nil {
 			return e
 		}
-		defer rows.Close()
+		defer f.Close()
 		h := sha256.New()
-		written := 0
-		for rows.Next() {
-			var i int
-			var part []byte
-			if e = rows.Scan(&i, &part); e != nil {
-				return e
-			}
-			if i*blockSize != written || len(part) != min(blockSize, m.Bytes-written) {
-				return ErrQuarantine
-			}
-			h.Write(part)
-			n, e := dst.Write(part)
-			if e != nil {
-				return e
-			}
-			if n != len(part) {
-				return io.ErrShortWrite
-			}
-			written += n
-		}
-		if e = rows.Err(); e != nil {
+		written, e := io.CopyBuffer(io.MultiWriter(h, dst), io.LimitReader(f, int64(m.Bytes)), make([]byte, blockSize))
+		if e != nil {
 			return e
 		}
-		if written != m.Bytes || !bytes.Equal(h.Sum(nil), m.SHA256) {
+		if written != int64(m.Bytes) || !bytes.Equal(h.Sum(nil), m.SHA256) {
 			return ErrQuarantine
 		}
 		return nil

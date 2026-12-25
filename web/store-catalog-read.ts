@@ -1,3 +1,4 @@
+import {apiFetch} from './api'
 import {parseCatalog,type CatalogGame} from './store-catalog-data'
 import {parseGameVersion} from './game-version'
 
@@ -17,7 +18,7 @@ const object=(value:unknown):Scope=>{
 
 // The same-origin Network route validates each Store-certified document.
 function request(path:string,signal:AbortSignal){
- return fetch(base+path,{
+ return apiFetch(base+path,{
   credentials:'omit',cache:path===indexPath?'no-cache':'default',
   redirect:'error',signal,
  })

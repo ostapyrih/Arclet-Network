@@ -1,3 +1,4 @@
+import {apiFetch} from './api'
 import {Dropzone} from './dropzone'
 import {Dropdown} from './dropdown'
 import {useLayoutEffect,useRef,useState,type FormEvent} from 'react'
@@ -114,7 +115,7 @@ export function ImportGame({device,refresh}:{device:Device,refresh:()=>Promise<v
    if(cover)parts.append('cover',cover.file,'cover.jpg')
    body=parts
   }
-  const response=await fetch('/api/v1/id/import?console='+number+(target?'&storage_target='+encodeURIComponent(target):''),{
+  const response=await apiFetch('/api/v1/id/import?console='+number+(target?'&storage_target='+encodeURIComponent(target):''),{
    method:'POST',headers:body instanceof FormData?undefined:{'Content-Type':'application/octet-stream'},body
   })
   if(response.status===507){

@@ -1,3 +1,4 @@
+import {apiFetch,apiURL} from './api'
 import {formatGameVersion} from './game-version'
 import {useServiceSignal,type ServiceRealm} from './service-environment'
 import {AchievementPublisher} from './achievement-publisher'
@@ -72,7 +73,7 @@ function DraftForm({game,original,def,onLock,onSave}:{
    }
    const {has_icon,...edit}=draft
    if(signal.aborted)return
-   const response=await fetch(draftRequest(game),{method:'POST',headers:{'Content-Type':'application/json'},
+   const response=await apiFetch(draftRequest(game),{method:'POST',headers:{'Content-Type':'application/json'},
     body:JSON.stringify({...edit,icon:encoded,remove_icon:remove}),signal})
    if(response.status===409){setError(t('The SDK declaration or draft changed. Close this editor, refresh and check the new version.',
     'Декларація SDK або чернетка змінилася. Закрийте редактор, оновіть список і перевірте нову версію.'));return}
@@ -188,7 +189,7 @@ export function DeveloperAchievements({game,realm,settings,testBuilds,refreshUsa
   if(!draftView&&!storeView){setLoading(false);return}
   const controller=new AbortController()
   setFailed(false);setLoading(true)
-  fetch(draftRequest(game),{signal:controller.signal}).then(async res=>{
+  apiFetch(draftRequest(game),{signal:controller.signal}).then(async res=>{
    if(!res.ok)throw Error()
    const next=await res.json() as Data
    if(!Array.isArray(next.declarations)||!Array.isArray(next.drafts))throw Error()
@@ -240,7 +241,7 @@ export function DeveloperAchievements({game,realm,settings,testBuilds,refreshUsa
      <div className="award-list">{data.declarations.map(def=>{
       const d=byCode.get(def.id),active=selected===def.id
       return <button key={def.id} type="button" className="dev-secondary award-entry" aria-pressed={active} disabled={locked&&!active} onClick={()=>select(def.id)}>
-       <span className="award-icon" aria-hidden="true">{d?.has_icon?<img alt="" src={draftIcon(game,d)}/>:d?.secret?'◈':'✦'}</span>
+       <span className="award-icon" aria-hidden="true">{d?.has_icon?<img alt="" src={apiURL(draftIcon(game,d))}/>:d?.secret?'◈':'✦'}</span>
        <span><strong>{displayName(def,d)}</strong><small><code>{def.id}</code> · {d?.secret?t('Secret','Секретне'):d?t('Draft','Чернетка'):t('From build','Зі збірки')}</small></span>
       </button>
      })}</div>

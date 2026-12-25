@@ -1,3 +1,4 @@
+import {apiFetch} from './api'
 import {avatarPalette,PixelAvatar} from './pixel-avatar'
 import {ByteLimit,utf8Bytes} from './utf8-limit'
 import {AsyncState} from './async-state'
@@ -23,7 +24,7 @@ const tabs:Record<string,string>={history:t('Chat','Чат'),contacts:labels.fri
 const emoji=['👋','👍','❤️','😂','🎮','🔥']
 const stamp=(at:string)=>new Date(at).toLocaleString(language,{dateStyle:'short',timeStyle:'short'})
 async function api(action:string,nick='',text='',cursor=0):Promise<Page>{
- const r=await fetch('/api/v1/id/social',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,nick,text,cursor})})
+ const r=await apiFetch('/api/v1/id/social',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,nick,text,cursor})})
  if(!r.ok)throw Error(r.status===409?t('A request already exists.','Такий запит уже існує.'):t('This profile or action is unavailable. Check the username and your session.','Цей профіль або дія недоступні. Перевірте ім’я користувача та свій сеанс.'))
  const data=await r.json()
  return {next:0,unread:0,...data,items:data.items??[]}

@@ -62,13 +62,18 @@ func verifyServerCode(t *testing.T, db *sql.DB, game string) {
 	}
 	run("UPDATE arclet_game_cloud.game_access SET enabled=true,files_enabled=true WHERE environment='development' AND game=$1", game)
 	cfg := gameCloudConfig{db: db, filesInspect: func(_ context.Context, r io.Reader) error { _, e := io.Copy(io.Discard, r); return e }}
+	blobs, e := clouddata.OpenBlobs(t.TempDir())
+	if e != nil {
+		t.Fatal(e)
+	}
+	cfg.blobs = blobs
 	key := serviceBuildKey{Game: game, Environment: realmDevelopment, Version: 1, SHA512: strings.Repeat("d", 128)}
 	tx, e := db.Begin()
 	if e != nil {
 		t.Fatal(e)
 	}
 	defer tx.Rollback()
-	data, e := clouddata.NewModuleData(key.Environment, key.Game, key.SHA512, 1, cfg.filesInspect)
+	data, e := clouddata.NewModuleData(key.Environment, key.Game, key.SHA512, 1, cfg.filesInspect, cfg.blobs)
 	if e != nil {
 		t.Fatal(e)
 	}

@@ -55,7 +55,7 @@ func (cfg gameCloudConfig) ownerHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		token = cliBearer(r)
 	} else {
-		if gameCloudHeader(r, "Origin") != "https://"+cfg.host || !sameOriginAccountJSON(r) {
+		if !cfg.ownPage(r) || !sameOriginAccountJSON(r) {
 			gameCloudError(w, 403, "denied")
 			return
 		}

@@ -78,6 +78,21 @@ func disposable(t *testing.T) *sql.DB {
 	return db
 }
 
+// One directory for all clients of a test, like one server.
+var blobDirs sync.Map
+
+func testBlobs(t *testing.T) *Blobs {
+	t.Helper()
+	dir, ok := blobDirs.Load(t.Name())
+	if !ok {
+		dir = t.TempDir()
+		blobDirs.Store(t.Name(), dir)
+	}
+	b, err := OpenBlobs(dir.(string))
+	must(t, err)
+	return b
+}
+
 func must(t *testing.T, err error) {
 	t.Helper()
 	if err != nil {
@@ -95,7 +110,7 @@ func scope() Scope {
 }
 func client(t *testing.T, db *sql.DB, a Scope) *Store {
 	t.Helper()
-	s, err := NewLocal(db, a.Environment, func(context.Context) (Scope, error) { return a, nil }, func(_ context.Context, r io.Reader) error { _, e := io.Copy(io.Discard, r); return e })
+	s, err := NewLocal(db, a.Environment, func(context.Context) (Scope, error) { return a, nil }, func(_ context.Context, r io.Reader) error { _, e := io.Copy(io.Discard, r); return e }, testBlobs(t))
 	must(t, err)
 	return s
 }
@@ -107,7 +122,7 @@ func TestResolverBoundary(t *testing.T) {
 	} {
 		v := a
 		bad(&v)
-		s, err := NewLocal(&sql.DB{}, "development", func(context.Context) (Scope, error) { return v, nil }, nil)
+		s, err := NewLocal(&sql.DB{}, "development", func(context.Context) (Scope, error) { return v, nil }, nil, nil)
 		must(t, err)
 		_, err = s.authorize(t.Context(), Database)
 		want(t, err, ErrDenied)
@@ -281,11 +296,6 @@ func TestLocal(t *testing.T) {
 		rev, e = s.Upload(ctx, k, replace, 1, sha256.Sum256([]byte("a")), bytes.NewReader([]byte("a")))
 		must(t, e)
 		must(t, s.Delete(ctx, k, Condition{1, rev}))
-		var n int
-		must(t, db.QueryRow("SELECT count(*) FROM arclet_cloud_data.cd_local_blocks").Scan(&n))
-		if n != 0 {
-			t.Fatal("orphaned blocks")
-		}
 		k.Collection = "gallery"
 		_, e = s.Upload(ctx, k, create, 1, sha256.Sum256([]byte("a")), bytes.NewReader([]byte("a")))
 		must(t, e)

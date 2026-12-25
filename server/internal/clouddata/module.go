@@ -29,11 +29,11 @@ const (
 	moduleReadPart = 48 << 10
 )
 
-func NewModuleData(environment, game, build string, account int64, inspect Inspect) (*ModuleData, error) {
+func NewModuleData(environment, game, build string, account int64, inspect Inspect, blobs *Blobs) (*ModuleData, error) {
 	if environment == "" || !gameID.MatchString(game) || !digest.MatchString(build) || account < 0 {
 		return nil, ErrDenied
 	}
-	return &ModuleData{store: Store{env: environment, gameDatabase: true, inspect: inspect},
+	return &ModuleData{store: Store{env: environment, gameDatabase: true, inspect: inspect, blobs: blobs},
 		actor: Scope{Environment: environment, Game: game, BuildSHA512: build, AccountID: account, Server: true}}, nil
 }
 
@@ -47,7 +47,7 @@ func (d *ModuleData) Begin(ctx context.Context, tx *sql.Tx) error {
 	if errors.Is(err, sql.ErrNoRows) {
 		err = ErrDenied
 	}
-	a.CanFiles = a.CanFiles && d.store.inspect != nil
+	a.CanFiles = a.CanFiles && d.store.inspect != nil && d.store.blobs != nil
 	return err
 }
 
@@ -162,28 +162,11 @@ func (d *ModuleData) get(ctx context.Context, k Key, op ModuleOperation) (out Mo
 	if op.Offset >= end {
 		return out, nil
 	}
-	rows, err := d.tx.QueryContext(ctx, "SELECT payload FROM arclet_game_cloud.cd_local_blocks WHERE revision=$1 AND ordinal BETWEEN $2 AND $3 ORDER BY ordinal",
-		out.Revision, op.Offset/blockSize, (end-1)/blockSize)
-	if err != nil {
-		return out, err
+	part := make([]byte, end-op.Offset)
+	if n, err := d.store.blobs.readAt(out.Revision, part, int64(op.Offset)); err != nil || n != len(part) {
+		return out, errors.Join(ErrQuarantine, err)
 	}
-	defer rows.Close()
-	var data []byte
-	for rows.Next() {
-		var part []byte
-		if err = rows.Scan(&part); err != nil {
-			return out, err
-		}
-		data = append(data, part...)
-	}
-	if err = rows.Err(); err != nil {
-		return out, err
-	}
-	from := op.Offset % blockSize
-	if len(data) < from+end-op.Offset {
-		return out, ErrQuarantine
-	}
-	out.Data = data[from : from+end-op.Offset]
+	out.Data = part
 	return out, nil
 }
 
@@ -258,15 +241,7 @@ func (d *ModuleData) write(ctx context.Context, k Key, op ModuleOperation) (out 
 		}
 		sum := sha256.Sum256(body)
 		m.size, m.sha = len(body), sum[:]
-		m.blocks = func(tx *sql.Tx, rev int64) error {
-			for i := 0; i*blockSize < len(body); i++ {
-				part := body[i*blockSize : min((i+1)*blockSize, len(body))]
-				if _, e := tx.ExecContext(ctx, "INSERT INTO arclet_game_cloud.cd_local_blocks(revision,ordinal,payload) VALUES($1,$2,$3)", rev, i, part); e != nil {
-					return e
-				}
-			}
-			return nil
-		}
+		m.body = bytes.NewReader(body)
 	}
 	if op.Owner != 0 && op.Owner != d.actor.AccountID {
 		var known bool

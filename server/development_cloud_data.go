@@ -83,7 +83,11 @@ func developmentCloudHandler(ctx context.Context, c devCredentialConfig, inspect
  AND to_regclass('arclet_cloud_data.cd_local_blocks') IS NOT NULL`).Scan(&isolated); err != nil || !isolated {
 		return nil, errDenied
 	}
-	h, err := clouddata.NewLocalAPI(c.DB, "development", c.verifyDevCloudLaunch, inspect)
+	blobs, err := cloudFilesStorage("development")
+	if err != nil {
+		return nil, err
+	}
+	h, err := clouddata.NewLocalAPI(c.DB, "development", c.verifyDevCloudLaunch, inspect, blobs)
 	if err != nil {
 		return nil, err
 	}

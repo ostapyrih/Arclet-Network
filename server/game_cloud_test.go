@@ -246,6 +246,9 @@ func verifyPrimaryGameCloud(t *testing.T, db *sql.DB) {
 	cfg.modules = &moduleCache{}
 
 	cfg.filesInspect = func(_ context.Context, r io.Reader) error { _, e := io.Copy(io.Discard, r); return e }
+	if cfg.blobs, e = clouddata.OpenBlobs(t.TempDir()); e != nil {
+		t.Fatal(e)
+	}
 	cfg.catalog = func(ctx context.Context, id string) (catalogGame, error) {
 		return verifiedAchievementCatalog(ctx, id, storeRoot, func(ctx context.Context, name string, limit int) ([]byte, error) {
 			raw, ok := docs[strings.TrimSuffix(name, ".sig")]

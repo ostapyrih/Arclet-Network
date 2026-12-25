@@ -61,15 +61,16 @@ type Store struct {
 	consoleKind  Kind
 	resolve      Resolve
 	inspect      Inspect
+	blobs        *Blobs
 	uploads      chan struct{}
 	checkTx      func(context.Context, *sql.Tx, Scope) error
 }
 
-func NewLocal(db *sql.DB, environment string, resolve Resolve, inspect Inspect) (*Store, error) {
+func NewLocal(db *sql.DB, environment string, resolve Resolve, inspect Inspect, blobs *Blobs) (*Store, error) {
 	if db == nil || (environment != "development" && environment != "production") || resolve == nil {
 		return nil, ErrDenied
 	}
-	return &Store{db: db, env: environment, resolve: resolve, inspect: inspect, uploads: make(chan struct{}, 4)}, nil
+	return &Store{db: db, env: environment, resolve: resolve, inspect: inspect, blobs: blobs, uploads: make(chan struct{}, 4)}, nil
 }
 
 func (s *Store) authorize(ctx context.Context, k Kind) (Scope, error) {
@@ -278,7 +279,7 @@ type mutation struct {
 	contentType string
 	doc         any
 	sha         []byte
-	blocks      func(*sql.Tx, int64) error
+	body        io.Reader // contents of a file
 }
 
 // Preflight rejects uploads without holding a connection across untrusted I/O.
@@ -396,8 +397,8 @@ func (s *Store) changeInTx(ctx context.Context, tx *sql.Tx, a Scope, u mutation,
 		if err != nil {
 			return 0, err
 		}
-		if u.blocks != nil {
-			if err = u.blocks(tx, rev); err != nil {
+		if u.body != nil {
+			if err = s.blobs.write(rev, u.body); err != nil {
 				return 0, err
 			}
 		}

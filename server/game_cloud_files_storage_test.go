@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -35,6 +36,11 @@ func verifyPrimaryFilesStorage(t *testing.T, db *sql.DB, game string) {
 	run(`INSERT INTO arclet_game_cloud.cd_collections(environment,game,name,kind,schema_version,access_rules)
  VALUES('development',$1,'storage','files',1,$2::jsonb)`, game, rules)
 	exp := time.Now().Add(time.Minute)
+	dir := t.TempDir()
+	blobs, e := clouddata.OpenBlobs(dir)
+	if e != nil {
+		t.Fatal(e)
+	}
 	h, e := clouddata.NewGameCloudAPI(db, func(_ context.Context, _ *sql.Tx, token string) (clouddata.Launch, error) {
 		a := clouddata.Scope{Environment: "development", Game: game, BuildSHA512: strings.Repeat("a", 128), Version: 1, AccountID: 1, Device: "fixture", Expires: exp, CanFiles: true}
 		switch token {
@@ -47,7 +53,7 @@ func verifyPrimaryFilesStorage(t *testing.T, db *sql.DB, game string) {
 			return clouddata.Launch{}, clouddata.ErrDenied
 		}
 		return clouddata.Launch{Scope: a, Channel: "developer"}, nil
-	}, func(_ context.Context, r io.Reader) error { _, err := io.Copy(io.Discard, r); return err })
+	}, func(_ context.Context, r io.Reader) error { _, err := io.Copy(io.Discard, r); return err }, blobs)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -85,6 +91,45 @@ func verifyPrimaryFilesStorage(t *testing.T, db *sql.DB, game string) {
 	if fmt.Sprint(loaded.Body.String(), ":", loaded.Header().Get("Content-Type")) != "hello:application/octet-stream" {
 		t.Fatal("wrong file payload")
 	}
+	// Contents that an earlier version kept in the database move to the directory.
+	stored := func() []string {
+		t.Helper()
+		found, e := filepath.Glob(filepath.Join(dir, "*", rev))
+		if e != nil {
+			t.Fatal(e)
+		}
+		return found
+	}
+	if len(stored()) != 1 {
+		t.Fatal("contents are not in the directory")
+	}
+	if e = os.Remove(stored()[0]); e != nil {
+		t.Fatal(e)
+	}
+	requestFile("GET", "files-fixture", "", nil, 422)
+	run("INSERT INTO arclet_game_cloud.cd_local_blocks(revision,ordinal,payload) VALUES($1,1,'lo'),($1,0,'hel')", rev)
+	if e = blobs.Import(t.Context(), db); e != nil {
+		t.Fatal(e)
+	}
+	if got := requestFile("GET", "files-fixture", "", nil, 200).Body.String(); got != "hello" {
+		t.Fatal(got)
+	}
+	// Cleanup keeps files with a row and moves the others to the trash.
+	old := time.Now().Add(-48 * time.Hour)
+	sweep := func(want string) {
+		t.Helper()
+		if e := os.Chtimes(stored()[0], old, old); e != nil {
+			t.Fatal(e)
+		}
+		if e := blobs.Sweep(t.Context(), db); e != nil {
+			t.Fatal(e)
+		}
+		if got := stored(); len(got) != 1 || (filepath.Base(filepath.Dir(got[0])) == "trash") != (want == "trash") {
+			t.Fatal(want, got)
+		}
+	}
+	sweep("kept")
 	requestFile("DELETE", "files-fixture", rev, nil, 204)
+	sweep("trash")
 	requestFile("GET", "files-fixture", "", nil, 404)
 }

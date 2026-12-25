@@ -66,6 +66,8 @@ file fails its SHA-256 check.
   builds and publishes the tested Linux AMD64 and ARM64 image to GHCR.
   Production deployment is opt-in and uses an exact digest, not a mutable tag.
   Follow the [server setup runbook](docs/image-deploy.md) before enabling it.
+- Player files, the Store copy, backups and host names:
+  [data on the server](docs/server-data.md).
 
 Point your DNS A record at the host and add AAAA only if IPv6 works. Adapt the
 [example Caddy site](docs/Caddyfile) to your domain and validate before reloading.
