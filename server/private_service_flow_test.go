@@ -36,6 +36,7 @@ func TestPrivateServiceFlow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Setenv("ARCLET_FILES_DIR", t.TempDir())
 	pw := secret(32)
 	pwFile := filepath.Join(t.TempDir(), "pg-pass")
 	if err := os.WriteFile(pwFile, []byte(pw+"\n"), 0600); err != nil {

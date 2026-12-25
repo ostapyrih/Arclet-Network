@@ -25,11 +25,3 @@ jobs:
           cat "$RUNNER_TEMP/storage.log"
           grep -E -- '--- FAIL|_test\.go:[0-9]+|panic' "$RUNNER_TEMP/storage.log" | head -8 | cut -c1-600 | sed 's/^ */::error::/'
           exit 1
-      - name: Compare with main (temporary)
-        if: always()
-        run: |
-          export PATH="$(pg_config --bindir):$PATH" ARCLET_ISOLATED_SERVICES=1 CGO_ENABLED=0
-          git clone -q --depth 1 --branch main "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" "$RUNNER_TEMP/main"
-          cd "$RUNNER_TEMP/main"
-          go test -count=1 -run '^(TestPrivateServiceFlow|TestLocal|TestLocalAPI)$' ./server ./server/internal/clouddata > ../main.log 2>&1 && { echo '::notice::main passes'; exit; }
-          grep -E -- '--- FAIL|_test\.go:[0-9]+|panic' ../main.log | head -8 | cut -c1-600 | sed 's/^ */::warning::MAIN /'
