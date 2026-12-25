@@ -42,7 +42,7 @@ func TestDeveloperListingReview(t *testing.T) {
 		return id
 	}
 	owner, reviewer, other := account("ListingOwner"), account("ListingReviewer"), account("ListingOther")
-	exec("INSERT INTO developer_reviewers VALUES($1)", reviewer)
+	exec("INSERT INTO staff(account_id,role) VALUES($1,'reviewer')", reviewer)
 	game, digest := "listing-fixture", strings.Repeat("a", 128)
 	icon := strings.Repeat("b", 128) + ".png"
 	exec(`INSERT INTO developer_projects(game,owner_id,title,title_en,description_en,assets,services_revision)
@@ -50,7 +50,12 @@ func TestDeveloperListingReview(t *testing.T) {
 	call := func(uid int64, in request, want error) result {
 		t.Helper()
 		var out result
-		if err := developerProject(ctx, tx, uid, in, &out); !errors.Is(err, want) {
+		act := developerProject
+		switch in.Action {
+		case "queue", "approveListing", "publish", "publishListing", "changes":
+			act = adminAction
+		}
+		if err := act(ctx, tx, uid, in, &out); !errors.Is(err, want) {
 			t.Fatalf("%s: got %v, want %v", in.Action, err, want)
 		}
 		return out
@@ -187,10 +192,10 @@ func TestDeveloperListingReview(t *testing.T) {
 		Assets      map[string]string
 		Genre       string
 	}
-	if err := json.Unmarshal(out.Developer, &queue); err != nil ||
+	if err := json.Unmarshal(out.Admin, &queue); err != nil ||
 		len(queue) != 1 || queue[0].SHA != nil || !queue[0].ListingOnly ||
 		queue[0].Description != "Before review" || queue[0].Assets["icon"] != icon || queue[0].Genre != "puzzle" {
-		t.Fatalf("expected a frozen, build-free review: %s (%v)", out.Developer, err)
+		t.Fatalf("expected a frozen, build-free review: %s (%v)", out.Admin, err)
 	}
 	id := queue[0].ID
 	call(other, request{Action: "approveListing", Job: id}, errDenied)
@@ -212,15 +217,15 @@ func TestDeveloperListingReview(t *testing.T) {
 		t.Fatal("Listing dispatch omitted committed generation")
 	}
 	var snapshot map[string]any
-	if err := json.Unmarshal(dispatched.Developer, &snapshot); err != nil ||
+	if err := json.Unmarshal(dispatched.Admin, &snapshot); err != nil ||
 		snapshot["kind"] != "listing" || snapshot["description_en"] != "Before review" || snapshot["genre"] != "puzzle" || snapshot["sha512"] != nil {
-		t.Fatalf("dispatch should contain the frozen listing and no build: %s (%v)", dispatched.Developer, err)
+		t.Fatalf("dispatch should contain the frozen listing and no build: %s (%v)", dispatched.Admin, err)
 	}
 	call(reviewer, request{Action: "publishListing", Job: id}, errConflict)
 	exec("UPDATE developer_submissions SET workflow_failed=true,workflow_run=42 WHERE id=$1", id)
 	retry := call(reviewer, request{Action: "publishListing", Job: id}, nil)
-	if string(retry.Developer) != string(dispatched.Developer) {
-		t.Fatalf("retry must send the same reviewed snapshot: %s vs %s", retry.Developer, dispatched.Developer)
+	if string(retry.Admin) != string(dispatched.Admin) {
+		t.Fatalf("retry must send the same reviewed snapshot: %s vs %s", retry.Admin, dispatched.Admin)
 	}
 	exec("UPDATE developer_submissions SET workflow_run=43 WHERE id=$1", id)
 	if err := markFixturePublication(ctx, tx, catalogGame{ID: "wrong-game", ListingReviewID: id}); err != nil {
@@ -232,8 +237,8 @@ func TestDeveloperListingReview(t *testing.T) {
 	if err := markFixturePublication(ctx, tx, catalogGame{ID: game, ListingReviewID: id}); err != nil {
 		t.Fatal(err)
 	}
-	if out := call(reviewer, request{Action: "queue"}, nil); string(out.Developer) != "[]" {
-		t.Fatalf("published listing should move out of queue: %s", out.Developer)
+	if out := call(reviewer, request{Action: "queue"}, nil); string(out.Admin) != "[]" {
+		t.Fatalf("published listing should move out of queue: %s", out.Admin)
 	}
 	if err := tx.QueryRowContext(ctx, `SELECT status FROM developer_submissions WHERE id=$1`, id).Scan(&status); err != nil || status != "published" {
 		t.Fatalf("signed listing marker should confirm publication: %q, %v", status, err)
@@ -295,7 +300,7 @@ func TestDeveloperListingReview(t *testing.T) {
 		t.Fatal(err)
 	}
 	build := call(reviewer, request{Action: "publish", Job: buildID}, nil)
-	if err := json.Unmarshal(build.Developer, &snapshot); err != nil || snapshot["genre"] != "strategy" || snapshot["source_digest"] != digest {
-		t.Fatalf("full build dispatch should contain the frozen category and build: %s (%v)", build.Developer, err)
+	if err := json.Unmarshal(build.Admin, &snapshot); err != nil || snapshot["genre"] != "strategy" || snapshot["source_digest"] != digest {
+		t.Fatalf("full build dispatch should contain the frozen category and build: %s (%v)", build.Admin, err)
 	}
 }

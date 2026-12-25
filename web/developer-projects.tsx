@@ -18,7 +18,7 @@ import {openDeveloperPage} from './developer-navigation'
 import {iconPaths} from './store-media'
 import {useStoreCatalog} from './store-catalog'
 import {Dropdown} from './dropdown'
-import {genreLabel,isStoreGenre,storeGenres} from './store-genres'
+import {isStoreGenre,storeGenres} from './store-genres'
 import {Capabilities} from './project-settings'
 import {consoleLabel} from './companion'
 import {useSettings} from './service-settings'
@@ -32,35 +32,33 @@ import type {Build,Release,State,Submission,Upload} from './developer-releases'
 import './developer-releases.css'
 import './developer-listing.css'
 
-type Listing = {genre?:string|null; title_en:string; description_en:string; assets:Record<string,string>}
+export type Listing = {genre?:string|null; title_en:string; description_en:string; assets:Record<string,string>}
 const changeLabels = {
   title:t('Title','Назва'),description:t('Description','Опис'),genre:t('Category','Категорія'),
   cover:t('Cover','Обкладинка'),icon:t('Game icon','Іконка гри'),screenshots:t('Screenshots','Скріншоти')
 }
 type ProjectDetail = Project & Listing & {source_upload_bytes?:number;uploads:Upload[];legacy_version?:number; listing_changes?:(keyof typeof changeLabels)[]; cover_removed?:boolean; icon_removed?:boolean; listing_review_allowed:boolean; listing_has_changes:boolean; listing_revision:number; builds:Build[]; submissions:Submission[]; testers:string[];test_group?:TestGroupState}
-type Review = ({version:number;sha512:string;builds:Build[];listing_only:false}|{listing_only:true;removed_assets?:('cover'|'icon')[]}) & Listing & {id:number; project:string; title:string; description:string; nick:string; status:'review'|'approved'; dispatch_at:string|null; workflow_run:number|null; workflow_failed:boolean}
 type Fields = Record<string, string | number>
 
 const projectURL = (game:string) => `/developer/games/${encodeURIComponent(game)}/`
-const buildURL = (game:string, hash='') => `/api/v1/developer/builds/${encodeURIComponent(game)}${hash?'/'+hash:''}`
+export const buildURL = (game:string, hash='') => `/api/v1/developer/builds/${encodeURIComponent(game)}${hash?'/'+hash:''}`
 const releaseURL = (game:string, path='') => `/api/v1/developer/releases/${encodeURIComponent(game)}${path}`
-const assetURL = (game:string, key:string) => `/api/v1/developer/assets/${encodeURIComponent(game)}/${encodeURIComponent(key)}`
-const assetSlots = {
+export const assetURL = (game:string, key:string) => `/api/v1/developer/assets/${encodeURIComponent(game)}/${encodeURIComponent(key)}`
+export const assetSlots = {
   cover:t('Cover','Обкладинка'),
   icon:t('Game icon','Іконка гри'),
   ...Object.fromEntries(Array.from({length:6},(_,i)=>[`screen${i+1}`,`${t('Screenshot','Скріншот')} ${i+1}`]))
 }
-const submissionStatus = {review:t('In review','На перевірці'), changes:t('Changes requested','Потрібні зміни'), approved:t('Publishing via GitHub Actions','Публікується через GitHub Actions'), published:t('Published','Опубліковано')}
-const actionsURL = (run:number|null) => `https://github.com/ostapyrih/Arclet-Store/actions/${run?`runs/${run}`:'workflows/publish.yml'}`
+export const submissionStatus = {review:t('In review','На перевірці'), changes:t('Changes requested','Потрібні зміни'), approved:t('Publishing via GitHub Actions','Публікується через GitHub Actions'), published:t('Published','Опубліковано')}
 
 class ProjectIDConflict extends Error {}
 
-async function project<T>(action:string, fields:Fields={}, signal?:AbortSignal):Promise<{developer?:T; reviewer?:boolean; next?:number; environment?:string}> {
+async function project<T>(action:string, fields:Fields={}, signal?:AbortSignal):Promise<{developer?:T; next?:number; environment?:string}> {
   const response = await fetch('/api/v1/id/developer', {
     method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({action,...fields}), signal
   })
   if(action==='create'&&response.status===409) throw new ProjectIDConflict()
-  if((action==='submit'||action==='publish')&&response.status===422){
+  if(action==='submit'&&response.status===422){
     const failure=await response.json().catch(()=>null)
     const upgrade=typeof failure?.error==='string'&&failure.error.match(/^New uploads and build releases require Arclet SDK (\d+\.\d+\.\d+)\./)
     if(upgrade)throw Error(t(`This build needs Arclet SDK ${upgrade[1]}. Rebuild and upload it again before submitting for review.`,
@@ -72,8 +70,6 @@ async function project<T>(action:string, fields:Fields={}, signal?:AbortSignal):
     :action==='submitListing'?t('Refresh the listing. Only saved changes to a published game can be submitted when no review is open.','Оновіть лістинг. Подати можна лише збережені зміни до опублікованої гри без активного рев’ю.')
     :t('This action conflicts with the current state. Check the Game ID, fields, or review status.','Ця дія суперечить поточному стану. Перевірте ID гри, поля або стан перевірки.'))
   if(response.status===401||response.status===403) throw Error(t('You do not have access to this action.','У вас немає доступу до цієї дії.'))
-  if((action==='publish'||action==='publishListing')&&response.status===503) throw Error(t('Publishing via GitHub Actions is not configured.','Публікацію через GitHub Actions не налаштовано.'))
-  if((action==='publish'||action==='publishListing')&&response.status===502) throw Error(t('GitHub did not confirm the run. Check Actions; you can retry in 5 minutes.','GitHub не підтвердив запуск. Перевірте Actions; повторити можна за 5 хвилин.'))
   if(!response.ok) throw Error(t('The Developer Console is temporarily unavailable.','Кабінет розробника тимчасово недоступний.'))
   return response.json()
 }
@@ -83,8 +79,6 @@ export function DeveloperProjects({game,analytics,nick}:{game:string;nick:string
   const [detail,setDetail]=useState<ProjectDetail>()
   const testNow=useTestBuildClock(detail?.builds)
   const [projects,setProjects]=useState<Project[]>([])
-  const [queue,setQueue]=useState<Review[]>([])
-  const [reviewer,setReviewer]=useState(false)
   const [busy,setBusy]=useState(false)
   const [error,setError]=useState('')
   const [revision,setRevision]=useState(0)
@@ -94,7 +88,6 @@ export function DeveloperProjects({game,analytics,nick}:{game:string;nick:string
   const [dropTarget,setDropTarget]=useState('')
   const networkArg=location.origin==='https://arclet.ostapyrih.com'?'':' --network '+location.origin
   const path=location.pathname
-  const review=path==='/developer/review/'
   const analyticsPage=path==='/developer/analytics/'||path==='/developer/usage/'
   const creating=path==='/developer/new/'
   const requestedView=new URLSearchParams(location.search).get('view')
@@ -174,29 +167,18 @@ export function DeveloperProjects({game,analytics,nick}:{game:string;nick:string
     if(creating)return
     const ctrl=new AbortController()
     const failed=(reason:unknown)=>{if(!ctrl.signal.aborted)setError(reason instanceof Error?reason.message:t('Connection unavailable.','Немає з’єднання.'))}
-    if(review){
-      project<Review[]>('queue',{},ctrl.signal).then(data=>{
-        if(!ctrl.signal.aborted){
-          setDev(data.environment==="development")
-          setQueue(data.developer||[])
-          setLoaded(true)
-        }
-      }).catch(failed)
-    }else{
-      project<Project[]>('list',{},ctrl.signal).then(async data=>{
-        if(ctrl.signal.aborted)return
-        setDev(data.environment==="development")
-        setReviewer(Boolean(data.reviewer))
-        setProjects(data.developer||[])
-        if(game&&data.developer?.some(p=>p.game===game&&(view!=='analytics'||p.owned))){
-          const selected=await project<ProjectDetail>('get',{game},ctrl.signal)
-          if(!ctrl.signal.aborted)setDetail(selected.developer)
-        }
-        if(!ctrl.signal.aborted)setLoaded(true)
-      }).catch(failed)
-    }
+    project<Project[]>('list',{},ctrl.signal).then(async data=>{
+      if(ctrl.signal.aborted)return
+      setDev(data.environment==="development")
+      setProjects(data.developer||[])
+      if(game&&data.developer?.some(p=>p.game===game&&(view!=='analytics'||p.owned))){
+        const selected=await project<ProjectDetail>('get',{game},ctrl.signal)
+        if(!ctrl.signal.aborted)setDetail(selected.developer)
+      }
+      if(!ctrl.signal.aborted)setLoaded(true)
+    }).catch(failed)
     return ()=>ctrl.abort()
-  },[game,review,view,revision,listingRevision,creating])
+  },[game,view,revision,listingRevision,creating])
 
   async function perform(action:()=>Promise<void>, message=t('Saved.','Збережено.')) {
     if(busy)return
@@ -394,72 +376,9 @@ export function DeveloperProjects({game,analytics,nick}:{game:string;nick:string
   const toolbar=<DeveloperTabs label={t('Developer Console','Кабінет розробника')} variant="projects"
     active={analyticsPage?'analytics':'projects'} tabs={[
       {id:'projects',label:t('Projects','Проєкти'),href:'/developer/'},
-      {id:'analytics',label:t('Analytics','Аналітика'),href:'/developer/analytics/'},
-      ...(reviewer?[{id:'review',label:t('Review queue','Черга перевірки'),href:'/developer/review/'}]:[])
+      {id:'analytics',label:t('Analytics','Аналітика'),href:'/developer/analytics/'}
     ]}/>
   if(analyticsPage)return <AnalyticsOverview navigation={toolbar}/>
-  if(review)return <div className="dev-panel">
-    {home}
-    <header className="dev-heading">
-      <h2>{t('Review queue','Черга перевірки')}</h2>
-      <button className="dev-secondary" onClick={()=>setRevision(n=>n+1)}>{t('Refresh','Оновити')}</button>
-    </header>
-    {status}
-    {!loaded&&!error&&<p>{t('Loading…','Завантаження…')}</p>}
-    {loaded&&!queue.length&&!error&&<p>{t('No submissions to review.','Немає заявок на перевірку.')}</p>}
-    {queue.map(item=>{
-      const approved=item.status==='approved'
-      const retry=approved&&(item.workflow_failed||(
-        item.workflow_run===null&&item.dispatch_at!==null&&Date.now()-Date.parse(item.dispatch_at)>=300_000
-      ))
-      return <article className="dev-review" key={item.id}>
-      <h3>{item.title_en||item.title} · {item.listing_only?t('Store listing','Сторінка в магазині'):version(item.version)}</h3>
-      <p>{item.project} · {item.nick}{item.listing_only?'':' · '+item.builds.map(b=>targetName(b.target)).join(', ')}{isStoreGenre(item.genre)&&` · ${genreLabel(item.genre)}`}</p>
-      {item.listing_only
-        ?<p><a href={storeGamePath(item.project)}>{t('Compare with the published listing','Порівняти з опублікованою сторінкою')}</a></p>
-        :<><PolicyLabel flags={item.builds[0].policy}/>{item.builds.map(b=><div key={b.sha512}><h4>{targetName(b.target)} · <a href={buildURL(item.project,b.sha512)}>{t('Download build','Завантажити збірку')}</a></h4>
-          <BuildDetailsFacts compatibility={b.compatibility} inspection={b.package_inspection}/></div>)}
-          <TestBuild game={item.project} digest={item.sha512} builds={item.builds}/></>}
-      <p>{item.description_en||item.description}</p>
-      {item.title_en&&item.title&&item.title!==item.title_en&&<p lang="uk">{item.title}</p>}
-      {item.description_en&&item.description&&<p lang="uk">{item.description}</p>}
-      <div className="developer-images">
-        {Object.entries(assetSlots).map(([slot,label])=>item.assets[slot]&&
-          <img key={slot} src={assetURL(item.project,item.assets[slot])} alt={label}/>)}
-      </div>
-      {!item.listing_only&&<>
-        <p>{t('Test in Studio:','Тестування у Studio:')} <code>{`./arclet run ${item.project}.arc --test-build`}</code></p>
-      </>}
-      {item.listing_only&&item.removed_assets?.some(slot=>!item.assets[slot])&&
-        <p>{t('Remove from Store:','Прибрати з магазину:')} {item.removed_assets.filter(slot=>!item.assets[slot]).map(slot=>assetSlots[slot]).join(', ')}</p>}
-      {item.status==='review'&&<form onSubmit={event=>{
-        event.preventDefault()
-        const comment=String(new FormData(event.currentTarget).get('comment'))
-        void perform(async()=>{await project('changes',{job:item.id,detail:comment})},t('Changes requested.','Зміни запитано.'))
-      }}>
-        <label>{t('Review feedback','Коментар до перевірки')} <textarea name="comment" maxLength={500} required/></label>
-        <button disabled={busy}>{t('Request changes','Запросити зміни')}</button>
-      </form>}
-       {item.listing_only&&approved&&(!item.dispatch_at||retry)&&<button type="button" disabled={dev||busy}
-         onClick={()=>void perform(async()=>{await project('publishListing',{job:item.id})},t('Listing sent to the Store. The build is unchanged.','Лістинг надіслано в магазин. Збірка не змінюється.'))}>
-         {dev?t('Publish in Production','Публікація лише в Production'):retry?t('Retry listing publication','Повторити публікацію лістингу'):t('Publish listing','Опублікувати лістинг')}
-       </button>}
-       {approved&&(!item.listing_only||!!item.dispatch_at)&&<p>
-         {item.workflow_failed?t('Publication failed.','Не вдалося опублікувати.')
-           :retry?t('GitHub did not confirm the run.','GitHub не підтвердив запуск.')
-           :submissionStatus.approved}{' '}
-         <a href={actionsURL(item.workflow_run)}>{t('View GitHub Actions','Переглянути GitHub Actions')}</a>
-       </p>}
-       {item.listing_only&&item.status==='review'&&<button type="button" disabled={busy}
-         onClick={()=>void perform(async()=>{await project('approveListing',{job:item.id})},t('Listing approved. Nothing was published.','Лістинг схвалено. Опубліковану сторінку не змінено.'))}>
-         {t('Approve listing','Схвалити лістинг')}
-       </button>}
-       {!item.listing_only&&(!approved||retry)&&<button disabled={dev||busy}
-         onClick={()=>void perform(async()=>{await project('publish',{job:item.id})},t('Release sent to GitHub Actions.','Випуск надіслано в GitHub Actions.'))}>
-         {dev?t('Publish in Production','Публікація лише в Production'):retry?t('Retry publishing','Повторити публікацію'):t('Publish to Store','Опублікувати в магазині')}
-       </button>}
-     </article>})}
-  </div>
   if(game){
     if(!loaded)return <div className="dev-panel">{home}{status}{!error&&<p>{t('Loading project…','Завантаження проєкту…')}</p>}</div>
     const entry=projects.find(p=>p.game===game)
@@ -701,7 +620,7 @@ export function DeveloperProjects({game,analytics,nick}:{game:string;nick:string
 
 type Console={number:number;name?:string;owner:boolean;online:boolean;free:number;queue:{id:number;state:string;detail:string}[]}
 
-function TestBuild({game,digest,builds,development=false}:{game:string;digest:string;builds:Build[];development?:boolean}){
+export function TestBuild({game,digest,builds,development=false}:{game:string;digest:string;builds:Build[];development?:boolean}){
   const policy=builds[0].policy
   const [devices,setDevices]=useState<Console[]>()
   const [message,setMessage]=useState('')

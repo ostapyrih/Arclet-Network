@@ -39,7 +39,7 @@ func privateBuildAccess(game, account, hash string, requirePermit bool) string {
  WHERE b.project=` + game + ` AND b.sha512=` + hash + permit + ` AND (
  p.owner_id=` + account + ` OR ((` + groupDownloadableBuild + `) AND
  EXISTS(SELECT FROM developer_testers t WHERE t.project=b.project AND t.account_id=` + account + `))
- OR (EXISTS(SELECT FROM developer_reviewers r WHERE r.account_id=` + account + `) AND
+ OR (EXISTS(SELECT FROM staff r WHERE r.account_id=` + account + `) AND
  EXISTS(SELECT FROM developer_submissions s JOIN developer_submission_builds f ON f.submission_id=s.id
  WHERE f.project=b.project AND f.sha512=b.sha512 AND s.status IN ('review','approved')))))`
 }

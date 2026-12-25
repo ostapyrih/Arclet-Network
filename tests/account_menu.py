@@ -12,7 +12,7 @@ mode = {'nick':long, 'avatar':'e'*144, 'signed_in':True}
 probe = []
 files = v1_documents(dict(games=[dict(id='demo', version='1.0.0', name={'en':'Demo Game','uk':'Демо гра'})]))
 paths = ('/store/','/id/','/profile/','/social/','/id/account/','/developer/',
-         '/developer/games/demo/','/developer/cli/','/developer/analytics/','/developer/review/','/developer/tester-invite/')
+         '/developer/games/demo/','/developer/cli/','/developer/analytics/','/admin/','/developer/tester-invite/')
 
 with sync_playwright() as pw:
     browser = pw.chromium.launch(executable_path=os.getenv('CHROMIUM', '/usr/bin/chromium'),
@@ -180,8 +180,7 @@ with sync_playwright() as pw:
                     expect(page.locator('.site-nav').get_by_role('link',name=name,exact=True)).to_have_count(0)
             for path, container in (('/developer/', '.projects-heading'),
                                     ('/developer/games/demo/', '.dev-release-header'),
-                                    ('/developer/analytics/', '.analytics-overview'),
-                                    ('/developer/review/', '.profile-heading')):
+                                    ('/developer/analytics/', '.analytics-overview')):
                 page.goto(base+path)
                 docs = page.locator(container).get_by_role('link', name='Docs' if locale=='en' else 'Документація', exact=True)
                 expect(docs).to_have_count(1)

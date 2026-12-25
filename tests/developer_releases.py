@@ -20,7 +20,6 @@ original = '0' * 128
 older, newer, future = (char * 128 for char in 'abc')
 shot1, shot2 = (char * 128 + '.png' for char in 'de')
 sql(f"""UPDATE developer_projects SET genre='simulation',assets='{{"screen1":"{shot1}","screen2":"{shot2}"}}' WHERE game='{game}';
-        INSERT INTO developer_reviewers SELECT id FROM accounts WHERE nick='{nick}';
         INSERT INTO developer_builds(project,sha512,version,bytes,architectures,original_release)
           VALUES('{game}','{original}',256,62000,'ESP32 / S3',true);
         INSERT INTO developer_builds(project,sha512,version,bytes,architectures) VALUES
@@ -65,7 +64,6 @@ with sync_playwright() as pw:
     login(owner_cookie)
     use_v1_catalog(page, [dict(id=game,version='0.1.1',cover=cover)])
     page.goto(base+'/developer/')
-    expect(page.get_by_role('link',name='Review queue')).to_be_visible()
     page.get_by_role('link',name='Orbital Garden',exact=False).click()
     expect(page.get_by_role('link',name='Overview')).to_have_attribute('aria-current','page')
     expect(page.locator('.release-main-text').first).to_have_text('v0.1.1')

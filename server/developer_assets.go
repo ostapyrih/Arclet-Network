@@ -49,7 +49,7 @@ func developerAssets(db *sql.DB, slots chan struct{}) http.Handler {
 			err = db.QueryRowContext(ctx, `SELECT EXISTS(SELECT FROM developer_projects p WHERE p.game=$1 AND
 			 (NOT $4 OR p.owner_id=$2) AND (((p.owner_id=$2 OR EXISTS(SELECT FROM developer_testers WHERE project=p.game AND account_id=$2))
 			  AND EXISTS(SELECT FROM jsonb_each_text(p.assets) WHERE value=$3)
-			 OR (p.owner_id=$2 OR EXISTS(SELECT FROM developer_reviewers WHERE account_id=$2))
+			 OR (p.owner_id=$2 OR EXISTS(SELECT FROM staff WHERE account_id=$2))
 			  AND EXISTS(SELECT FROM developer_submissions s, jsonb_each_text(s.assets)
 			   WHERE s.project=p.game AND value=$3 AND (p.owner_id=$2 OR s.status IN ('review','approved'))))))`,
 				game, uid, key, cli).Scan(&allowed)

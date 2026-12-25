@@ -27,7 +27,7 @@ with sync_playwright() as pw:
     page = browser.new_page(viewport=dict(width=1120,height=740),is_mobile=True,has_touch=True)
     page.set_default_timeout(5000)
     page.add_init_script("if (!localStorage.getItem('arclet-language'))localStorage.setItem('arclet-language','en')")
-    mode = {'projects':projects,'reviewer':True,'catalog':True}
+    mode = {'projects':projects,'catalog':True}
     reads = []
     def route(r):
         url = r.request.url
@@ -50,7 +50,7 @@ with sync_playwright() as pw:
                 mode['projects']=[*mode['projects'],dict(game=req['game'],title=req['titleEN'],owned=True)]
                 r.fulfill(json={})
             else:
-                r.fulfill(json=dict(reviewer=mode['reviewer'],developer=mode['projects'] if action=='list' else []))
+                r.fulfill(json=dict(developer=mode['projects'] if action=='list' else []))
         elif proxy_path(url):
             path=proxy_path(url)
             assert path in files and '/games/' not in path, path
@@ -76,7 +76,7 @@ with sync_playwright() as pw:
         }''')
     style=tab_style(toolbar)
     assert style[0]==style[1]=='4px' and style[2]==style[3]
-    for target,label in [('analytics/','Analytics'),('review/','Review queue')]:
+    for target,label in [('analytics/','Analytics')]:
         expect(page.get_by_role('link',name=label)).to_have_attribute('href','/developer/'+target)
     search=page.get_by_role('searchbox')
     search.fill('CITY')
@@ -204,7 +204,7 @@ with sync_playwright() as pw:
             expect(nav.get_by_role('link',name=last)).to_have_attribute('aria-current','page')
             assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'),(locale,width,'project',page.evaluate("""[...document.querySelectorAll('body *')].filter(e=>e.getBoundingClientRect().right>innerWidth).map(e=>[e.className,e.getBoundingClientRect().right])"""))
     page.set_viewport_size(dict(width=360,height=800))
-    mode.update(projects=[projects[1]],reviewer=False,catalog=False)
+    mode.update(projects=[projects[1]],catalog=False)
     page.goto(base+'/developer/')
     expect(page.get_by_role('link',name='Черга перевірки')).to_have_count(0)
     expect(page.get_by_text('Магазин недоступний')).to_be_visible()

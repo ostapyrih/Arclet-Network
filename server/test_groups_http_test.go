@@ -64,7 +64,7 @@ func TestTesterGroupsHTTP(t *testing.T) {
 	}()
 	exec("INSERT INTO developer_projects(game,owner_id,title) VALUES($1,$2,'A game')", game, owner.id)
 	exec("INSERT INTO developer_testers(project,account_id) VALUES($1,$2)", game, tester.id)
-	exec("INSERT INTO developer_reviewers(account_id) VALUES($1)", reviewer.id)
+	exec("INSERT INTO staff(account_id,role) VALUES($1,'reviewer')", reviewer.id)
 	device, deviceToken := secret(32), secret(32)
 	var console int64
 	if err := db.QueryRow("INSERT INTO consoles(device,owner_id) VALUES($1,$2) RETURNING number", digest(device), tester.id).Scan(&console); err != nil {

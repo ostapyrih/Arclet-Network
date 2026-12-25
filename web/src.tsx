@@ -3,6 +3,7 @@ import {invitePath,validTestInvite} from './test-group-api'
 import {Actions} from './actions'
 import {hasPixelAvatar,PixelAvatar} from './pixel-avatar'
 import {ModalFrame} from './modal-frame'
+import {Admin,adminTitle,type Role} from './admin'
 import {Developer} from './developer'
 import {followDeveloperLink,useDeveloperRoute} from './developer-navigation'
 import {DeveloperDocsLink} from './developer-docs'
@@ -17,7 +18,7 @@ import {createRoot} from 'react-dom/client'
 import './app.css'
 import './consoles.css'
 
-type Account = {nick: string; avatar?:string; recovery?: string}
+type Account = {nick: string; avatar?:string; recovery?: string; role?: Role}
 const labels = {login:t('Sign in','Увійти'), register:t('Create an Arclet ID','Створити Arclet ID'), recover:t('Recover account','Відновити обліковий запис'), approve:t('Confirm code','Підтвердити код'), logout:t('Sign out','Вийти')}
 type Mode = keyof typeof labels
 class SignedOut extends Error {}
@@ -39,6 +40,7 @@ const inviteToken=testerInvite?location.hash.slice(1):''
 // never reaches the server, and clearing it avoids leaving it in history.
 if(testerInvite&&location.hash)history.replaceState(history.state,'',location.pathname+location.search)
 const developer=!testerInvite&&location.pathname.startsWith('/developer/')
+const admin=location.pathname.startsWith('/admin/')
 const profile=location.pathname==='/profile/'
 const settings=location.pathname==='/id/account/'
 const social=location.pathname==='/social/'
@@ -51,7 +53,7 @@ const profileTitle=t('My profile','Мій профіль')
 const communityTitle=t('Community','Спільнота')
 const consolesTitle=t('Consoles','Консолі')
 document.documentElement.lang=language
-document.title=shop?'Arclet Store':`${testerInvite?t('Test group invitation','Запрошення до тестової групи'):settings?accountSettingsTitle:developer?developerTitle:profile?profileTitle:social?communityTitle:consolesTitle} · Arclet`
+document.title=shop?'Arclet Store':`${testerInvite?t('Test group invitation','Запрошення до тестової групи'):settings?accountSettingsTitle:developer?developerTitle:admin?adminTitle:profile?profileTitle:social?communityTitle:consolesTitle} · Arclet`
 function changeLanguage(next:string){
  if(language===next)return
  // The deliberate locale switch reloads the document. Carry the in-flight
@@ -115,7 +117,7 @@ function App(){
       <a className="brand" href={language==='uk'?homePath+'?lang=uk':homePath} aria-label={t('Arclet home','Головна Arclet')}><svg width="26" height="23" viewBox="0 0 10 8" aria-hidden="true"><path fill="currentColor" fillRule="evenodd" d="M3 0h4v1h1v2h1v2h1v3H7V6H3v2H0V5h1V3h1V1h1zM4 3v2h2V3z"/></svg>Arclet <span>{shop?'Store':'ID'}</span></a>
        <nav className="site-nav" aria-label={t('Main navigation','Головна навігація')}>
          <a href={back} aria-current={shop?'page':undefined}>{t('Store','Магазин')}</a>
-         <a href="/id/" aria-current={!testerInvite&&!developer&&!publicPage&&!social&&!profile&&!settings?'page':undefined}>{consolesTitle}</a>
+         <a href="/id/" aria-current={!testerInvite&&!developer&&!admin&&!publicPage&&!social&&!profile&&!settings?'page':undefined}>{consolesTitle}</a>
          <a href="/social/" aria-current={social?'page':undefined}>{communityTitle}</a>
        </nav>
        <Actions label={t('Account menu','Меню акаунта')+(user?' · @'+user.nick:'')} trigger={<>
@@ -127,6 +129,7 @@ function App(){
        </>}>
         <a href="/profile/" aria-current={profile?'page':undefined}>{profileTitle}</a>
         <a href="/developer/" aria-current={developer&&!legacyCLI?'page':undefined}>{developerTitle}</a>
+        {user?.role&&<a href="/admin/" aria-current={admin?'page':undefined}>{adminTitle}</a>}
         {signedIn&&<a href="/id/account/" aria-current={accountPage?'page':undefined}>{accountSettingsTitle}</a>}
         <div className="arc-language-row">
           <span aria-hidden="true">{t('Language','Мова')}</span>
@@ -147,10 +150,11 @@ function App(){
      </section></div>:
      testerInvite&&(!validTestInvite(inviteToken)||signedIn)?<TesterInvite key={user?.nick} nick={user?.nick} token={inviteToken}/>:
      accountPage&&signedIn?<AccountSettings key={user.nick} user={user} route={route} legacy={legacyCLI} onSignedOut={onSignedOut}/>:
-     (developer||social||profile)&&user&&!user.recovery?<div className="profile-page" onClick={developer?followDeveloperLink:undefined}>
+     (developer||admin||social||profile)&&user&&!user.recovery?<div className="profile-page" onClick={developer?followDeveloperLink:undefined}>
        {developer&&!legacyCLI&&<div className="profile-heading developer-profile-heading"><h1>{developerTitle}</h1><DeveloperDocsLink/></div>}
+       {admin&&<div className="profile-heading"><h1>{adminTitle}</h1></div>}
       {message&&<p role="alert">{message}</p>}
-      {developer?<Developer key={user.nick+":"+path} nick={user.nick}/>:profile?<MyProfile key={user.nick} me={user.nick}
+      {developer?<Developer key={user.nick+":"+path} nick={user.nick}/>:admin?<Admin key={user.nick} role={user.role}/>:profile?<MyProfile key={user.nick} me={user.nick}
         onAvatarChange={avatar=>setUser(current=>current?.nick===user.nick?{...current,avatar}:current)}/>:<Social key={user.nick} me={user.nick}/>}
     </div>:shop?<>{message&&<p role="alert">{message}</p>}<Companion key={user?.nick} nick={user?.nick} shop/></>:signedIn?<>
       {message&&<p className="console-error" role="alert">{message}</p>}

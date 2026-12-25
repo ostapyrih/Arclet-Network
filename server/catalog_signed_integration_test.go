@@ -42,7 +42,7 @@ func TestSignedCatalogReconcilesOnlyExactApprovedDispatch(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	exec("INSERT INTO developer_reviewers(account_id) VALUES($1)", reviewer)
+	exec("INSERT INTO staff(account_id,role) VALUES($1,'reviewer')", reviewer)
 	exec("INSERT INTO developer_projects(game,owner_id,title) VALUES($1,$2,'Big Native Game')", nativeFixtureID, owner)
 	exec("INSERT INTO developer_releases(project,version,source_digest,source_bytes,sdk,declarations) VALUES($1,520,$2,100,'0.2.1','[]')", nativeFixtureID, nativeFixtureSource)
 	exec("INSERT INTO developer_builds(project,sha512,version,bytes,architectures,source_digest,target) VALUES($1,$2,520,$3,'ESP32-S3',$4,'esp32s3')", nativeFixtureID, strings.Repeat("9", 128), nativeFixtureBytes, nativeFixtureSource)

@@ -55,7 +55,7 @@ func TestStoreAnalyticsOverview(t *testing.T) {
 	 ('ov-shared',$2,'Private draft',''),('ov-hidden',$2,'Other title','')`, owner, other)
 	exec("INSERT INTO game_developers(account_id,game) VALUES ($1,'ov-a'),($1,'ov-shared')", owner)
 	exec("INSERT INTO developer_testers(project,account_id) VALUES ('ov-hidden',$1),('ov-a',$2)", owner, tester)
-	exec("INSERT INTO developer_reviewers(account_id) VALUES ($1)", tester)
+	exec("INSERT INTO staff(account_id,role) VALUES($1,'reviewer')", tester)
 	today := time.Now().UTC().Truncate(24 * time.Hour)
 	exec(`INSERT INTO store_downloads_daily VALUES ('ov-a',$1::date,3,2),('ov-b',$1::date-6,4,1),
 	 ('ov-shared',$1::date,1,1),('ov-b',$1::date-29,8,4),('ov-a',$1::date-30,50,50),

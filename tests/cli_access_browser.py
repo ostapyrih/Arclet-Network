@@ -43,7 +43,7 @@ def route(r):
             data={}
         elif action=='cliTokens': data=tokens
         else: raise AssertionError(action)
-        return r.fulfill(json=dict(developer=data,reviewer=True))
+        return r.fulfill(json=dict(developer=data))
     r.fulfill(status=404,body='')
 
 with sync_playwright() as pw:

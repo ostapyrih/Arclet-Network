@@ -101,6 +101,14 @@ func main() {
 	defer db.Close()
 	db.SetMaxOpenConns(12)
 	db.SetMaxIdleConns(3)
+	if len(os.Args) == 3 && os.Args[1] == "admin" {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		if err = grantAdmin(ctx, db, os.Args[2]); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	if len(os.Args) > 1 {
 		if os.Args[1] != "migrate" {
 			log.Fatal("unknown command")
@@ -207,6 +215,7 @@ func main() {
 	handler.Handle("POST /api/v1/developer/test-players/{number}", players)
 	handler.Handle("DELETE /api/v1/developer/test-players/{number}", players)
 	handler.HandleFunc("GET /developer/", func(w http.ResponseWriter, r *http.Request) { http.ServeFile(w, r, "/web/index.html") })
+	handler.HandleFunc("GET /admin/", func(w http.ResponseWriter, r *http.Request) { http.ServeFile(w, r, "/web/index.html") })
 	handler.HandleFunc("GET /id/account/{$}", func(w http.ResponseWriter, r *http.Request) {
 		http.ServeFile(w, r, "/web/index.html")
 	})

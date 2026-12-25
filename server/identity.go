@@ -103,7 +103,8 @@ type result struct {
 	cost           consumption
 	config         *sessionConfig
 	Developer      json.RawMessage `json:"developer,omitempty"`
-	Reviewer       bool            `json:"reviewer,omitempty"`
+	Role           string          `json:"role,omitempty"`
+	Admin          json.RawMessage `json:"admin,omitempty"`
 	PlayScope      string          `json:"playScope,omitempty"`
 	PlayAck        string          `json:"playAck,omitempty"`
 	Usage          []gameUsage     `json:"usage,omitempty"`
@@ -211,6 +212,9 @@ func issue(ctx context.Context, tx *sql.Tx, in request, uid int64, out *result) 
 	out.Token = secret(32)
 	if in.Device == "" {
 		_, err := tx.ExecContext(ctx, "INSERT INTO sessions(digest,account_id,expires) VALUES($1,$2,now()+interval '30 days')", digest(out.Token), uid)
+		if err == nil {
+			out.Role, err = staffRole(ctx, tx, uid)
+		}
 		return err
 	}
 	device := digest(in.Device)
@@ -301,7 +305,7 @@ func action(ctx context.Context, tx *sql.Tx, op string, in request, out *result)
 			return err
 		}
 		return issue(ctx, tx, in, uid, out)
-	case "developer", "usage", "store-analytics", "store-analytics-overview", "profile-activity", "me", "approve", "logout", "devices", "console-unlink", "console-name", "console-developer", "storage-preference", "enqueue", "accept", "reject", "cancel", "sync", "pending", "import", "package", "social", "links", "detach", "lobby", "award-art":
+	case "admin", "developer", "usage", "store-analytics", "store-analytics-overview", "profile-activity", "me", "approve", "logout", "devices", "console-unlink", "console-name", "console-developer", "storage-preference", "enqueue", "accept", "reject", "cancel", "sync", "pending", "import", "package", "social", "links", "detach", "lobby", "award-art":
 		if op == "links" && in.Device != "" {
 			var linked bool
 			if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT FROM profile_links WHERE device=$1 AND slot=$2)", digest(in.Device), in.Slot).Scan(&linked); err != nil || !linked {
@@ -365,6 +369,17 @@ func action(ctx context.Context, tx *sql.Tx, op string, in request, out *result)
 				return errDenied
 			}
 			return developerProject(ctx, tx, uid, in, out)
+		}
+		if op == "admin" {
+			if slot.Valid {
+				return errDenied
+			}
+			return adminAction(ctx, tx, uid, in, out)
+		}
+		if op == "me" && !slot.Valid {
+			if out.Role, err = staffRole(ctx, tx, uid); err != nil {
+				return err
+			}
 		}
 		if op != "me" && op != "logout" && op != "approve" {
 			if op == "lobby" {
@@ -712,6 +727,10 @@ func identityWithCatalog(db *sql.DB, matches *hub, publish storeDispatcher, stor
 				fail(409, err.Error())
 			case errors.Is(err, currentGameSDKRequired), errors.Is(err, errAchievementReviewManifest), errors.Is(err, errAchievementReviewGoal), errors.As(err, &awardGate):
 				fail(422, err.Error())
+			case errors.Is(err, errStaffAccount):
+				fail(404, err.Error())
+			case errors.Is(err, errLastAdmin):
+				fail(409, err.Error())
 			case errors.Is(err, errWorldRetired):
 				fail(http.StatusGone, errWorldRetired.Error())
 			case errors.Is(err, errLobbyRetired):
@@ -737,12 +756,12 @@ func identityWithCatalog(db *sql.DB, matches *hub, publish storeDispatcher, stor
 		if out.cost != (consumption{}) {
 			matches.usage.record(in.Game, 0, out.cost)
 		}
-		if op == "developer" && (in.Action == "publish" || in.Action == "publishListing") {
+		if op == "admin" && (in.Action == "publish" || in.Action == "publishListing") {
 			if out.storeDispatchAt.IsZero() {
 				fail(503, "Release dispatch unavailable")
 				return
 			}
-			run, err := publish(r.Context(), out.Developer)
+			run, err := publish(r.Context(), out.Admin)
 			if err != nil {
 				log.Print(err)
 				fail(502, "GitHub did not confirm the release request. Check the workflow, then retry.")
@@ -754,7 +773,7 @@ func identityWithCatalog(db *sql.DB, matches *hub, publish storeDispatcher, stor
 				fail(503, "GitHub started the workflow but the run could not be recorded")
 				return
 			}
-			out.Developer = nil
+			out.Admin = nil
 		}
 		if op == "lobby" && instanceAction(in.Action) {
 			if err := matches.instanceRequest(ctx, in, &out); err != nil {

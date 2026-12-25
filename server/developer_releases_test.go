@@ -41,7 +41,7 @@ func TestSourceReleaseFlow(t *testing.T) {
 	cookie, cli, other := secret(32), secret(32), secret(32)
 	exec("INSERT INTO sessions(digest,account_id,expires) VALUES($1,$2,now()+interval '1 hour')", digest(cookie), owner)
 	exec("INSERT INTO developer_cli_tokens(digest,account_id) VALUES($1,$2),($3,$4)", digest(cli), owner, digest(other), stranger)
-	exec("INSERT INTO developer_reviewers VALUES($1)", reviewer)
+	exec("INSERT INTO staff(account_id,role) VALUES($1,'reviewer')", reviewer)
 	assets := map[string]string{}
 	for i, slot := range []string{"screen1", "screen2"} {
 		screen := image.NewRGBA(image.Rect(0, 0, 32, 32))
@@ -121,7 +121,6 @@ func TestSourceReleaseFlow(t *testing.T) {
 	source := sourceFixture(game, "1.0.0", "0.2.10", "one")
 	native := func(target byte, version uint32) []byte {
 		return compatibilityFixture(true, func(b []byte) {
-			le.PutUint16(b[fxSDK+4:], 1)
 			le.PutUint32(b[fxManifest+8:], version)
 			b[fxTable] = target
 		})
@@ -276,6 +275,14 @@ func TestSourceReleaseFlow(t *testing.T) {
 		}
 		return out
 	}
+	review := func(in request) result {
+		t.Helper()
+		var out result
+		if err := adminAction(t.Context(), tx, reviewer, in, &out); err != nil {
+			t.Fatal(in.Action, err)
+		}
+		return out
+	}
 	var project struct {
 		Builds []struct {
 			Target string `json:"target"`
@@ -292,7 +299,7 @@ func TestSourceReleaseFlow(t *testing.T) {
 		SHA512 string `json:"sha512"`
 		Builds []struct{ Target, SHA512 string }
 	}
-	if err := json.Unmarshal(act(reviewer, request{Action: "queue"}).Developer, &queue); err != nil || len(queue) != 1 || len(queue[0].Builds) != 2 || queue[0].SHA512 != hashHex(source) {
+	if err := json.Unmarshal(review(request{Action: "queue"}).Admin, &queue); err != nil || len(queue) != 1 || len(queue[0].Builds) != 2 || queue[0].SHA512 != hashHex(source) {
 		t.Fatalf("review queue: %+v %v", queue, err)
 	}
 	var record struct {
@@ -304,11 +311,11 @@ func TestSourceReleaseFlow(t *testing.T) {
 			Compatibility *buildCompatibility
 		}
 	}
-	published := act(reviewer, request{Action: "publish", Job: queue[0].ID})
-	if err := json.Unmarshal(published.Developer, &record); err != nil || record.SourceDigest != hashHex(source) || record.Version != 0x10000 ||
+	published := review(request{Action: "publish", Job: queue[0].ID})
+	if err := json.Unmarshal(published.Admin, &record); err != nil || record.SourceDigest != hashHex(source) || record.Version != 0x10000 ||
 		len(record.Builds) != 2 || record.Builds["esp32"].SHA512 != hashHex(esp32) || record.Builds["esp32s3"].SHA512 != hashHex(s3) ||
 		record.Builds["esp32"].Compatibility == nil || published.storeDispatchAt.IsZero() {
-		t.Fatalf("Store record: %s %v", published.Developer, err)
+		t.Fatalf("Store record: %s %v", published.Admin, err)
 	}
 }
 

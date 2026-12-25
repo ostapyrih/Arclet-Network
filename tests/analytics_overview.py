@@ -48,7 +48,7 @@ def route(r):
     elif url == base+'/api/v1/id/me':
         r.fulfill(status=200 if mode['user'] else 401, json=dict(nick='Dev') if mode['user'] else {})
     elif url == base+'/api/v1/id/developer':
-        r.fulfill(json=dict(developer=[], reviewer=True))
+        r.fulfill(json=dict(developer=[]))
     elif url == base+'/api/v1/id/store-analytics-overview':
         body = r.request.post_data_json
         assert r.request.method == 'POST' and body in ({'period': 7}, {'period': 30})

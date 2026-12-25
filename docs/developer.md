@@ -121,13 +121,16 @@ the downloaded build with clean, offline Studio flash, run
 `Submit for review` submits every target built from the selected sources and a snapshot of
 the listing. A reviewer can download the same packages and request changes or publish it. A release must
 use a higher version than the current Store listing; legacy imports preserve
-their existing Game IDs, credits and licenses. Verify the Arclet ID before
-granting operator-managed reviewer access:
+their existing Game IDs, credits and licenses.
 
-    ./developer-access.sh reviewer-grant DeveloperNick
-    ./developer-access.sh reviewer-revoke DeveloperNick
+Reviews happen on the admin site, `/admin/`. An administrator adds and removes
+reviewers and other administrators there; every decision and role change is in
+its log. The first administrator is named on the server, in the running API
+container (verify the Arclet ID first):
 
-Reviewer and Usage grants do not assign a Store game to an account. For the
+    docker compose exec api /arclet admin Nick
+
+Staff roles and Usage grants do not assign a Store game to an account. For the
 one-time onboarding of ArduBreakout and Arduventure, the operator can create
 projects under the verified Arclet ID from the Compose directory. Set `nick`
 to the intended account and retain only the rows being onboarded:

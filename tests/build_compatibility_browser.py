@@ -35,24 +35,29 @@ uploads, rejected_review_actions = [], []
 def fixture(r):
     global show_new
     url = r.request.url
-    if url.startswith(base+'/developer/') or url.startswith(base+'/store/?test_language='):
+    if url.startswith((base+'/developer/',base+'/admin/')) or url.startswith(base+'/store/?test_language='):
         r.fulfill(path=web/'index.html')
     elif url in (base+'/id/app.js',base+'/id/app.css'):
         r.fulfill(path=web/'dist'/url.split('/')[-1])
     elif url == base+'/api/v1/id/me':
-        r.fulfill(json={'nick':'Example'})
+        r.fulfill(json={'nick':'Example','role':'reviewer'})
     elif url == base+'/api/v1/id/developer':
         action = r.request.post_data_json['action']
-        if action in ('submit','publish'):
+        if action == 'submit':
             rejected_review_actions.append(action)
             r.fulfill(status=422,json={'error':'New uploads and build releases require Arclet SDK 0.2.1. Rebuild with the current pinned Arclet SDK and upload the new .arc.'})
         elif action == 'get':
             r.fulfill(json=dict(developer=dict(project, uploads=[], builds=[build, legacy, pre_compatibility] if show_new else [])))
-        elif action == 'queue':
-            r.fulfill(json=dict(developer=[dict(sha512='1'*128,version=256,builds=[build],id=2,project='jumper',title='Jumper',nick='Example',
-                                               listing_only=False,status='review',assets={})]))
         else:
-            r.fulfill(json=dict(developer=[project],reviewer=True))
+            r.fulfill(json=dict(developer=[project]))
+    elif url == base+'/api/v1/id/admin':
+        action = r.request.post_data_json['action']
+        if action == 'publish':
+            rejected_review_actions.append(action)
+            r.fulfill(status=422,json={'error':'New uploads and build releases require Arclet SDK 0.2.1.'})
+        else:
+            r.fulfill(json=dict(role='reviewer',admin=[dict(sha512='1'*128,version=256,builds=[build],id=2,project='jumper',title='Jumper',nick='Example',
+                                               listing_only=False,status='review',assets={})]))
     elif url == base+'/api/v1/developer/services/jumper':
         r.fulfill(json=dict(revision=0,listing=dict(name=dict(en='Jumper',uk=''),description=dict(en='',uk=''),assets={})))
     elif url == base+'/api/v1/developer/releases/jumper':
@@ -130,13 +135,13 @@ with sync_playwright() as pw:
     expect(page.get_by_role('alert')).to_contain_text('This build needs Arclet SDK 0.2.1.')
     expect(builds.nth(2)).to_contain_text('did not record SDK compatibility details')
     assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
-    page.goto(base+'/developer/review/?test_language=uk')
+    page.goto(base+'/admin/?test_language=uk')
     expect(page.locator('.dev-review .build-inspection-declared')).to_contain_text('0.2.0')
     expect(page.locator('.dev-review .build-inspection-declared')).to_contain_text('Заявлені дозволи')
     expect(page.locator('.dev-review .build-inspection-verified')).to_contain_text('Перевірено в пакеті')
     expect(page.locator('.dev-review').get_by_role('link',name='Завантажити збірку')).to_have_attribute('href',f'/api/v1/developer/builds/jumper/{sha}')
     page.get_by_role('button',name='Опублікувати в магазині').click()
-    expect(page.get_by_role('alert')).to_contain_text('Для цієї збірки потрібен Arclet SDK 0.2.1.')
+    expect(page.get_by_role('alert')).to_contain_text('її SDK застарий')
     page.goto(base+'/developer/games/jumper/?view=builds&test_language=uk')
     page.locator('.release-build > summary').first.click()
     expect(page.locator('.build-inspection-verified')).to_contain_text('Перевірено в пакеті')
