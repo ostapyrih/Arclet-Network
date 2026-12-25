@@ -108,7 +108,7 @@ export function Servers(){
           <Meter label={t('CPU','Процесор')} value={Math.round(server.load.cpu*100)+'%'} part={server.load.cpu}/>
           {server.load.memoryTotal>0&&<Meter label={t('Memory','Памʼять')} value={`${size(server.load.memory)} / ${size(server.load.memoryTotal)}`} part={server.load.memory/server.load.memoryTotal}/>}
         </dl>}
-        {server.games.length>0&&<p className="server-facts">{server.games.map(g=>`${g.game}: ${g.rooms} ${t('matches','матч.')}, ${g.players} ${t('players','грав.')}`).join(' · ')}</p>}
+        {server.games.length>0&&<p className="server-facts">{server.games.map(g=>`${g.game}: ${t('matches','матчі')} ${g.rooms}, ${t('players','гравці')} ${g.players}`).join(' · ')}</p>}
         <div className="server-actions">
           {joined&&(server.draining
             ?<button className="dev-secondary" disabled={busy} onClick={()=>change('drainServer',server,{operation:'resume'},t('The server takes matches again.','Сервер знову приймає матчі.'))}>{t('Return to service','Повернути в роботу')}</button>

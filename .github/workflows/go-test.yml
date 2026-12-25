@@ -28,3 +28,14 @@ jobs:
           cat "$RUNNER_TEMP/storage.log"
           grep -E -- '--- FAIL|_test\.go:[0-9]+|panic' "$RUNNER_TEMP/storage.log" | head -8 | cut -c1-600 | sed 's/^ */::error::/'
           exit 1
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fetch the pushed source
+        run: git clone --depth 1 --branch "$GITHUB_REF_NAME" "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" .
+      - run: docker build --build-arg REVISION="$GITHUB_SHA" -t arclet-network:test .
+      - name: A match server can keep its key in a new volume
+        run: |
+          docker run --rm -v arclet-node:/data arclet-network:test node http://127.0.0.1:1 "$(openssl rand -hex 32)" > "$RUNNER_TEMP/node.log" 2>&1 && exit 1
+          cat "$RUNNER_TEMP/node.log"
+          grep -q 'connection refused' "$RUNNER_TEMP/node.log"
