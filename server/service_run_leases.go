@@ -98,10 +98,6 @@ func (h *hub) roomSeatActive(r *match, s *seat, now time.Time) bool {
 // lanes must not enter the Store's legacy counters.
 func (h *hub) recordRoomUsage(r *match, players int, cost consumption) {
 	if r.serviceBuild.Environment != "" && r.instance != nil {
-		if h.sampling(r) {
-			r.profileIn += int64(cost.in)
-			r.profileOut += int64(cost.out)
-		}
 		h.runtimeUsage.record(r.serviceBuild, players, cost)
 		return
 	}
@@ -139,8 +135,7 @@ func (h *hub) gameServicesDispatch(host string, port int, queue, runtime scopedR
 			e = errDenied
 		}
 		if out.Ticket != "" {
-			out.MatchHost = host
-			out.MatchPort = port
+			out.destination(host, port)
 		}
 		return out, e
 	}
@@ -157,11 +152,15 @@ func (h *hub) leaveServiceRoom(code string, out result) error {
 		return errDenied
 	}
 	r.mu.Lock()
-	defer r.mu.Unlock()
-	for i, s := range r.players {
+	var own *seat
+	for _, s := range r.players {
 		if s != nil && s.player == out.player && equal(s.hash, out.session) {
-			return h.drop(r, i)
+			own = s
 		}
+	}
+	r.mu.Unlock()
+	if own != nil {
+		return h.dropSeat(r, own)
 	}
 	// A repeated leave, or a stale connection, must not affect another seat.
 	return nil

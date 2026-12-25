@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"crypto/sha512"
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
@@ -200,8 +199,8 @@ func (h *hub) queueRequest(ctx context.Context, in request, out *result) error {
 	}
 	keep := false
 	defer func() {
-		if !keep && r.machine != nil {
-			r.machine.close()
+		if !keep {
+			h.discardRoom(r)
 		}
 	}()
 	ids := make([]int64, 0, seats)
@@ -235,12 +234,8 @@ func (h *hub) queueRequest(ctx context.Context, in request, out *result) error {
 	if e = tx.Commit(); e != nil {
 		return e
 	}
-	h.mu.Lock()
-	h.rooms[r.room.Code] = r
-	h.mu.Unlock()
 	keep = true
-	h.active.Add(1)
-	go h.run(r)
+	h.publishRoom(r)
 	_ = h.queuedAdmission(r, out, ticket) // Caller needn't be part of the oldest compatible roster.
 	return nil
 }
@@ -349,49 +344,31 @@ func (h *hub) makeQueuedRoom(ctx context.Context, tx *sql.Tx, in request, roster
 }
 
 func (h *hub) makeQueueRoomForBuild(ctx context.Context, tx *sql.Tx, in request, roster []queuePlayer, transport string, private bool, key serviceBuildKey) (*match, error) {
-	h.mu.RLock()
-	full := len(h.rooms) >= maxRooms
-	h.mu.RUnlock()
-	if full {
-		return nil, errQueueUnavailable
-	}
 	// Scope is a fixed game, exact version, default mode and home region.
 	cfg := &sessionConfig{tag: "auto", mode: transport, capacity: len(roster)}
-	r := &match{config: cfg, serviceBuild: key, queued: true, privateMatch: private, room: lobbyView{Code: secret(6), Game: in.Game, Version: *in.Version}, queue: make(chan packet, 96)}
-	r.readyBy = time.Now().Add(25 * time.Second)
+	r := &match{config: cfg, serviceBuild: key, queued: true, privateMatch: private, room: lobbyView{Code: secret(6), Game: in.Game, Version: *in.Version}, grants: map[int64]*seat{}}
+	var spec roomSpec
 	if transport == "wasm" {
-		var code []byte
 		if key.Environment != "" {
 			b, e := loadServiceBuild(ctx, tx, key)
 			if e != nil {
 				return nil, e
 			}
-			code = b.WASM
-		} else if e := tx.QueryRowContext(ctx, `SELECT wasm FROM match_modules WHERE game=$1 AND version=$2`, in.Game, *in.Version).Scan(&code); e != nil {
+			spec.Module = b.WASM
+		} else if e := tx.QueryRowContext(ctx, `SELECT wasm FROM match_modules WHERE game=$1 AND version=$2`, in.Game, *in.Version).Scan(&spec.Module); e != nil {
 			return nil, e
 		}
-		vm, e := newVM(code)
-		if e != nil {
-			return nil, e
-		}
-		r.machine = vm
-		vm.persistent = true
-		vm.measure = func(cost time.Duration) { h.recordRoomUsage(r, 0, consumption{calls: 1, cpu: int64(cost)}) }
-		if e = vm.hook("arc_init", uint64(len(roster))); e != nil {
-			vm.close()
-			return nil, e
-		}
-		for i, p := range roster {
-			if e = vm.hook("arc_accept", uint64(p.id), uint64(i)); e != nil {
-				vm.close()
-				return nil, e
-			}
+		if len(spec.Module) == 0 {
+			return nil, invalidModule
 		}
 	}
-	for i, p := range roster {
-		r.players[i] = &seat{hash: p.hash, player: p.id, last: time.Now(), privateMatch: private}
+	// The seats are taken now, their keys follow when the players ask.
+	for _, p := range roster {
+		s := &seat{admission: h.admissions.Add(1), hash: p.hash, player: p.id, privateMatch: private}
+		r.grants[s.admission] = s
+		spec.Roster = append(spec.Roster, rosterSeat{s.admission, s.player})
 	}
-	return r, nil
+	return r, h.openRoom(r, spec)
 }
 
 // Repeated poll returns the same still-valid admission, not a second seat.
@@ -403,38 +380,39 @@ func (h *hub) queuedAdmission(r *match, out *result, ticket string) bool {
 // never creates a transport key or publishes a route.
 func (h *hub) queuedSeat(r *match, out *result, ticket string, admit bool) bool {
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	var expected serviceBuildKey
 	if out.launch != nil {
 		expected = out.launch.Build
 	}
-	if r.serviceBuild != expected || r.closed || !r.queued || r.privateMatch != out.privateMatch {
+	var own *seat
+	if r.serviceBuild == expected && !r.closed && r.queued && r.privateMatch == out.privateMatch {
+		for _, s := range r.players {
+			if s != nil && s.player == out.player && equal(s.hash, out.session) {
+				own = s
+			}
+		}
+	}
+	if own == nil {
+		r.mu.Unlock()
 		return false
 	}
-	for i, s := range r.players {
-		if s == nil || s.player != out.player || !equal(s.hash, out.session) {
-			continue
+	key, room := own.ticket(), r.room
+	room.Started = r.sealed
+	r.mu.Unlock()
+	if admit && key == nil {
+		key = randomKey()
+		if h.admit(r, &seat{key: key, hash: own.hash, player: own.player, privateMatch: own.privateMatch}) != nil {
+			return false
 		}
-		if admit && len(s.key) == 0 {
-			key, _ := hex.DecodeString(secret(32))
-			id := sha512.Sum512(key)
-			r.players[i] = &seat{key: key, hash: s.hash, privateMatch: s.privateMatch, id: le.Uint64(id[:8]), last: time.Now(), player: s.player}
-			s = r.players[i]
-			h.mu.Lock()
-			h.routes[s.id] = r
-			h.mu.Unlock()
-		}
-		room := r.room
-		room.Started = r.sealed
-		out.Queue = &queueReply{State: "assigned", Ticket: ticket}
-		if admit {
-			out.Ticket = hex.EncodeToString(s.key)
-		}
-		out.Lobby = &room
-		out.Capacity = r.config.capacity
-		return true
 	}
-	return false
+	out.Queue = &queueReply{State: "assigned", Ticket: ticket}
+	if admit {
+		out.Ticket = hex.EncodeToString(key)
+		out.node = r.node
+	}
+	out.Lobby = &room
+	out.Capacity = r.config.capacity
+	return true
 }
 
 // A new queue follows the signed Sessions build. A registered WASM module

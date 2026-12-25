@@ -86,10 +86,14 @@ func TestStudioRuntimeProfile(t *testing.T) {
 		t.Fatal(e)
 	}
 	defer vm.close()
-	room := &match{serviceBuild: k, instance: &liveInstance{id: 7, generation: 2}, machine: vm}
-	if e = h.dispatch(room, 3, 0, nil); e != nil {
+	here, there := nodePipe()
+	node := &engine{link: there}
+	node.sampling.Store(true)
+	if e = node.dispatch(&room{spec: roomSpec{Profiled: true, Instance: &instanceRun{ID: 7, Generation: 2}}, machine: vm}, 3, 0, nil); e != nil {
 		t.Fatal(e)
 	}
+	point, _ := here.next()
+	h.profiles.add(k, *point.Point)
 	if post(owner, k.SHA512, "probe", 200)["failed"] != false {
 		t.Fatal("probe")
 	}

@@ -43,7 +43,7 @@ func TestAdminSite(t *testing.T) {
 		}
 		return
 	}
-	adminActions := []string{"staff", "setRole", "log"}
+	adminActions := []string{"staff", "setRole", "log", "servers", "addServer", "removeServer"}
 	reviewActions := []string{"queue", "changes", "approveListing", "publish", "publishListing"}
 
 	if err := grantAdmin(t.Context(), db, "nobody-here"); !errors.Is(err, errStaffAccount) {

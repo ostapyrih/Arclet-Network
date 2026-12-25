@@ -300,9 +300,9 @@ func encodeCloudReply(r clouddata.ModuleResult) []byte {
 	return b
 }
 
-// answer runs one request of the module. An error means that the whole call or
+// answerCloud runs one request of the module. An error means that the whole call or
 // match operation failed; what the module may handle itself is a status.
-func (m *cloudMailbox) answer(ctx context.Context, data cloudModuleData, request []byte) ([]byte, int, error) {
+func answerCloud(ctx context.Context, data cloudModuleData, request []byte, size int) ([]byte, int, error) {
 	op, e := decodeCloudRequest(request)
 	if e != nil {
 		return nil, 0, e
@@ -311,7 +311,7 @@ func (m *cloudMailbox) answer(ctx context.Context, data cloudModuleData, request
 	switch {
 	case e == nil:
 		reply := encodeCloudReply(result)
-		if len(reply) > m.size { // done, but the result does not fit
+		if len(reply) > size { // done, but the result does not fit
 			return nil, 413, nil
 		}
 		return reply, 200, nil
@@ -361,7 +361,7 @@ func executeCloudModule(ctx context.Context, actor cloudModuleData, code []byte,
 		if request == nil {
 			return nil, spent, errCallRefused
 		}
-		if payload, status, e = m.answer(ctx, actor, request); e != nil {
+		if payload, status, e = answerCloud(ctx, actor, request, m.size); e != nil {
 			return nil, spent, e
 		}
 	}

@@ -59,10 +59,6 @@ type instanceRecord struct {
 }
 type liveInstance struct {
 	id, generation int64
-	persistent     bool
-	idleAfter      time.Duration
-	lastOccupied   time.Time
-	stop           chan struct{}
 	done           chan struct{}
 }
 type playerInstance struct {
@@ -135,6 +131,7 @@ func (h *hub) manageRuntime(c *sql.Conn) {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		e := c.PingContext(ctx)
 		if e == nil {
+			h.emptyNodes()
 			h.reconcileRuntime(ctx)
 		}
 		cancel()
@@ -151,21 +148,44 @@ func (h *hub) manageRuntime(c *sql.Conn) {
 
 func (h *hub) waitRuntimeRooms() {
 	h.mu.RLock()
-	var snapshot []*liveInstance
+	var running []*match
 	for _, r := range h.rooms {
 		if r.instance != nil {
-			snapshot = append(snapshot, r.instance)
+			running = append(running, r)
 		}
 	}
 	h.mu.RUnlock()
-	for _, i := range snapshot {
-		select {
-		case i.stop <- struct{}{}:
-		default:
-		}
+	for _, r := range running {
+		h.stopRoom(r, errInstanceStopped)
 	}
-	for _, i := range snapshot {
-		<-i.done
+	for _, r := range running {
+		<-r.instance.done
+	}
+}
+
+// emptyNodes moves instances without players off servers that are being emptied:
+// each stops there and starts again elsewhere.
+func (h *hub) emptyNodes() {
+	if h.pick(true) == nil {
+		return
+	}
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	for _, n := range h.nodes {
+		if !n.draining {
+			continue
+		}
+		for _, r := range n.rooms {
+			if r.instance == nil {
+				continue
+			}
+			r.mu.Lock()
+			empty := r.players == [maxPlayers]*seat{}
+			r.mu.Unlock()
+			if empty {
+				h.stopRoom(r, errInstanceMoved)
+			}
+		}
 	}
 }
 
@@ -269,19 +289,15 @@ func (h *hub) ensureRuntimeInstance(ctx context.Context, id int64, scoped bool) 
 	if desired != "running" || !retry {
 		return nil, errInstanceUnavailable
 	}
+	perProject := 0
 	h.mu.RLock()
-	full := len(h.rooms) >= maxRooms
-	perProject, perNode := 0, 0
 	for _, r := range h.rooms {
-		if r.instance != nil {
-			perNode++
-			if r.room.Game == g {
-				perProject++
-			}
+		if r.instance != nil && r.room.Game == g {
+			perProject++
 		}
 	}
 	h.mu.RUnlock()
-	if full || perProject >= projectInstanceLimit || perNode >= nodeInstanceLimit {
+	if perProject >= projectInstanceLimit || h.pick(true) == nil {
 		return nil, errInstanceQuota
 	}
 	var code []byte
@@ -299,30 +315,17 @@ func (h *hub) ensureRuntimeInstance(ctx context.Context, id int64, scoped bool) 
 	if e != nil {
 		return nil, e
 	}
-	vm, e := newVM(code)
-	if e == nil {
-		vm.persistent = true
-		if scoped {
-			vm.measure = func(cost time.Duration) { h.runtimeUsage.record(lane, 0, consumption{calls: 1, cpu: int64(cost)}) }
-		} else {
-			vm.measure = func(cost time.Duration) { h.usage.record(g, 0, consumption{calls: 1, cpu: int64(cost)}) }
-		}
-		// The key is passed only to an explicitly exported hook; it is not
-		// a disk path, SQL fragment, deployment location, or part of save policy.
-		if !vm.module.Memory().Write(vm.ptr, []byte(key)) {
-			e = invalidModule
-		}
-		if e == nil {
-			e = vm.hook("arc_instance", uint64(len(key)))
-		}
-		if e == nil {
-			e = vm.hook("arc_init", uint64(seats))
-		}
+	r := &match{serviceBuild: lane, config: &sessionConfig{tag: template, mode: "wasm", capacity: seats},
+		instance: &liveInstance{id: id, generation: generation + 1, done: make(chan struct{})}, sealed: true,
+		room: lobbyView{Code: secret(6), Game: g, Version: v, Started: true}}
+	if e = invalidModule; len(code) > 0 {
+		e = h.openRoom(r, roomSpec{Module: code, Profiled: lane.Environment == realmDevelopment,
+			Instance: &instanceRun{ID: id, Generation: generation + 1, Key: key, Persistent: persistent, IdleAfter: time.Duration(idle) * time.Second}})
+	}
+	if errors.Is(e, errNodeLost) || errors.Is(e, errQueueUnavailable) {
+		return nil, errInstanceUnavailable // not the module's fault; the worker tries again
 	}
 	if e != nil {
-		if vm != nil {
-			vm.close()
-		}
 		// Bound retry rate even when a client polls this immediately.
 		if _, writeErr := h.db.ExecContext(ctx, runtimeSQL(scoped, `UPDATE runtime_instances SET retry_at=now()+interval '30 seconds' WHERE id=$1`), id); writeErr == nil {
 			_ = recordInstance(ctx, h.db, id, "start-failed", scoped)
@@ -334,7 +337,7 @@ func (h *hub) ensureRuntimeInstance(ctx context.Context, id int64, scoped bool) 
 	}
 	tx, e := h.db.BeginTx(ctx, nil)
 	if e != nil {
-		vm.close()
+		h.discardRoom(r)
 		return nil, e
 	}
 	defer tx.Rollback()
@@ -345,19 +348,10 @@ func (h *hub) ensureRuntimeInstance(ctx context.Context, id int64, scoped bool) 
 		e = tx.Commit()
 	}
 	if e != nil {
-		vm.close()
+		h.discardRoom(r)
 		return nil, e
 	}
-	r := &match{serviceBuild: lane, config: &sessionConfig{tag: template, mode: "wasm", capacity: seats}, instance: &liveInstance{
-		id: id, generation: generation, persistent: persistent, idleAfter: time.Duration(idle) * time.Second, lastOccupied: time.Now(),
-		stop: make(chan struct{}, 1), done: make(chan struct{}),
-	}, sealed: true, room: lobbyView{Code: secret(6), Game: g, Version: v, Started: true}, machine: vm, queue: make(chan packet, 96)}
-	h.mu.Lock()
-	h.sample(r, "start", 0, false)
-	h.rooms[r.room.Code] = r
-	h.mu.Unlock()
-	h.active.Add(1)
-	go h.run(r)
+	h.publishRoom(r)
 	return r, nil
 }
 
@@ -435,8 +429,6 @@ func (h *hub) approveInstanceSwitch(in request, out *result) error {
 	if source == nil || source.instance == nil || source.room.Game != in.Game || source.room.Version != *in.Version {
 		return errInstanceDenied
 	}
-	source.mu.Lock()
-	defer source.mu.Unlock()
 	var expected serviceBuildKey
 	if out.launch != nil {
 		expected = out.launch.Build
@@ -444,26 +436,19 @@ func (h *hub) approveInstanceSwitch(in request, out *result) error {
 	if source.serviceBuild != expected {
 		return errInstanceDenied
 	}
-	if source.closed || source.privateMatch != out.privateMatch {
+	source.mu.Lock()
+	unavailable, member := source.closed || source.privateMatch != out.privateMatch, false
+	for _, s := range source.players {
+		member = member || s != nil && s.player == out.player && s.connected && equal(s.hash, out.session)
+	}
+	source.mu.Unlock()
+	if unavailable {
 		return errInstanceUnavailable
 	}
-	for _, s := range source.players {
-		if s == nil || s.player != out.player || s.addr == nil || !equal(s.hash, out.session) {
-			continue
-		}
-		vm := source.machine
-		// The running source game explicitly allows this exact target. No
-		// mutating work belongs in this hook: it can run again after an error.
-		data := []byte(in.Text + "\x00" + in.Detail)
-		if vm.module.ExportedFunction("arc_transfer") == nil || !vm.module.Memory().Write(vm.ptr, data) {
-			return errInstanceDenied
-		}
-		if e := vm.hook("arc_transfer", uint64(out.player), uint64(len(data))); e != nil {
-			return errInstanceDenied
-		}
-		return nil
+	if !member || h.call(source.node, frame{Kind: "transfer", Room: source.room.Code, Player: out.player, Data: []byte(in.Text + "\x00" + in.Detail)}) != nil {
+		return errInstanceDenied
 	}
-	return errInstanceDenied
+	return nil
 }
 
 func (h *hub) instanceRequest(ctx context.Context, in request, out *result) error {
@@ -534,12 +519,13 @@ func (h *hub) admitInstance(in request, out *result, id int64, r *match) error {
 	// An identical retry is not a second connection and doesn't eject the
 	// active client's socket before it has received the HTTP response.
 	for _, seat := range r.players {
-		if seat != nil && seat.player == out.player && equal(seat.hash, out.session) && len(seat.key) != 0 {
+		if seat != nil && seat.player == out.player && equal(seat.hash, out.session) && seat.ticket() != nil {
 			out.Lobby = &room
 			out.Ticket = fmt.Sprintf("%x", seat.key)
 			out.config = r.config
 			out.Capacity = r.config.capacity
 			out.Code = room.Code
+			out.node = r.node
 			r.mu.Unlock()
 			return nil
 		}
@@ -584,7 +570,8 @@ func (h *hub) instanceExit(r *match, cause error) {
 	if event == "asleep" {
 		_, e = tx.ExecContext(ctx, runtimeSQL(scoped, `UPDATE runtime_instances SET desired='sleep' WHERE id=$1 AND generation=$2 AND desired='running'`), i.id, i.generation)
 	} else if event == "exited" {
-		_, e = tx.ExecContext(ctx, runtimeSQL(scoped, `UPDATE runtime_instances SET retry_at=now()+interval '20 seconds' WHERE id=$1 AND generation=$2 AND desired='running'`), i.id, i.generation)
+		_, e = tx.ExecContext(ctx, runtimeSQL(scoped, `UPDATE runtime_instances SET retry_at=now()+CASE WHEN $3 THEN interval '0' ELSE interval '20 seconds' END WHERE id=$1 AND generation=$2 AND desired='running'`), i.id, i.generation,
+			errors.Is(cause, errInstanceMoved) || errors.Is(cause, errNodeLost))
 	}
 	if e == nil {
 		if e = recordInstance(ctx, tx, i.id, event, scoped); e == nil {
@@ -736,9 +723,9 @@ func (h *hub) listInstances(ctx context.Context, game, environment string) (map[
 				r.mu.Lock()
 				if !r.closed {
 					rec.State = "ready"
-					rec.CPUMillis = r.machine.spent.Milliseconds()
+					rec.CPUMillis = r.spent
 					for _, s := range r.players {
-						if s != nil && s.addr != nil {
+						if s != nil && s.connected {
 							rec.Players++
 						}
 					}
@@ -848,10 +835,7 @@ func (h *hub) changeRuntime(ctx context.Context, game string, in instanceAdminIn
 			return nil, e
 		}
 		if r := h.instanceRoom(in.ID); r != nil {
-			select {
-			case r.instance.stop <- struct{}{}:
-			default:
-			}
+			h.stopRoom(r, errInstanceStopped)
 			select {
 			case <-r.instance.done:
 			case <-ctx.Done():

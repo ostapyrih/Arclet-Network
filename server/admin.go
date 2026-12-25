@@ -53,6 +53,9 @@ func adminAction(ctx context.Context, tx *sql.Tx, uid int64, in request, out *re
 	if role != adminRole {
 		return errDenied
 	}
+	if nodeAction(in.Action) {
+		return changeNode(ctx, tx, uid, in, out)
+	}
 	switch in.Action {
 	case "staff":
 		return tx.QueryRowContext(ctx, `SELECT coalesce(json_agg(json_build_object('nick',a.nick,'role',s.role,'added_at',s.added_at,'self',a.id=$1)

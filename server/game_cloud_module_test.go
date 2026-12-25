@@ -103,25 +103,16 @@ func verifyServerCode(t *testing.T, db *sql.DB, game string) {
 		return ok
 	}
 	start := func(k serviceBuildKey, private bool) *match {
-		vm, e := newVM(cloudModuleFixture)
-		if e != nil {
+		r := &match{serviceBuild: k, privateMatch: private, config: &sessionConfig{tag: "world", mode: "wasm", capacity: 2}, sealed: true,
+			room: lobbyView{Code: secret(6), Game: game, Version: 1}, instance: &liveInstance{done: make(chan struct{})}}
+		if e := h.openRoom(r, roomSpec{Module: cloudModuleFixture, Instance: &instanceRun{Persistent: true}}); e != nil {
 			t.Fatal(e)
 		}
-		vm.persistent = true
-		if e = vm.hook("arc_init", 2); e != nil {
-			t.Fatal(e)
-		}
-		r := &match{serviceBuild: k, privateMatch: private, config: &sessionConfig{tag: "world", mode: "wasm", capacity: 2}, sealed: true, machine: vm, queue: make(chan packet, 4),
-			room: lobbyView{Code: secret(6), Game: game, Version: 1}, instance: &liveInstance{persistent: true, lastOccupied: time.Now(), stop: make(chan struct{}, 1), done: make(chan struct{})}}
-		h.mu.Lock()
-		h.rooms[r.room.Code] = r
-		h.mu.Unlock()
-		h.active.Add(1)
-		go h.run(r)
+		h.publishRoom(r)
 		return r
 	}
 	stop := func(r *match) {
-		r.instance.stop <- struct{}{}
+		h.stopRoom(r, errInstanceStopped)
 		select {
 		case <-r.instance.done:
 		case <-time.After(5 * time.Second):

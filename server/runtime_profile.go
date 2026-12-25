@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
-	"math/bits"
 	"net/http"
 	"strconv"
 	"sync"
@@ -39,6 +38,7 @@ type runtimeCapture struct {
 }
 type runtimeProfiles struct {
 	enabled atomic.Bool
+	changed func() // nodes measure only while somebody looks
 	mu      sync.Mutex
 	runs    map[serviceBuildKey]*runtimeCapture
 	probes  limiter
@@ -52,7 +52,12 @@ func (p *runtimeProfiles) expire(now time.Time) {
 			delete(p.runs, k)
 		}
 	}
-	p.enabled.Store(len(p.runs) > 0)
+	p.enable(len(p.runs) > 0)
+}
+func (p *runtimeProfiles) enable(on bool) {
+	if p.enabled.Swap(on) != on && p.changed != nil {
+		p.changed()
+	}
 }
 func (p *runtimeProfiles) add(k serviceBuildKey, point runtimePoint) {
 	if k.Environment != realmDevelopment || !p.enabled.Load() {
@@ -93,7 +98,7 @@ func (p *runtimeProfiles) command(k serviceBuildKey, owner int64, action, id str
 		}
 		c = &runtimeCapture{owner: owner, id: secret(16), start: now}
 		p.runs[k] = c
-		p.enabled.Store(true)
+		p.enable(true)
 	} else if c == nil || c.owner != owner || c.id != id || after < 0 || after > c.count {
 		return nil, false
 	}
@@ -104,7 +109,7 @@ func (p *runtimeProfiles) command(k serviceBuildKey, owner int64, action, id str
 		c.paused = false
 	case "stop":
 		delete(p.runs, k)
-		p.enabled.Store(len(p.runs) > 0)
+		p.enable(len(p.runs) > 0)
 	case "start", "read":
 	default:
 		return nil, false
@@ -194,27 +199,4 @@ func (h *hub) runtimeProfile(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(out)
-}
-
-func (h *hub) sampling(r *match) bool {
-	return r.instance != nil && r.serviceBuild.Environment == realmDevelopment && h.profiles.enabled.Load()
-}
-func (h *hub) sample(r *match, action string, elapsed time.Duration, failed bool) {
-	if !h.sampling(r) {
-		return
-	}
-	pt := runtimePoint{Action: action, Instance: r.instance.id, Generation: r.instance.generation, Memory: -1, CPU: -1, Queue: -1, Exec: elapsed.Microseconds(), Players: bits.OnesCount32(r.mask()), Failed: failed, In: r.profileIn, Out: r.profileOut}
-	r.profileIn, r.profileOut = 0, 0
-	if action == "packet" && !r.entered.IsZero() {
-		pt.Queue = max(0, (time.Since(r.entered) - elapsed).Microseconds())
-	}
-	if vm := r.machine; vm != nil {
-		if !vm.module.IsClosed() {
-			pt.Memory = int64(vm.module.Memory().Size())
-		}
-		if elapsed > 0 && vm.lastCPU >= 0 {
-			pt.CPU = vm.lastCPU.Microseconds()
-		}
-	}
-	h.profiles.add(r.serviceBuild, pt)
 }

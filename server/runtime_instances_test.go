@@ -181,7 +181,7 @@ func verifyRuntimeInstances(t *testing.T, db *sql.DB) {
 		t.Fatal("wrong admissions")
 	}
 	open := func() *net.UDPConn {
-		conn, e := net.DialUDP("udp", nil, &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: h.socket.LocalAddr().(*net.UDPAddr).Port})
+		conn, e := net.DialUDP("udp", nil, &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: h.local.socket.LocalAddr().(*net.UDPAddr).Port})
 		if e != nil {
 			t.Fatal(e)
 		}

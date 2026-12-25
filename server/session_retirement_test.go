@@ -130,7 +130,7 @@ func verifySessionOnlyMatchmaking(t *testing.T, db *sql.DB) {
 		if err != nil || len(key) != 32 {
 			t.Fatal("invalid ticket", err)
 		}
-		dst := h.socket.LocalAddr().(*net.UDPAddr)
+		dst := h.local.socket.LocalAddr().(*net.UDPAddr)
 		conn, err := net.DialUDP("udp", nil, &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: dst.Port})
 		if err != nil {
 			t.Fatal(err)

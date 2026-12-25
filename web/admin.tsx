@@ -1,5 +1,6 @@
 import {apiFetch,apiURL} from './api'
 import {useEffect,useState,type FormEvent} from 'react'
+import {Servers} from './admin-servers'
 import {AsyncState} from './async-state'
 import {BuildDetailsFacts} from './build-inspection'
 import {TestBuild,assetSlots,assetURL,buildURL,submissionStatus,type Listing} from './developer-projects'
@@ -24,11 +25,12 @@ const actionsURL = (run:number|null) => `https://github.com/ostapyrih/Arclet-Sto
 const when=new Intl.DateTimeFormat(language,{dateStyle:'medium',timeStyle:'short'})
 
 class NoAccess extends Error{}
-async function admin<T>(action:string,fields:Fields={},signal?:AbortSignal):Promise<{admin?:T;role?:Role;environment?:string}>{
+export async function admin<T=unknown>(action:string,fields:Fields={},signal?:AbortSignal):Promise<{admin?:T;value?:string;role?:Role;environment?:string}>{
   const response=await apiFetch('/api/v1/id/admin',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,...fields}),signal})
   if(response.status===401||response.status===403)throw new NoAccess(t('You do not have access to this page.','У вас немає доступу до цієї сторінки.'))
   if(response.status===404)throw Error(t('There is no Arclet ID with this name.','Немає Arclet ID з таким іменем.'))
   if(response.status===422)throw Error(t('This build cannot be published: its SDK is too old or its achievements are not ready. Request changes.','Цю збірку не можна опублікувати: її SDK застарий або досягнення не готові. Запросіть зміни.'))
+  if(response.status===409&&/server/i.test(action))throw Error(t('Check the name and the address. Each address can be added once and must not be behind a proxy.','Перевірте назву й адресу. Кожну адресу можна додати один раз, і вона не може бути за проксі.'))
   if(response.status===409)throw Error(action==='setRole'
     ?t('Arclet needs at least one administrator.','В Arclet має бути хоча б один адміністратор.')
     :t('This submission has already changed. Refresh the page.','Ця заявка вже змінилася. Оновіть сторінку.'))
@@ -39,10 +41,11 @@ async function admin<T>(action:string,fields:Fields={},signal?:AbortSignal):Prom
 }
 
 // Loads one page of the site and repeats the load after every change.
-function useAdmin<T>(action:string){
+export function useAdmin<T>(action:string){
   const [data,setData]=useState<T>()
   const [dev,setDev]=useState(false)
   const [error,setError]=useState('')
+  const [lost,setLost]=useState('')
   const [info,setInfo]=useState('')
   const [busy,setBusy]=useState(false)
   const [revision,setRevision]=useState(0)
@@ -50,11 +53,12 @@ function useAdmin<T>(action:string){
     const ctrl=new AbortController()
     admin<T>(action,{},ctrl.signal).then(reply=>{
       if(ctrl.signal.aborted)return
-      setData(reply.admin);setDev(reply.environment==='development')
-    }).catch(reason=>{if(!ctrl.signal.aborted)setError(reason instanceof Error?reason.message:String(reason))})
+      setData(reply.admin);setDev(reply.environment==='development');setLost('')
+    }).catch(reason=>{if(!ctrl.signal.aborted)setLost(reason instanceof Error?reason.message:String(reason))})
     return ()=>ctrl.abort()
   },[action,revision])
-  const refresh=()=>{setError('');setInfo('');setRevision(n=>n+1)}
+  const reload=()=>setRevision(n=>n+1)
+  const refresh=()=>{setError('');setInfo('');reload()}
   async function perform(work:()=>Promise<void>,message:string){
     if(busy)return
     setBusy(true);setError('');setInfo('')
@@ -63,11 +67,11 @@ function useAdmin<T>(action:string){
     finally{setBusy(false);setRevision(n=>n+1)}
   }
   const status=<>
-    {error&&<AsyncState kind="error" className="dev-notice">{error}</AsyncState>}
+    {(error||lost)&&<AsyncState kind="error" className="dev-notice">{error||lost}</AsyncState>}
     {info&&<p className="dev-notice" role="status">{info}</p>}
-    {!data&&!error&&<p>{t('Loading…','Завантаження…')}</p>}
+    {!data&&!lost&&<p>{t('Loading…','Завантаження…')}</p>}
   </>
-  return {data,dev,busy,perform,refresh,status}
+  return {data,dev,busy,perform,refresh,reload,status}
 }
 
 function Reviews(){
@@ -181,6 +185,11 @@ function describe({action,target,detail}:Entry){
   case 'approveListing':return t(`approved the listing of ${target}`,`схвалює лістинг ${target}`)
   case 'publish':return t(`published ${target}`,`публікує ${target}`)
   case 'publishListing':return t(`published the listing of ${target}`,`публікує лістинг ${target}`)
+  case 'addServer':return t(`added the server ${target} (${detail})`,`додає сервер ${target} (${detail})`)
+  case 'serverCode':return t(`made a new command for the server ${target}`,`створює нову команду для сервера ${target}`)
+  case 'renameServer':return t(`renamed the server ${target} to ${detail}`,`перейменовує сервер ${target} на ${detail}`)
+  case 'drainServer':return detail==='drain'?t(`took the server ${target} out of service`,`виводить сервер ${target} з роботи`):t(`returned the server ${target} to service`,`повертає сервер ${target} в роботу`)
+  case 'removeServer':return t(`removed the server ${target}`,`прибирає сервер ${target}`)
   default:return `${action} ${target}`
   }
 }
@@ -217,13 +226,14 @@ export function Admin({role}:{role?:Role}){
     <p>{t('Your games and builds are in the Developer Console.','Ваші ігри та збірки — у кабінеті розробника.')}</p>
     <a href="/developer/">{t('Open the Developer Console','Відкрити кабінет розробника')}</a>
   </div></div>
-  const page=role==='admin'&&location.pathname.match(/^\/admin\/(team|log)\/$/)?.[1]||'review'
+  const page=role==='admin'&&location.pathname.match(/^\/admin\/(team|servers|log)\/$/)?.[1]||'review'
   return <div className="developer admin">
     {role==='admin'&&<DeveloperTabs label={adminTitle} active={page} tabs={[
       {id:'review',label:t('Review','Перевірка'),href:'/admin/'},
       {id:'team',label:t('Team','Команда'),href:'/admin/team/'},
+      {id:'servers',label:t('Servers','Сервери'),href:'/admin/servers/'},
       {id:'log',label:t('Log','Журнал'),href:'/admin/log/'}
     ]}/>}
-    {page==='team'?<Staff/>:page==='log'?<Log/>:<Reviews/>}
+    {page==='team'?<Staff/>:page==='servers'?<Servers/>:page==='log'?<Log/>:<Reviews/>}
   </div>
 }

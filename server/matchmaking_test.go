@@ -122,13 +122,13 @@ func verifyAutoMatchmaking(t *testing.T, db *sql.DB, transport string) {
 	// A full hub reclaims nothing and does not issue a ticket from a failed allocation.
 	h.mu.Lock()
 	for i := range maxRooms {
-		h.rooms[fmt.Sprint(i)] = &match{}
+		h.nodes[0].rooms[fmt.Sprint(i)] = &match{}
 	}
 	h.mu.Unlock()
 	b.Code = require(call(b, "queueJoin", 200), "waiting").Queue.Ticket
 	h.mu.Lock()
 	for i := range maxRooms {
-		delete(h.rooms, fmt.Sprint(i))
+		delete(h.nodes[0].rooms, fmt.Sprint(i))
 	}
 	h.mu.Unlock()
 	// Requests from two devices can race: one roster, with one ticket per person.
@@ -162,7 +162,7 @@ func verifyAutoMatchmaking(t *testing.T, db *sql.DB, transport string) {
 	call(a, "sessionStart", 409)
 	openUDP := func() *net.UDPConn {
 		t.Helper()
-		dst := h.socket.LocalAddr().(*net.UDPAddr)
+		dst := h.local.socket.LocalAddr().(*net.UDPAddr)
 		conn, e := net.DialUDP("udp", nil, &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: dst.Port})
 		if e != nil {
 			t.Fatal(e)

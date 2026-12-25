@@ -13,7 +13,7 @@
 .admin-log time{color:#a9b5c6;font-variant-numeric:tabular-nums}
 .admin-log q{display:block;margin-top:4px;color:#c3ccda}
 @media(max-width:560px){
- .developer.admin .dev-nav.release-tabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}
+ .developer.admin .dev-nav.release-tabs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
  .admin-list li{flex-wrap:wrap}
  .admin-list li strong{flex-basis:100%}
  .admin-log li{grid-template-columns:1fr}

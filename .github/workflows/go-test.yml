@@ -18,6 +18,9 @@ jobs:
       - name: Verify Development grants, lease revocation and Runtime profiling
         run: |
           PATH="$(pg_config --bindir):$PATH" ARCLET_ISOLATED_SERVICES=1 CGO_ENABLED=0 go test -count=1 -run '^TestStudio(Development|RuntimeProfile)$' ./server
+      - name: Verify the admin site and match servers
+        run: |
+          PATH="$(pg_config --bindir):$PATH" ARCLET_ISOLATED_SERVICES=1 go test -race -count=1 -run "^(TestAdminSite|TestMatch.*|TestNode.*|TestUDP.*|TestSession.*)\$" ./server
       - name: Verify Cloud Data storage
         run: |
           export PATH="$(pg_config --bindir):$PATH" ARCLET_ISOLATED_SERVICES=1 CGO_ENABLED=0

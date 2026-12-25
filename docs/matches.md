@@ -10,6 +10,33 @@ Keep HTTPS for login and session requests. Check the API logs for catalog
 errors and test a match from a different network. API readiness alone
 does not check UDP. A restart ends active games.
 
+## Match servers
+
+Matches run on *nodes*. The main server is node 0. An administrator adds others
+at `/admin/servers/`: name, public address, then one `docker run` command on the
+new machine. It needs Docker and inbound **UDP 8788**, always this port:
+consoles know no other for ordinary Sessions. No SSH key is stored anywhere.
+
+- The command holds a code that works once within 30 minutes. The node swaps it
+  at `POST /api/v1/node/join` for a key kept in its `/data` volume; the database
+  has digests only. Removing the server revokes the key.
+- The node opens one WebSocket to `/api/v1/node/link`. The main server keeps the
+  database, sign-in, queues and admissions; the node has the module, account
+  numbers and seat keys of its own rooms, and asks for Cloud Data over the link.
+  The main server decides whose data a room may reach.
+- A new match goes to the connected node with the fewest rooms; one above 80% CPU
+  comes last. Before that the main server sends a UDP packet to the node's
+  address and waits for word of it over the link, so a closed port shows up on
+  the page instead of in a game.
+- **Take out of service** stops new matches there. Running ones go on, and Runtime
+  instances without players move to another node.
+- A link may break for 15 seconds without ending matches. After that the node's
+  matches end and its Runtime instances start on another node. A restart of the
+  main server ends all matches.
+- `nodeProtocol` in `server/node_link.go` changes with the meaning of a frame. A
+  node of another protocol gets no matches; the page shows its update command.
+  Nodes do not update themselves.
+
 ## Session
 
 Using the Sessions actions on the HTTPS API, create or join a room with
@@ -26,7 +53,7 @@ authenticated using a per-seat key, a sequence number and a message tag.
 These packets have integrity and replay protection, not encryption. Keep
 private data out of game messages.
 
-The hub supports up to 64 simultaneously active rooms. Sessions can reserve
+Each server runs up to 64 active rooms at once. Sessions can reserve
 up to 32 seats, with up to 8 incoming packets per seat per 100 ms. Identity
 session validity is checked every five seconds. The retired four-player
 lobby actions cannot create or join any room now.

@@ -25,42 +25,42 @@ func TestSignedCatalog(t *testing.T) {
 }
 
 func TestMatchProof(t *testing.T) {
-	h, err := beginHub(nil, 0)
+	e, err := startEngine(0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer h.socket.Close()
+	defer e.shutdown()
 	key := make([]byte, 32)
 	rand.Read(key)
 	fingerprint := sha512.Sum512(key)
 	now := time.Now()
-	s := &seat{key: key, last: now, id: le.Uint64(fingerprint[:8])}
-	r := &match{config: &sessionConfig{capacity: 2}}
+	s := &slot{admission: 1, key: key, last: now, id: le.Uint64(fingerprint[:8])}
+	r := &room{spec: roomSpec{Seats: 2}}
 	r.players[0] = s
 	b := make([]byte, 31)
 	copy(b, fingerprint[:8])
 	b[8] = 1
 	b[12] = 1
 	p := packet{now, &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 12345}, b}
-	h.handle(r, p, now)
+	e.handle(r, p, now)
 	if s.addr != nil {
 		t.Fatal("invalid tag")
 	}
 	copy(b[15:], tag(key, b[:15]))
-	h.handle(r, p, now.Add(31*time.Second))
+	e.handle(r, p, now.Add(31*time.Second))
 	if s.addr != nil {
 		t.Fatal("expired ticket")
 	}
-	h.handle(r, p, now)
+	e.handle(r, p, now)
 	if s.addr == nil {
 		t.Fatal("proof rejected")
 	}
 	p.addr = &net.UDPAddr{Port: 23456}
-	h.handle(r, p, now)
+	e.handle(r, p, now)
 	if s.addr.Port != 12345 {
 		t.Fatal("replay")
 	}
-	if h.tick(r, now.Add(16*time.Second)) != nil || r.players[0] == nil || r.players[0].addr != nil {
+	if e.tick(r, now.Add(16*time.Second)) != nil || r.players[0] == nil || r.players[0].addr != nil {
 		t.Fatal("idle Sessions seat should lose its address but retain its reservation for resume")
 	}
 }

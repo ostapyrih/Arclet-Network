@@ -94,6 +94,12 @@ func main() {
 		r.Body.Close()
 		return
 	}
+	if len(os.Args) > 2 && len(os.Args) < 5 && os.Args[1] == "node" {
+		if err := runNode(os.Args[2:]); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	db, err := sql.Open("postgres", "connect_timeout=2")
 	if err != nil {
 		log.Fatal(err)
@@ -130,6 +136,13 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	nodesCtx, cancelNodes := context.WithTimeout(context.Background(), 5*time.Second)
+	err = matches.loadNodes(nodesCtx)
+	cancelNodes()
+	if err != nil {
+		log.Fatal("match servers: ", err)
+	}
+	go matches.watchNodes()
 	runtimeCtx, cancelRuntime := context.WithTimeout(context.Background(), 2*time.Second)
 	if !matches.startRuntimeManager(runtimeCtx) {
 		log.Print("Runtime worker not available; Sessions are unaffected")
@@ -197,6 +210,8 @@ func main() {
 	handler.Handle("POST /api/v1/developer/matchmaking/{game}", queueSettings(db))
 	handler.Handle("GET /api/v1/developer/matchmaking/{game}/analytics", queueAnalyticsHTTP(db))
 	handler.HandleFunc("POST /api/v1/developer/runtime/{game}", matches.runtimeAdmin)
+	handler.HandleFunc("POST /api/v1/node/join", matches.joinNode)
+	handler.HandleFunc("GET /api/v1/node/link", matches.nodeLinkHTTP)
 	achievementEditor := achievementDrafts(db)
 	handler.HandleFunc("GET /api/v1/developer/achievement-drafts/{game}", achievementEditor)
 	handler.HandleFunc("POST /api/v1/developer/achievement-drafts/{game}", achievementEditor)

@@ -8,7 +8,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -99,11 +98,10 @@ func verifyStudioMatchWire(t *testing.T, db *sql.DB, game string, version int, d
 	if !filepath.IsAbs(script) {
 		t.Fatal("Studio fixture needs an explicit local script")
 	}
-	socket, e := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	h, e := beginHub(db, 0)
 	if e != nil {
 		t.Fatal(e)
 	}
-	h := &hub{db: db, socket: socket, stop: make(chan struct{}), rooms: map[string]*match{}, routes: map[uint64]*match{}}
 	defer h.shutdown()
 	mux := http.NewServeMux()
 	mux.Handle("POST /api/v1/id/{op}", identity(db, h))

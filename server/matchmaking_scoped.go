@@ -147,15 +147,15 @@ func (h *hub) scopedQueueRequest(ctx context.Context, l serviceLaunch, in reques
 	}
 	r, e := h.makeQueueRoomForBuild(ctx, tx, in, roster, transport, false, k)
 	if e != nil {
-		if errors.Is(e, errQueueUnavailable) {
+		if errors.Is(e, errQueueUnavailable) || errors.Is(e, errNodeLost) {
 			return tx.Commit()
 		}
 		return e
 	}
 	keep := false
 	defer func() {
-		if !keep && r.machine != nil {
-			r.machine.close()
+		if !keep {
+			h.discardRoom(r)
 		}
 	}()
 	ids := make([]int64, 0, seats)
@@ -185,12 +185,8 @@ func (h *hub) scopedQueueRequest(ctx context.Context, l serviceLaunch, in reques
 	if e = tx.Commit(); e != nil {
 		return e
 	}
-	h.mu.Lock()
-	h.rooms[r.room.Code] = r
-	h.mu.Unlock()
 	keep = true
-	h.active.Add(1)
-	go h.run(r)
+	h.publishRoom(r)
 	h.queuedAdmission(r, out, ticket)
 	return nil
 }

@@ -167,15 +167,15 @@ func (h *hub) sessionRequest(ctx context.Context, in request, out *result) error
 				}
 				return tx.Commit()
 			case "sessionStart", "sessionLeave":
-				defer r.mu.Unlock()
+				own := r.players[member]
+				r.mu.Unlock()
 				if in.Action == "sessionLeave" {
-					return h.drop(r, member)
+					return h.dropSeat(r, own)
 				}
 				if c.owner != uid {
 					return errDenied
 				}
-				r.sealed = true
-				return nil
+				return h.call(r.node, frame{Kind: "start", Room: r.room.Code})
 			case "sessionJoin", "sessionResume":
 				room := r.room
 				room.Started = r.sealed

@@ -64,7 +64,7 @@ func verifyScopedRuntimeConsumer(t *testing.T, db *sql.DB, signer ed25519.Public
 	for _, l := range []serviceLaunch{owner, tester, devel} {
 		configure(l.Build)
 	}
-	dispatch := h.gameServicesDispatch("localhost", h.socket.LocalAddr().(*net.UDPAddr).Port, nil, h.scopedInstanceRequest)
+	dispatch := h.gameServicesDispatch("localhost", h.local.socket.LocalAddr().(*net.UDPAddr).Port, nil, h.scopedInstanceRequest)
 	req := func(l serviceLaunch, action, key, code string) (result, error) {
 		return dispatch(ctx, l, request{Game: l.Build.Game, Version: &l.Build.Version, Action: action, Text: "pilot", Detail: key, Code: code})
 	}
@@ -88,7 +88,7 @@ func verifyScopedRuntimeConsumer(t *testing.T, db *sql.DB, signer ed25519.Public
 		t.Fatal("retry changed ticket", e)
 	}
 	open := func() *net.UDPConn {
-		conn, e := net.DialUDP("udp", nil, &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: h.socket.LocalAddr().(*net.UDPAddr).Port})
+		conn, e := net.DialUDP("udp", nil, &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: h.local.socket.LocalAddr().(*net.UDPAddr).Port})
 		if e != nil {
 			t.Fatal(e)
 		}

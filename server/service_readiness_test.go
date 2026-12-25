@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,7 +14,7 @@ import (
 func TestLiveSessionsSeparateFromLegacyLobbies(t *testing.T) {
 	session := func(isPublic, sealed, late, full bool) *match {
 		r := &match{room: lobbyView{Game: "garden", Version: 1, Public: isPublic}, config: &sessionConfig{capacity: 2, late: late, tag: "arena"}, sealed: sealed}
-		r.players[0] = &seat{addr: &net.UDPAddr{Port: 1234}}
+		r.players[0] = &seat{connected: true}
 		if full {
 			r.players[1] = &seat{}
 		} // Reserved seat counts toward capacity.

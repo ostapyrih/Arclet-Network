@@ -92,6 +92,8 @@ type result struct {
 	storeDispatchAt time.Time
 
 	launch         *serviceLaunch
+	node           *matchNode      // that runs the match of Ticket
+	changedNode    *int64          // whose settings an administrator changed
 	Instance       *playerInstance `json:"instance,omitempty"`
 	instanceOwner  bool
 	privateMatch   bool
@@ -753,6 +755,12 @@ func identityWithCatalog(db *sql.DB, matches *hub, publish storeDispatcher, stor
 				matches.liveServices(g)
 			}
 		}
+		if op == "admin" && nodeAction(in.Action) {
+			if err := matches.serversAfter(ctx, matchHost, &out); err != nil {
+				fail(503, "unavailable")
+				return
+			}
+		}
 		if out.cost != (consumption{}) {
 			matches.usage.record(in.Game, 0, out.cost)
 		}
@@ -790,7 +798,7 @@ func identityWithCatalog(db *sql.DB, matches *hub, publish storeDispatcher, stor
 				return
 			}
 			if out.Ticket != "" {
-				out.MatchHost = matchHost
+				out.destination(matchHost, 0)
 			}
 		}
 		if op == "lobby" && queueAction(in.Action) {
@@ -805,7 +813,7 @@ func identityWithCatalog(db *sql.DB, matches *hub, publish storeDispatcher, stor
 				return
 			}
 			if out.Ticket != "" {
-				out.MatchHost = matchHost
+				out.destination(matchHost, 0)
 			}
 		}
 		if op == "lobby" && strings.HasPrefix(in.Action, "session") {
@@ -814,7 +822,7 @@ func identityWithCatalog(db *sql.DB, matches *hub, publish storeDispatcher, stor
 				return
 			}
 			if out.Ticket != "" {
-				out.MatchHost = matchHost
+				out.destination(matchHost, 0)
 			}
 		}
 		if in.Device == "" && (out.Token != "" || op == "logout") {

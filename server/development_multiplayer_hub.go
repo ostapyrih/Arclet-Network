@@ -104,7 +104,7 @@ func (h *hub) privateMultiplayerDispatch(host string) privateMultiplayerDispatch
 			return result{}, errDenied
 		}
 		if out.Ticket != "" {
-			out.MatchHost = host
+			out.destination(host, 0)
 		}
 		return out, err
 	}

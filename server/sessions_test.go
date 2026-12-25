@@ -20,12 +20,12 @@ func TestSessionPolicy(t *testing.T) {
 	}
 }
 func TestSessionReconnectWindow(t *testing.T) {
-	h := &hub{}
+	e := &engine{}
 	now := time.Now()
-	r := &match{config: &sessionConfig{}}
+	r := &room{occupied: true, spec: roomSpec{Seats: 1}}
 	// An expired unclaimed ticket must release the final seat.
-	r.players[0] = &seat{last: now}
-	if h.tick(r, now.Add(31*time.Second)) != asleep {
+	r.players[0] = &slot{admission: 1, last: now}
+	if e.tick(r, now.Add(31*time.Second)) != asleep {
 		t.Fatal("session leaked")
 	}
 }

@@ -148,9 +148,9 @@ func (h *hub) scopeLiveRecord(rec *instanceRecord, k serviceBuildKey) {
 			r.mu.Lock()
 			if !r.closed {
 				rec.State = "ready"
-				rec.CPUMillis = r.machine.spent.Milliseconds()
+				rec.CPUMillis = r.spent
 				for _, s := range r.players {
-					if s != nil && s.addr != nil {
+					if s != nil && s.connected {
 						rec.Players++
 					}
 				}
@@ -250,10 +250,7 @@ func (h *hub) scopedRuntimeAdmin(ctx context.Context, game string, in instanceAd
 			return nil, e
 		}
 		if r := h.instanceRoom(in.ID); r != nil {
-			select {
-			case r.instance.stop <- struct{}{}:
-			default:
-			}
+			h.stopRoom(r, errInstanceStopped)
 			select {
 			case <-r.instance.done:
 			case <-ctx.Done():

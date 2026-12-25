@@ -90,7 +90,7 @@ func (h *hub) liveServices(g *gameUsage) {
 		if !r.closed && r.config != nil && r.instance == nil && (g.Realm == "" || !r.privateMatch) {
 			room := liveRoom{Version: r.room.Version, Mode: "relay", Players: bits.OnesCount32(r.mask()),
 				Kind: "session", Public: r.room.Public}
-			if r.machine != nil {
+			if r.wasm {
 				room.Mode = "wasm"
 			}
 			room.Capacity = r.config.capacity
