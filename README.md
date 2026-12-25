@@ -1,6 +1,6 @@
 # Arclet Network
 
-[Website](https://arclet.ostapyrih.com/) · [Web Store](https://arclet.ostapyrih.com/store/) · [My consoles](https://arclet.ostapyrih.com/id/) · [Developer Console](https://arclet.ostapyrih.com/developer/) · [Arclet OS](https://github.com/ostapyrih/Arclet) · [Developer docs](https://ostapyrih.github.io/Arclet-Docs/) · [Catalog publisher](https://github.com/ostapyrih/Arclet-Store)
+[Website](https://arcletos.com/) · [Web Store](https://arcletos.com/store/) · [My consoles](https://arcletos.com/id/) · [Developer Console](https://arcletos.com/developer/) · [Arclet OS](https://github.com/ostapyrih/Arclet) · [Developer docs](https://ostapyrih.github.io/Arclet-Docs/) · [Catalog publisher](https://github.com/ostapyrih/Arclet-Store)
 
 Arclet Network is the **Go API and React web app** for Arclet ESP32 handhelds.
 Players can pair a console, queue a game from the browser and play online.
@@ -81,7 +81,7 @@ friends, `/developer/` loads and the proxy forwards POST requests under
 `/api/v1/id/`. Check readiness on your domain, for example:
 
 ```sh
-curl -fsS https://arclet.ostapyrih.com/api/v1/status
+curl -fsS https://arcletos.com/api/v1/status
 ```
 
 ## Protocol v1

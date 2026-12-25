@@ -57,7 +57,7 @@ with sync_playwright() as pw:
         assert len(requests)==count,'reserved landing anchor queried catalog'
     assert_landing('/#bad%ZZ')
     assert_landing('/#missing-game')
-    expect(page.locator('link[rel=canonical]')).to_have_attribute('href','https://arclet.ostapyrih.com/')
+    expect(page.locator('link[rel=canonical]')).to_have_attribute('href','https://arcletos.com/')
 
     for locale, name, store_name in (('en','MicroCity','Store'),('uk','МікроМісто','Магазин')):
         page.goto(base+'/?lang='+locale)
@@ -78,7 +78,7 @@ with sync_playwright() as pw:
             page.goto(base+'/store?ref=docs#microcity')
             expect(page.locator('.product-title h1')).to_have_text(name)
             assert page.url==base+'/store/?ref=docs#microcity',page.url
-            expect(page.locator('link[rel=canonical]')).to_have_attribute('href','https://arclet.ostapyrih.com/store/')
+            expect(page.locator('link[rel=canonical]')).to_have_attribute('href','https://arcletos.com/store/')
             footer=page.get_by_role('contentinfo')
             expect(footer.get_by_role('link',name=store_name,exact=True)).to_have_attribute('href','/store/')
             assert page.evaluate('document.documentElement.scrollWidth <= document.documentElement.clientWidth')
@@ -120,7 +120,7 @@ with sync_playwright() as pw:
         assert response.headers['content-language'] == locale
         expect(static.get_by_role('heading', name=title)).to_be_visible()
         expect(static.locator('html')).to_have_attribute('lang',locale)
-        expect(static.locator('link[rel=canonical]')).to_have_attribute('href','https://arclet.ostapyrih.com'+url)
+        expect(static.locator('link[rel=canonical]')).to_have_attribute('href','https://arcletos.com'+url)
         expect(static.locator('meta[name=description]')).to_have_attribute('content',re.compile('^Arclet'))
         assert static.locator('link[rel=alternate][hreflang]').count()==3
         assert static.locator('main a[href="/store/"]').count() >= 1

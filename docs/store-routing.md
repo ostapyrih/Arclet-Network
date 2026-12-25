@@ -1,6 +1,6 @@
 # Public Store routes
 
-The Store's canonical entry is `https://arclet.ostapyrih.com/store/` and
+The Store's canonical entry is `https://arcletos.com/store/` and
 the canonical product share link is `/store/#game-id`. `/store` returns a
 308 with its query intact; a browser retains the fragment. The homepage is independently indexable in English at `/` and in Ukrainian at
 `/?lang=uk`. It links to the Store without requiring JavaScript. Locale is

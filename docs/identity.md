@@ -1,6 +1,6 @@
 # Arclet ID, phase 7.3
 
-The console and https://arclet.ostapyrih.com/id/ use same-origin JSON POST
+The console and https://arcletos.com/id/ use same-origin JSON POST
 requests at /api/v1/id/{operation}. The reverse proxy must preserve the request
 body and Set-Cookie. Never log request bodies, authorization data or cookies.
 

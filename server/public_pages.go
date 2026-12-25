@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 )
 
-const publicSite = "https://arclet.ostapyrih.com"
+const publicSite = "https://arcletos.com"
 
 // Real, indexable home and Studio pages for each language. The Store and authenticated
 // routes keep their React entry; game fragments are handled in the browser.
