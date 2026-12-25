@@ -1,4 +1,4 @@
-arclet.ostapyrih.com {
+arcletos.com {
     # Cloud Data surfaces get the private transport marker; Caddy redirects
     # plain HTTP to HTTPS before any of these routes is forwarded.
     @cloud path /api/v1/id/cloud-data-launch /api/v1/cloud-data/database/* /api/v1/cloud-data/files/* /api/v1/developer/cloud-data/*

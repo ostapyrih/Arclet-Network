@@ -14,8 +14,8 @@ Code names a page by its long path, `/developer/games/x/`; its address drops the
 section, `developer.arcletos.com/games/x/`. `server/site_hosts.go` and
 `web/site-hosts.ts` hold the same table. A long path on `arcletos.com`, or a page
 on another section's host, is sent to its address with its query; browsers keep
-the fragment. On `arclet.ostapyrih.com` and local servers one host serves every
-long path. Every page calls the API on `arcletos.com`, so one sign-in covers all
+the fragment. On any other host, such as a local server, one host serves
+every long path. Every page calls the API on `arcletos.com`, so one sign-in covers all
 hosts; the language is a cookie of the whole site.
 
 ## Store

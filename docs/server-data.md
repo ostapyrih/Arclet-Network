@@ -59,8 +59,11 @@ ARCLET_WEB_ORIGINS=https://arcletos.com,https://store.arcletos.com,https://admin
 The session cookie belongs to `arcletos.com` only. A browser also sends it for other
 subdomains of the same site, so the API accepts exactly the listed origins there and
 answers 403 to any other. List only hosts you control. Requests without an `Origin`
-(consoles, the CLI, downloads) are not affected. `arclet.ostapyrih.com` keeps its own
-sign-in and serves older consoles.
+(consoles, the CLI, downloads) are not affected.
+
+The proxy redirects `arclet.ostapyrih.com`, the address of Arclet OS before 0.2.29, to
+`arcletos.com`. Those consoles do not follow it for the API; they update from GitHub.
+Arclet CLI up to 0.2.13 refuses redirects and is still let through.
 
 Cloud Database and Files accept `ARCLET_API_HOST` next to the original host. The proxy
 must send the four Cloud Data paths of that host through the same private transport

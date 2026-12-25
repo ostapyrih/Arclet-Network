@@ -78,7 +78,7 @@ with sync_playwright() as pw:
             page.goto(base+'/store?ref=docs#microcity')
             expect(page.locator('.product-title h1')).to_have_text(name)
             assert page.url==base+'/store/?ref=docs#microcity',page.url
-            expect(page.locator('link[rel=canonical]')).to_have_attribute('href','https://arcletos.com/store/')
+            expect(page.locator('link[rel=canonical]')).to_have_attribute('href','https://store.arcletos.com/')
             footer=page.get_by_role('contentinfo')
             expect(footer.get_by_role('link',name=store_name,exact=True)).to_have_attribute('href','/store/')
             assert page.evaluate('document.documentElement.scrollWidth <= document.documentElement.clientWidth')

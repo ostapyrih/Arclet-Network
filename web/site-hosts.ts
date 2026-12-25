@@ -1,6 +1,6 @@
 // On arcletos.com every section has a host of its own and a short address:
 // /developer/games/x/ is developer.arcletos.com/games/x/. Everywhere else
-// (arclet.ostapyrih.com, a local server) one host serves all of them. The code
+// (a local server) one host serves all of them. The code
 // names pages by the long path; server/site_hosts.go has the same table.
 const mainHost='arcletos.com'
 const sections=['store','admin','id','developer']
