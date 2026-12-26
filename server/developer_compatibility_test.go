@@ -57,7 +57,7 @@ func compatibilityFixture(certified bool, mutate func([]byte)) []byte {
 	le.PutUint16(m[6:], abiManifestBytes)
 	le.PutUint32(m[8:], 0x010000)
 	le.PutUint16(b[fxSDK+2:], 2)
-	le.PutUint16(b[fxSDK+4:], 10) // SDK 0.2.10
+	le.PutUint16(b[fxSDK+4:], 11) // SDK 0.2.11
 	setVersion3(b, fxMinOS, 0, 2, 1)
 	setVersion3(b, fxFloor, 0, 2, 0)
 	b[fxPanels], b[fxPanels+1] = 3, 1
