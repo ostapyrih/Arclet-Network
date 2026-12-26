@@ -7,7 +7,7 @@
 - `microcity.svg` and `tinydungeon.svg`: existing public [Arclet Store covers](https://ostapyrih.github.io/Arclet-Store/v1/index.json).
 - `jumper.png`: [actual Arclet Docs Color simulator capture](https://docs.arcletos.com/color.png).
 - `studio-*.webp`: Arclet Studio Desktop on Linux with the platformer and 3D templates
-  of SDK 0.2.10, in English and Ukrainian; the status bar is cut off.
+  of SDK 0.2.11, in English and Ukrainian; the status bar is cut off.
 
 These files are checked into the app; the homepage neither requests media
 from third-party hosts nor includes analytics code.
