@@ -31,6 +31,13 @@ h1 strong{color:var(--green);display:block;font-weight:inherit}
 .actions{display:flex;flex-wrap:wrap;gap:10px;margin-top:27px}
 .btn{display:inline-flex;align-items:center;justify-content:center;text-decoration:none;min-height:48px;padding:9px 16px;gap:10px;border-radius:9px;border:1px solid #44534a;background:#202927;color:#f5fcf2;font-weight:730}
 .btn:hover{background:#29392b}
+.studio-download-menu{position:relative;max-width:100%}
+.studio-download-menu summary{cursor:pointer;list-style:none}
+.studio-download-menu summary::-webkit-details-marker{display:none}
+.studio-download-menu .download-chevron{line-height:1;font-size:16px}
+.studio-download-options{position:absolute;top:calc(100% + 6px);left:0;z-index:5;min-width:100%;width:max-content;max-width:85vw;padding:4px;border:1px solid #44534a;border-radius:9px;background:#202927;box-shadow:0 12px 24px #0006}
+.studio-download-options a{display:block;color:#f5fcf2;font-weight:650;text-decoration:none;padding:10px 12px;border-radius:6px;white-space:nowrap}
+.studio-download-options a:hover,.studio-download-options a:focus-visible{background:#29392b}
 .btn.primary{background:var(--green);color:var(--green-ink);border-color:var(--green)}
 .btn.primary:hover{background:#dafeb3}
 .btn svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;flex:none}

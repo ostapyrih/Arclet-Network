@@ -16,7 +16,7 @@ const (
 	studioReleasesAPI = "https://api.github.com/repos/ostapyrih/Arclet-Studio/releases?per_page=50"
 )
 
-var studioInstallers = map[string]string{"windows": ".exe", "linux": ".deb"}
+var studioInstallers = map[string]string{"windows": ".exe", "linux": ".deb", "macos-arm64": "-arm64.dmg", "macos-x64": "-x64.dmg"}
 
 // studioDownloads sends a visitor to the newest Studio installer. Core and
 // Desktop releases share one repository, so GitHub's "latest" link does not do.

@@ -16,8 +16,8 @@ func TestStudioDownload(t *testing.T) {
 		w.Write([]byte(`[
  {"tag_name":"v0.3.0","assets":[{"browser_download_url":"` + at + `v0.3.0/core.exe"}]},
  {"tag_name":"desktop-v0.4.0","draft":true,"assets":[{"browser_download_url":"` + at + `desktop-v0.4.0/a.exe"}]},
- {"tag_name":"desktop-v0.3.0","assets":[{"browser_download_url":"https://example.com/a.exe"},{"browser_download_url":"` + at + `desktop-v0.3.0/new.exe"}]},
- {"tag_name":"desktop-v0.2.0","assets":[{"browser_download_url":"` + at + `desktop-v0.2.0/old.exe"},{"browser_download_url":"` + at + `desktop-v0.2.0/old.deb"}]}]`))
+ {"tag_name":"desktop-v0.3.0","assets":[{"browser_download_url":"https://example.com/a.exe"},{"browser_download_url":"` + at + `desktop-v0.3.0/new.exe"},{"browser_download_url":"` + at + `desktop-v0.3.0/new-arm64.dmg"}]},
+ {"tag_name":"desktop-v0.2.0","assets":[{"browser_download_url":"` + at + `desktop-v0.2.0/old.exe"},{"browser_download_url":"` + at + `desktop-v0.2.0/old.deb"},{"browser_download_url":"` + at + `desktop-v0.2.0/old-x64.dmg"},{"browser_download_url":"` + at + `desktop-v0.2.0/old-arm64.dmg"}]}]`))
 	}))
 	defer api.Close()
 	downloads := &studioDownloads{api: api.URL, client: api.Client()}
@@ -36,6 +36,8 @@ func TestStudioDownload(t *testing.T) {
 	status, downloads.next = http.StatusOK, time.Time{}
 	get("windows", 302, at+"desktop-v0.3.0/new.exe")
 	get("linux", 302, at+"desktop-v0.2.0/old.deb")
+	get("macos-arm64", 302, at+"desktop-v0.3.0/new-arm64.dmg")
+	get("macos-x64", 302, at+"desktop-v0.2.0/old-x64.dmg")
 	get("plan9", 404, "")
 	if calls != 2 {
 		t.Fatalf("the list was read %d times", calls)
