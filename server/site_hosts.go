@@ -23,6 +23,8 @@ func sectionPage(path string) (section, short string, page bool) {
 		return "id", path, true
 	case "/studio", "/studio/":
 		return "", "/studio/", true
+	case "/flash", "/flash/":
+		return "", "/flash/", true
 	case "/id", "/id/":
 		return "id", "/", true
 	case "/id/account", "/id/account/":

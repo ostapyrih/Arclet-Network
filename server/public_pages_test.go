@@ -28,6 +28,10 @@ func TestPublicStoreRoutes(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(dir, "home", "studio-"+locale+".html"), []byte(doc), 0600); err != nil {
 			t.Fatal(err)
 		}
+		doc = strings.ReplaceAll(strings.Replace(doc, publicSite+"/studio/", publicSite+"/flash/", 1), "<title>Arclet Studio<", "<title>Install Arclet OS<")
+		if err := os.WriteFile(filepath.Join(dir, "home", "flash-"+locale+".html"), []byte(doc), 0600); err != nil {
+			t.Fatal(err)
+		}
 	}
 	mux := http.NewServeMux()
 	publicPages(mux, dir)
@@ -40,6 +44,8 @@ func TestPublicStoreRoutes(t *testing.T) {
 		{"/?lang=unknown", "/", "Arclet", "en"},
 		{"/studio/", "/studio/", "Arclet Studio", "en"},
 		{"/studio/?lang=uk", "/studio/?lang=uk", "Arclet Studio", "uk"},
+		{"/flash/", "/flash/", "Install Arclet OS", "en"},
+		{"/flash/?lang=uk", "/flash/?lang=uk", "Install Arclet OS", "uk"},
 		{"/store/", "store", "Arclet Store", ""},
 		{"/store/?source=docs", "store", "Arclet Store", ""},
 	} {
@@ -72,6 +78,8 @@ func TestPublicStoreRoutes(t *testing.T) {
 		{http.MethodHead, "/?lang=uk", 200},
 		{http.MethodHead, "/studio/", 200},
 		{http.MethodGet, "/studio", 308},
+		{http.MethodGet, "/flash", 308},
+		{http.MethodHead, "/flash/", 200},
 		{http.MethodGet, "/studio/unrelated", 404},
 		{http.MethodGet, "/store/unrelated", 404},
 		{http.MethodPost, "/store/", 405},

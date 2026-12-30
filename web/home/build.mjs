@@ -8,7 +8,9 @@ const entities = {'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'
 await mkdir(dist, {recursive:true})
 const home = JSON.parse(await readFile(path.join(source, 'copy.json'), 'utf8'))
 const studio = JSON.parse(await readFile(path.join(source, 'studio.json'), 'utf8'))
+const flash = JSON.parse(await readFile(path.join(source, 'flash.json'), 'utf8'))
 const pages = [
+  {file:'flash.html', output:'flash-', copy:{en:{...home.en, ...flash.en}, uk:{...home.uk, ...flash.uk}}},
   {file:'home.html', output:'', copy:home},
   // The Studio page shares the header and footer words of the home page.
   {file:'studio.html', output:'studio-', copy:{en:{...home.en, ...studio.en}, uk:{...home.uk, ...studio.uk}}},
