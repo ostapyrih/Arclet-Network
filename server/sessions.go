@@ -207,5 +207,5 @@ func (h *hub) sessionRequest(ctx context.Context, in request, out *result) error
 	out.Capacity = out.config.capacity
 	out.Ticket = secret(32)
 	out.Code = code
-	return h.reserveLocked(out, out.config.mode, create)
+	return h.reserveLocked(ctx, out, out.config.mode, create)
 }

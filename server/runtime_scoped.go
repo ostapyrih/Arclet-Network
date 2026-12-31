@@ -70,7 +70,7 @@ func (h *hub) scopedInstanceRequest(ctx context.Context, l serviceLaunch, in req
 	if _, e = h.servicePlay.verify(ctx, tx, out.session, out.player, k, time.Now()); e != nil {
 		return e
 	}
-	if e = h.admitInstance(in, out, id, r); e != nil {
+	if e = h.admitInstance(ctx, in, out, id, r); e != nil {
 		return e
 	}
 	return tx.Commit()

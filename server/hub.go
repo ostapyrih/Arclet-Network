@@ -194,7 +194,9 @@ func (h *hub) dropSeat(r *match, s *seat) error {
 	return h.call(r.node, frame{Kind: "drop", Room: r.room.Code, Admission: s.admission})
 }
 
-func (h *hub) reserveLocked(reply *result, mode string, create bool) error {
+// reserveLocked runs under h.creation, so ctx must have a deadline: a database
+// that does not answer would hold up every other room.
+func (h *hub) reserveLocked(ctx context.Context, reply *result, mode string, create bool) error {
 	room := reply.Lobby
 	key, err := hex.DecodeString(reply.Ticket)
 	if err != nil || len(key) != 32 || room == nil || reply.config == nil ||
@@ -226,12 +228,12 @@ func (h *hub) reserveLocked(reply *result, mode string, create bool) error {
 		var spec roomSpec
 		if mode == "wasm" {
 			if scope.Environment != "" {
-				b, e := loadServiceBuild(context.Background(), h.db, scope)
+				b, e := loadServiceBuild(ctx, h.db, scope)
 				if e != nil {
 					return e
 				}
 				spec.Module = b.WASM
-			} else if err = h.db.QueryRow("SELECT wasm FROM match_modules WHERE game=$1 AND version=$2", room.Game, room.Version).Scan(&spec.Module); err != nil {
+			} else if err = h.db.QueryRowContext(ctx, "SELECT wasm FROM match_modules WHERE game=$1 AND version=$2", room.Game, room.Version).Scan(&spec.Module); err != nil {
 				return err
 			}
 			if len(spec.Module) == 0 {
@@ -246,6 +248,9 @@ func (h *hub) reserveLocked(reply *result, mode string, create bool) error {
 	refused := r.closed || r.serviceBuild != scope || r.privateMatch != reply.privateMatch || r.config != reply.config || r.wasm != (mode == "wasm") || r.room.Game != room.Game || r.room.Version != room.Version
 	r.mu.Unlock()
 	if refused {
+		if created {
+			h.discardRoom(r)
+		}
 		return errConflict
 	}
 	if err = h.admit(r, &seat{key: key, hash: reply.session, privateMatch: reply.privateMatch, player: reply.player}); err != nil {
@@ -379,16 +384,25 @@ func (h *hub) allRooms() []*match {
 	return rooms
 }
 
+// seated runs visit for every taken place, under the lock of its room.
+func (r *match) seated(visit func(*seat)) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, s := range r.players {
+		if s != nil {
+			visit(s)
+		}
+	}
+}
+
 func (h *hub) revoke(gone func(*match, *seat) bool) {
 	for _, r := range h.allRooms() {
 		var drop []int64
-		r.mu.Lock()
-		for _, s := range r.players {
-			if s != nil && gone(r, s) {
+		r.seated(func(s *seat) {
+			if gone(r, s) {
 				drop = append(drop, s.admission)
 			}
-		}
-		r.mu.Unlock()
+		})
 		for _, id := range drop {
 			h.order(r.node, frame{Kind: "drop", Room: r.room.Code, Admission: id})
 		}
@@ -404,12 +418,13 @@ func (h *hub) revokeSignedOut() {
 	}
 	ordinary := func(r *match, s *seat) bool { return !s.privateMatch && r.serviceBuild.Environment == "" }
 	var hashes [][]byte
-	h.revoke(func(r *match, s *seat) bool {
-		if ordinary(r, s) {
-			hashes = append(hashes, s.hash)
-		}
-		return false
-	})
+	for _, r := range h.allRooms() {
+		r.seated(func(s *seat) {
+			if ordinary(r, s) {
+				hashes = append(hashes, s.hash)
+			}
+		})
+	}
 	if len(hashes) == 0 {
 		return
 	}

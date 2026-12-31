@@ -485,9 +485,9 @@ func (h *hub) instanceRequest(ctx context.Context, in request, out *result) erro
 	if e != nil {
 		return e
 	}
-	return h.admitInstance(in, out, id, r)
+	return h.admitInstance(ctx, in, out, id, r)
 }
-func (h *hub) admitInstance(in request, out *result, id int64, r *match) error {
+func (h *hub) admitInstance(ctx context.Context, in request, out *result, id int64, r *match) error {
 	var expected serviceBuildKey
 	if out.launch != nil {
 		expected = out.launch.Build
@@ -536,7 +536,7 @@ func (h *hub) admitInstance(in request, out *result, id int64, r *match) error {
 	out.config = r.config
 	out.Capacity = r.config.capacity
 	out.Code = room.Code
-	return h.reserveLocked(out, "wasm", false)
+	return h.reserveLocked(ctx, out, "wasm", false)
 }
 
 func (h *hub) instanceExit(r *match, cause error) {

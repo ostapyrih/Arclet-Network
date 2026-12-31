@@ -347,3 +347,41 @@ func TestMatchServerJoins(t *testing.T) {
 	h.shutdown()
 	stopped = true
 }
+
+// Rooms are opened one at a time, so a request that ran out of time must not
+// keep waiting for the database.
+func TestRoomStopsWithItsRequest(t *testing.T) {
+	if os.Getenv("ARCLET_ISOLATED_SERVICES") != "1" {
+		t.Skip("set ARCLET_ISOLATED_SERVICES=1 for the isolated PostgreSQL suite")
+	}
+	db := isolatedLoopbackBuildDB(t)
+	h, err := beginHub(nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h.shutdown()
+	h.db = db
+	busy, err := db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer busy.Rollback()
+	if _, err = busy.Exec("LOCK TABLE match_modules,service_builds"); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		done <- h.reserveLocked(ctx, &result{Lobby: &lobbyView{Code: secret(6), Game: "demo", Version: 1}, Ticket: secret(32),
+			Capacity: 2, config: &sessionConfig{capacity: 2, mode: "wasm"}}, "wasm", true)
+	}()
+	select {
+	case err = <-done:
+		if err == nil || ctx.Err() == nil {
+			t.Fatal("the room did not wait for its module: ", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the request outlived its deadline")
+	}
+}
